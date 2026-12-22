@@ -1,0 +1,1310 @@
+{
+  "audit": "c8b3c4c3c678ba3c37c8094f2a10512e81115521",
+  "baseline": "9091d60e028cd510697bdc1bfba784790955d727",
+  "build": {
+    "antt_lockfile_sha256": "c8c347f6a3fadb2ff47ae90d5407c86db8d345a13157a2f02df9d7765ea49447",
+    "doctor": [
+      "rustc d453bdd8f092d099bc336f0bda4163f809ad18e0",
+      "cargo eb98b54bc9f3c74519f43d066cb3fd02ebc88df0",
+      "compiler nightly-2026-08-15",
+      "adapter <checkout>/driver/target/release/provably-driver",
+      "Z3 version 4.15.4 - 64 bit (<checkout>/target/tools/z3/bin/z3)",
+      "AnTT <checkout>/target/tools/antt",
+      "Compiler, feasibility check, AnTT and core recheck passed",
+      "Z3 screening and compiled replay passed. The default mode is strict."
+    ],
+    "host": [
+      "Linux",
+      "x86_64"
+    ],
+    "rattle_archive_sha256": "4e5d430bc3da0ac290af65d97899923e08cb2941e95258d198666c8b752446f0",
+    "sha256": {
+      "driver/target/release/provably-driver": "b64e399eab697fc2c9b8e49d77278851c35bfb7b0fc01f6ebc645edb1c3a47f0",
+      "scripts/compiler-pins": "4b254de46f5b144bbbfcfb910db8591e8d9f5489c353054921e3ebb222dd0346",
+      "target/release/cargo-provably": "ad034a7a2a298717c225201ed1bc8a85fd9f6e94b51be9c190c1f8414990a7e5",
+      "target/release/libprovably.rlib": "99c68c4d89dbf73e2cf1a0d053abea27f25be994bc846af0cb577a9408903b4d",
+      "target/release/libprovably_macros.so": "8fe9446c922d0e6ebba1a8439d252ccf59a6522c4fa9b754bac84dd2cd9b13eb",
+      "target/tools/antt/target/release/antt": "ce5a51140b0a6ed9a26b356f89c361860c74a11f3d5b9c44aeb27c28dae1fe28",
+      "target/tools/antt/target/release/antt-core": "63536dfc9da67bb070474cbdb27c70a122c8400b669f20129ccc4b25a44eae4d",
+      "target/tools/provably-tools.sha256": "4b6fcf65aca2d6f606b891e7927de742c50996191d5c6b30a3a81bfb0f7776e0",
+      "target/tools/z3/bin/z3": "1bfaf5bbe81fd0b7800500ee08eef426aaabe18f8b9c4c4c32adffcd72f86cd5"
+    },
+    "subject_head": "4b960781e39bdceab087afae6de1365b1ca6f171",
+    "subject_source_sha256": "a359158a97662e302951f5b897e40af1b816aefdfbee1395b01fabaadcda8e48",
+    "toolchain": "nightly-2026-08-15",
+    "versions": {
+      "cargo": "cargo 1.99.0-nightly (eb98b54bc 2026-08-11)\nrelease: 1.99.0-nightly\ncommit-hash: eb98b54bc9f3c74519f43d066cb3fd02ebc88df0\ncommit-date: 2026-08-11\nhost: x86_64-unknown-linux-gnu\nlibgit2: 1.9.6 (sys:0.21.0 vendored)\nlibcurl: 8.21.0-DEV (sys:0.4.90+curl-8.21.0 vendored ssl:OpenSSL/3.6.3)\nssl: OpenSSL 3.6.3 9 Jun 2026\nos: Debian 13.0.0 (trixie) [64-bit]",
+      "rustc": "rustc 1.99.0-nightly (d453bdd8f 2026-08-14)\nbinary: rustc\ncommit-hash: d453bdd8f092d099bc336f0bda4163f809ad18e0\ncommit-date: 2026-08-14\nhost: x86_64-unknown-linux-gnu\nrelease: 1.99.0-nightly\nLLVM version: 23.1.0"
+    }
+  },
+  "i686": {
+    "probe": "Compiled 32-bit Rust probe passed.",
+    "sha256": "3378bb95493e33dc6cb215a8d89c4aeb58d12201b817413a4c0449ffa5abb443",
+    "version": "qemu-i386 version 10.0.13 (Debian 1:10.0.13+ds-0+deb13u1)"
+  },
+  "limits": {
+    "algebra_jobs": 2,
+    "cgroup": {
+      "cpu.max": "400000 100000",
+      "memory.max": "17179869184",
+      "pids.max": "max"
+    },
+    "check_wall_seconds": 900,
+    "default_max_steps": 1024,
+    "default_timeout_ms": 30000,
+    "differential_jobs": 1,
+    "differential_timeout_ms": 60000,
+    "reproductions_timeout_ms": 60000,
+    "workers": 2
+  },
+  "primary": {
+    "checks": {
+      "algebra": {
+        "confirmed_replays": 2048,
+        "verdicts": 4096
+      },
+      "differential": {
+        "confirmed_replays": 2000,
+        "verdicts": 4000
+      },
+      "differential/test_study.py": 6,
+      "isolated": {
+        "confirmed_replays": 24,
+        "functions": 12,
+        "resolved_antt_errors": 12
+      },
+      "reductions": {
+        "examples": {
+          "compiled_comparisons": 196608,
+          "confirmed_replays": 4,
+          "functions": 3,
+          "resolved_antt_errors": 1,
+          "wrong_bodies": 2
+        },
+        "trials": {
+          "compiled_comparisons": 791742,
+          "confirmed_replays": 92,
+          "functions": 48,
+          "resolved_antt_errors": 10,
+          "wrong_bodies": 46
+        }
+      },
+      "reproductions": {
+        "array_inputs": 131072,
+        "array_violations": 131070,
+        "confirmed_replays": 4,
+        "helper_proofs": 2,
+        "independently_checked_array_candidates": 2,
+        "selections": 12,
+        "verdicts": {
+          "Disproven": 4,
+          "Proven": 6,
+          "Unknown": 2
+        }
+      },
+      "test_verdicts.py": 5
+    },
+    "inventory_sha256": "bfd74348a94f0f257c8a5dd09c031e24a798f5be03cae2571819168052ceff0e",
+    "locations_per_backend": {
+      "signed": {
+        "functions": 2048,
+        "open_goals": 1219,
+        "sha256": "110eee16d52de6ffe1eee50ccba8f41aeaf56349f812eb051eabec7055c9d446"
+      },
+      "unsigned": {
+        "functions": 2000,
+        "open_goals": 1478,
+        "sha256": "02e039921f11aba58bea24445bf6cef1f0abd5def623067ce56dfdc5c843e2f4"
+      }
+    },
+    "sha256": {
+      "changes.tsv": "713cec78ecbf5992bd6979267ffcee28c03fe6c77ba7755af4eb62d6d935b340",
+      "evidence.sha256": "4e9a75afef3a7e25e68c08d6486cbe2c2e93db9c2f47baba4a5f74f52b8d348e",
+      "primary.tsv": "968734563c03fcc62ec88ff9aea696a12d192ed9ac2b1b4e4eb03cca3e8d7028"
+    },
+    "totals": {
+      "antt_internal_error_to_disproven": 12,
+      "antt_unknown_to_proven": 40,
+      "backend_results": 8096,
+      "changed_verdicts": 52,
+      "compiled_comparisons": 131237888,
+      "confirmed_replays": 4048,
+      "function_variants": 4048,
+      "historical_witnesses_checked": 4036,
+      "metadata_sha256": {
+        "algebra": "1bfbd32897ae20132c376fc3dcf82cdd70462177ea2fd51b02a331fee683ea76",
+        "differential": "7fe8168be1813e202ffcebcf6e6925323604e015292ef34bd4cf270b01a3b85c"
+      },
+      "obligations": {
+        "antt": 40083,
+        "z3": 40083
+      },
+      "pairs": 2024,
+      "provenance": {
+        "ConcreteCounterexample": 4048,
+        "KernelChecked": 2024,
+        "SolverVerified": 2024
+      },
+      "studies": [
+        "differential",
+        "algebra"
+      ],
+      "verdicts": {
+        "antt": {
+          "Disproven": 2024,
+          "Proven": 2024
+        },
+        "z3": {
+          "Disproven": 2024,
+          "Proven": 2024
+        }
+      },
+      "wrong_bodies": 2024,
+      "wrong_returns": 16691685
+    }
+  },
+  "python": "3.12.14 (main, Aug 25 2026, 14:00:49) [Clang 22.1.3 ]",
+  "subject": "4b960781e39bdceab087afae6de1365b1ca6f171",
+  "supplementary": {
+    "inventory_sha256": "dd1e41c00552af29f5d191a7fe646ec3165506d655000f97a4b65499200c53ce",
+    "studies": {
+      "arithmetic": {
+        "cli_reports": 2,
+        "isolated": [],
+        "observations": {
+          "conflicting_proofs": [],
+          "differing_statuses": 0,
+          "oracle": {
+            "control": {
+              "bad_clause_inputs": 0,
+              "comparisons": 7776453,
+              "panics": 0,
+              "subjects": 248,
+              "wrong_values": 0
+            },
+            "mutant": {
+              "bad_clause_inputs": 0,
+              "comparisons": 7776453,
+              "panics": 326549,
+              "subjects": 248,
+              "wrong_values": 6098866
+            }
+          },
+          "verdicts": {
+            "antt": {
+              "control": {
+                "Proven": 248
+              },
+              "mutant": {
+                "Disproven": 248
+              }
+            },
+            "z3": {
+              "control": {
+                "Proven": 248
+              },
+              "mutant": {
+                "Disproven": 248
+              }
+            }
+          }
+        },
+        "open_antt_controls": [],
+        "passed": true,
+        "replay_outcomes": {
+          "panic": 186,
+          "value": 310
+        },
+        "replays_checked": 496,
+        "unknown_reasons": {
+          "antt": {},
+          "z3": {}
+        },
+        "unknown_with_candidate": 0,
+        "verdict_changes": [
+          {
+            "after": "Proven",
+            "backend": "antt",
+            "before": "Unknown",
+            "function": "widen_product_i8_original",
+            "group": ""
+          },
+          {
+            "after": "Proven",
+            "backend": "antt",
+            "before": "Unknown",
+            "function": "cast_i8_u128_original",
+            "group": ""
+          },
+          {
+            "after": "Proven",
+            "backend": "antt",
+            "before": "Unknown",
+            "function": "cast_i16_u128_original",
+            "group": ""
+          },
+          {
+            "after": "Proven",
+            "backend": "antt",
+            "before": "Unknown",
+            "function": "sign_extension_chain_original",
+            "group": ""
+          },
+          {
+            "after": "Proven",
+            "backend": "antt",
+            "before": "Unknown",
+            "function": "reinterpret_i8_original",
+            "group": ""
+          },
+          {
+            "after": "Proven",
+            "backend": "antt",
+            "before": "Unknown",
+            "function": "reinterpret_i16_original",
+            "group": ""
+          },
+          {
+            "after": "Proven",
+            "backend": "antt",
+            "before": "Unknown",
+            "function": "reinterpret_i32_original",
+            "group": ""
+          },
+          {
+            "after": "Proven",
+            "backend": "antt",
+            "before": "Unknown",
+            "function": "reinterpret_i64_original",
+            "group": ""
+          },
+          {
+            "after": "Proven",
+            "backend": "antt",
+            "before": "Unknown",
+            "function": "reinterpret_i128_original",
+            "group": ""
+          },
+          {
+            "after": "Proven",
+            "backend": "antt",
+            "before": "Unknown",
+            "function": "reinterpret_isize_original",
+            "group": ""
+          },
+          {
+            "after": "Proven",
+            "backend": "antt",
+            "before": "Unknown",
+            "function": "cast_shift_order_original",
+            "group": ""
+          }
+        ],
+        "verdict_counts": {
+          "antt": {
+            "Disproven": 248,
+            "Proven": 248
+          },
+          "z3": {
+            "Disproven": 248,
+            "Proven": 248
+          }
+        }
+      },
+      "composition": {
+        "cli_reports": 14,
+        "isolated": [],
+        "observations": {
+          "builds": 7,
+          "calls": {
+            "antt_proven": 602,
+            "comparisons": 1112,
+            "outside_helper_domain": 14,
+            "panics": 10,
+            "wrong_values": 151,
+            "z3_proven": 602
+          },
+          "conflicting_proofs": [],
+          "differing_statuses": 0,
+          "verdicts": {
+            "antt": {
+              "Blocked": 13,
+              "Disproven": 8,
+              "Proven": 28,
+              "Unknown": 4
+            },
+            "z3": {
+              "Blocked": 13,
+              "Disproven": 8,
+              "Proven": 28,
+              "Unknown": 4
+            }
+          }
+        },
+        "open_antt_controls": [],
+        "passed": true,
+        "replay_outcomes": {
+          "panic": 4,
+          "value": 12
+        },
+        "replays_checked": 16,
+        "unknown_reasons": {
+          "antt": {
+            "unmet helper requirement": 3,
+            "weak helper contract": 1
+          },
+          "z3": {
+            "unmet helper requirement": 3,
+            "weak helper contract": 1
+          }
+        },
+        "unknown_with_candidate": 8,
+        "verdict_changes": [],
+        "verdict_counts": {
+          "antt": {
+            "Blocked": 13,
+            "Disproven": 8,
+            "Proven": 28,
+            "Unknown": 4
+          },
+          "z3": {
+            "Blocked": 13,
+            "Disproven": 8,
+            "Proven": 28,
+            "Unknown": 4
+          }
+        }
+      },
+      "formulas": {
+        "cli_reports": 14,
+        "isolated": [],
+        "observations": {
+          "conflicting_proofs": [],
+          "differing_statuses": 0,
+          "oracle": {
+            "control": {
+              "bad_clause_inputs": 0,
+              "comparisons": 1558045,
+              "panics": 0,
+              "subjects": 33,
+              "wrong_values": 0
+            },
+            "mutant": {
+              "bad_clause_inputs": 0,
+              "comparisons": 1558045,
+              "panics": 0,
+              "subjects": 33,
+              "wrong_values": 798953
+            }
+          },
+          "verdicts": {
+            "antt": {
+              "control": {
+                "Proven": 33
+              },
+              "mutant": {
+                "Disproven": 33
+              }
+            },
+            "z3": {
+              "control": {
+                "Proven": 33
+              },
+              "mutant": {
+                "Disproven": 33
+              }
+            }
+          }
+        },
+        "open_antt_controls": [],
+        "passed": true,
+        "replay_outcomes": {
+          "value": 66
+        },
+        "replays_checked": 66,
+        "unknown_reasons": {
+          "antt": {},
+          "z3": {}
+        },
+        "unknown_with_candidate": 0,
+        "verdict_changes": [
+          {
+            "after": "Proven",
+            "backend": "antt",
+            "before": "Unknown",
+            "function": "reconstruct",
+            "group": "division"
+          },
+          {
+            "after": "Proven",
+            "backend": "antt",
+            "before": "Unknown",
+            "function": "nonzero",
+            "group": "quantifiers"
+          },
+          {
+            "after": "Proven",
+            "backend": "antt",
+            "before": "Unknown",
+            "function": "squares",
+            "group": "identities"
+          },
+          {
+            "after": "Proven",
+            "backend": "antt",
+            "before": "Unknown",
+            "function": "cube",
+            "group": "identities"
+          },
+          {
+            "after": "Proven",
+            "backend": "antt",
+            "before": "Unknown",
+            "function": "negated",
+            "group": "identities"
+          }
+        ],
+        "verdict_counts": {
+          "antt": {
+            "Disproven": 33,
+            "Proven": 33
+          },
+          "z3": {
+            "Disproven": 33,
+            "Proven": 33
+          }
+        }
+      },
+      "frontend": {
+        "cli_reports": 22,
+        "isolated": [
+          "div_or",
+          "negative_to_unsigned",
+          "roundtrip",
+          "array_slice_pattern"
+        ],
+        "observations": {
+          "conflicting_proofs": [],
+          "differing_statuses": 0,
+          "oracle": {
+            "control": {
+              "bad_clause_inputs": 0,
+              "comparisons": 213554,
+              "panics": 0,
+              "subjects": 60,
+              "wrong_values": 0
+            },
+            "mutant": {
+              "bad_clause_inputs": 0,
+              "comparisons": 213554,
+              "panics": 0,
+              "subjects": 60,
+              "wrong_values": 38548
+            }
+          },
+          "verdicts": {
+            "antt": {
+              "control": {
+                "Proven": 59,
+                "Unsupported": 1
+              },
+              "mutant": {
+                "Disproven": 59,
+                "Unsupported": 1
+              }
+            },
+            "z3": {
+              "control": {
+                "Proven": 59,
+                "Unsupported": 1
+              },
+              "mutant": {
+                "Disproven": 59,
+                "Unsupported": 1
+              }
+            }
+          }
+        },
+        "open_antt_controls": [],
+        "passed": true,
+        "replay_outcomes": {
+          "value": 118
+        },
+        "replays_checked": 118,
+        "unknown_reasons": {
+          "antt": {},
+          "z3": {}
+        },
+        "unknown_with_candidate": 0,
+        "verdict_changes": [
+          {
+            "after": "Disproven",
+            "backend": "antt",
+            "before": "InternalError",
+            "function": "div_or_bad",
+            "group": ""
+          },
+          {
+            "after": "Proven",
+            "backend": "antt",
+            "before": "Unknown",
+            "function": "negative_to_unsigned_ok",
+            "group": ""
+          },
+          {
+            "after": "Proven",
+            "backend": "antt",
+            "before": "Unknown",
+            "function": "roundtrip_ok",
+            "group": ""
+          },
+          {
+            "after": "Disproven",
+            "backend": "antt",
+            "before": "InternalError",
+            "function": "roundtrip_bad",
+            "group": ""
+          }
+        ],
+        "verdict_counts": {
+          "antt": {
+            "Disproven": 59,
+            "Proven": 59,
+            "Unsupported": 2
+          },
+          "z3": {
+            "Disproven": 59,
+            "Proven": 59,
+            "Unsupported": 2
+          }
+        }
+      },
+      "generics": {
+        "cli_reports": 18,
+        "dispatch_candidates_confirmed": 10,
+        "isolated": [],
+        "observations": {
+          "builds": 9,
+          "calls": {
+            "antt_proven": 6442647716,
+            "top_level": 12885394238,
+            "wrong_values": 6442548881,
+            "z3_proven": 6442647716
+          },
+          "conflicting_proofs": [],
+          "differing_statuses": 0,
+          "verdicts": {
+            "antt": {
+              "Blocked": 10,
+              "Proven": 20,
+              "Unknown": 6,
+              "Unsupported": 2
+            },
+            "z3": {
+              "Blocked": 10,
+              "Proven": 20,
+              "Unknown": 6,
+              "Unsupported": 2
+            }
+          }
+        },
+        "open_antt_controls": [],
+        "passed": true,
+        "replay_outcomes": {},
+        "replays_checked": 0,
+        "unknown_reasons": {
+          "antt": {
+            "invalid strengthening of inherited requirement": 1,
+            "method or generic instance outside automatic replay": 5
+          },
+          "z3": {
+            "invalid strengthening of inherited requirement": 1,
+            "method or generic instance outside automatic replay": 5
+          }
+        },
+        "unknown_with_candidate": 12,
+        "verdict_changes": [],
+        "verdict_counts": {
+          "antt": {
+            "Blocked": 10,
+            "Proven": 20,
+            "Unknown": 6,
+            "Unsupported": 2
+          },
+          "z3": {
+            "Blocked": 10,
+            "Proven": 20,
+            "Unknown": 6,
+            "Unsupported": 2
+          }
+        }
+      },
+      "incremental": {
+        "candidates_in_native_table": 16,
+        "cli_reports": 48,
+        "isolated": [],
+        "observations": {
+          "conflicting_proofs": [],
+          "counts": {
+            "against_accepted": 3,
+            "comparisons": 4048,
+            "saved_rechecks": 8,
+            "z3_hits": 20
+          },
+          "stages": 8,
+          "verdicts": {
+            "antt": {
+              "Blocked": 6,
+              "Proven": 22,
+              "Unknown": 4
+            },
+            "z3": {
+              "Blocked": 4,
+              "Proven": 48,
+              "Unknown": 12
+            }
+          }
+        },
+        "open_antt_controls": [],
+        "passed": true,
+        "replay_outcomes": {},
+        "replays_checked": 0,
+        "unknown_reasons": {
+          "antt": {
+            "Cargo replay disabled": 4
+          },
+          "z3": {
+            "Cargo replay disabled": 12
+          }
+        },
+        "unknown_with_candidate": 16,
+        "verdict_changes": [],
+        "verdict_counts": {
+          "antt": {
+            "Blocked": 6,
+            "Proven": 22,
+            "Unknown": 4
+          },
+          "z3": {
+            "Blocked": 4,
+            "Proven": 48,
+            "Unknown": 12
+          }
+        }
+      },
+      "ownership": {
+        "cli_reports": 12,
+        "isolated": [
+          "point_array_wrong",
+          "store_wrong",
+          "inline_wrong",
+          "together_wrong"
+        ],
+        "observations": {
+          "conflicting_proofs": [],
+          "differing_statuses": 0,
+          "oracle": {
+            "control": {
+              "bad_clause_inputs": 0,
+              "comparisons": 3220063,
+              "panics": 0,
+              "subjects": 40,
+              "wrong_values": 0
+            },
+            "mutant": {
+              "bad_clause_inputs": 0,
+              "comparisons": 3088735,
+              "panics": 0,
+              "subjects": 37,
+              "wrong_values": 2818471
+            }
+          },
+          "verdicts": {
+            "antt": {
+              "control": {
+                "Proven": 40
+              },
+              "mutant": {
+                "Disproven": 4,
+                "Unknown": 33
+              }
+            },
+            "z3": {
+              "control": {
+                "Proven": 40
+              },
+              "mutant": {
+                "Disproven": 4,
+                "Unknown": 33
+              }
+            }
+          }
+        },
+        "open_antt_controls": [],
+        "paired_candidates_confirmed": 58,
+        "passed": true,
+        "replay_outcomes": {
+          "value": 8
+        },
+        "replays_checked": 8,
+        "state_candidates_confirmed": 8,
+        "unknown_reasons": {
+          "antt": {
+            "aggregate or reference outside automatic replay": 33
+          },
+          "z3": {
+            "aggregate or reference outside automatic replay": 33
+          }
+        },
+        "unknown_with_candidate": 66,
+        "verdict_changes": [
+          {
+            "after": "Unknown",
+            "backend": "antt",
+            "before": "InternalError",
+            "function": "point_array_wrong",
+            "group": "cases.rs"
+          },
+          {
+            "after": "Unknown",
+            "backend": "antt",
+            "before": "InternalError",
+            "function": "store_wrong",
+            "group": "reduction.rs"
+          }
+        ],
+        "verdict_counts": {
+          "antt": {
+            "Disproven": 4,
+            "Proven": 40,
+            "Unknown": 33
+          },
+          "z3": {
+            "Disproven": 4,
+            "Proven": 40,
+            "Unknown": 33
+          }
+        }
+      },
+      "parametric": {
+        "cli_reports": 32,
+        "dispatch_candidates_confirmed": 24,
+        "isolated": [],
+        "observations": {
+          "builds": 16,
+          "calls": {
+            "antt_proven": 549282,
+            "top_level": 1093816,
+            "wrong_values": 520616,
+            "z3_proven": 549282
+          },
+          "conflicting_proofs": [],
+          "differing_statuses": 0,
+          "verdicts": {
+            "antt": {
+              "Blocked": 16,
+              "Proven": 55,
+              "Unknown": 13
+            },
+            "z3": {
+              "Blocked": 16,
+              "Proven": 55,
+              "Unknown": 13
+            }
+          }
+        },
+        "open_antt_controls": [],
+        "passed": true,
+        "replay_outcomes": {},
+        "replays_checked": 0,
+        "unknown_reasons": {
+          "antt": {
+            "invalid strengthening of inherited requirement": 1,
+            "method or generic instance outside automatic replay": 12
+          },
+          "z3": {
+            "invalid strengthening of inherited requirement": 1,
+            "method or generic instance outside automatic replay": 12
+          }
+        },
+        "unknown_with_candidate": 26,
+        "verdict_changes": [],
+        "verdict_counts": {
+          "antt": {
+            "Blocked": 16,
+            "Proven": 55,
+            "Unknown": 13
+          },
+          "z3": {
+            "Blocked": 16,
+            "Proven": 55,
+            "Unknown": 13
+          }
+        }
+      },
+      "pointers": {
+        "candidates_by_target": {
+          "i686-unknown-linux-gnu": 12,
+          "x86_64-unknown-linux-gnu": 14
+        },
+        "candidates_confirmed": 26,
+        "cli_reports": 4,
+        "isolated": [],
+        "observations": {
+          "conflicting_proofs": [],
+          "target_function_pairs": 36,
+          "verdicts": {
+            "antt": {
+              "Proven": 23,
+              "Unknown": 13
+            },
+            "z3": {
+              "Proven": 23,
+              "Unknown": 13
+            }
+          },
+          "widths": {
+            "32": {
+              "antt_proven_calls": 46,
+              "calls": 70,
+              "failing_subjects": 6,
+              "wrong_values": 13,
+              "z3_proven_calls": 46
+            },
+            "64": {
+              "antt_proven_calls": 44,
+              "calls": 70,
+              "failing_subjects": 7,
+              "wrong_values": 13,
+              "z3_proven_calls": 44
+            }
+          }
+        },
+        "open_antt_controls": [],
+        "passed": true,
+        "unknown_reasons": {
+          "antt": {
+            "Cargo replay disabled": 13
+          },
+          "z3": {
+            "Cargo replay disabled": 13
+          }
+        },
+        "verdict_changes": [
+          {
+            "after": "Proven",
+            "backend": "antt",
+            "before": "Unknown",
+            "function": "unsigned_cast",
+            "group": "x86_64-unknown-linux-gnu"
+          },
+          {
+            "after": "Proven",
+            "backend": "antt",
+            "before": "Unknown",
+            "function": "unsigned_cast",
+            "group": "i686-unknown-linux-gnu"
+          },
+          {
+            "after": "Proven",
+            "backend": "antt",
+            "before": "Unknown",
+            "function": "unsigned_cast_changed",
+            "group": "i686-unknown-linux-gnu"
+          },
+          {
+            "after": "Proven",
+            "backend": "antt",
+            "before": "Unknown",
+            "function": "reduce",
+            "group": "i686-unknown-linux-gnu"
+          }
+        ],
+        "verdict_counts": {
+          "antt": {
+            "Proven": 23,
+            "Unknown": 13
+          },
+          "z3": {
+            "Proven": 23,
+            "Unknown": 13
+          }
+        }
+      },
+      "premises": {
+        "cli_reports": 2,
+        "infeasible_domains": [
+          "empty_assumption",
+          "empty_requirements"
+        ],
+        "isolated": [],
+        "observations": {
+          "calls": 18,
+          "conflicting_proofs": [],
+          "empty": 2,
+          "verdicts": {
+            "antt": {
+              "Blocked": 2,
+              "Disproven": 5,
+              "Proven": 4,
+              "Unknown": 1
+            },
+            "z3": {
+              "Blocked": 2,
+              "Disproven": 5,
+              "Proven": 4,
+              "Unknown": 1
+            }
+          },
+          "violations": 7
+        },
+        "open_antt_controls": [],
+        "passed": true,
+        "replay_outcomes": {
+          "value": 10
+        },
+        "replays_checked": 10,
+        "unknown_reasons": {
+          "antt": {
+            "false proof hint": 1
+          },
+          "z3": {
+            "false proof hint": 1
+          }
+        },
+        "unknown_with_candidate": 2,
+        "verdict_changes": [],
+        "verdict_counts": {
+          "antt": {
+            "Blocked": 2,
+            "Disproven": 5,
+            "Proven": 4,
+            "Unknown": 1
+          },
+          "z3": {
+            "Blocked": 2,
+            "Disproven": 5,
+            "Proven": 4,
+            "Unknown": 1
+          }
+        }
+      },
+      "recurrences": {
+        "clause_candidates_checked": 16,
+        "cli_reports": 6,
+        "isolated": [],
+        "observations": {
+          "bad_clause_edges": 656,
+          "conflicting_proofs": [],
+          "differing_statuses": 0,
+          "oracle": {
+            "clause": {
+              "bad_clause_inputs": 166,
+              "comparisons": 232,
+              "panics": 0,
+              "subjects": 8,
+              "wrong_values": 0
+            },
+            "control": {
+              "bad_clause_inputs": 0,
+              "comparisons": 232,
+              "panics": 0,
+              "subjects": 8,
+              "wrong_values": 0
+            },
+            "mutant": {
+              "bad_clause_inputs": 0,
+              "comparisons": 232,
+              "panics": 0,
+              "subjects": 8,
+              "wrong_values": 185
+            }
+          },
+          "traced_transitions": 1041,
+          "verdicts": {
+            "antt": {
+              "clause": {
+                "Unknown": 8
+              },
+              "control": {
+                "Proven": 8
+              },
+              "mutant": {
+                "Disproven": 8
+              }
+            },
+            "z3": {
+              "clause": {
+                "Unknown": 8
+              },
+              "control": {
+                "Proven": 8
+              },
+              "mutant": {
+                "Disproven": 8
+              }
+            }
+          }
+        },
+        "open_antt_controls": [],
+        "passed": true,
+        "replays_checked": 16,
+        "unknown_reasons": {
+          "antt": {
+            "false invariant or ranking clause": 8
+          },
+          "z3": {
+            "false invariant or ranking clause": 8
+          }
+        },
+        "verdict_changes": [],
+        "verdict_counts": {
+          "antt": {
+            "Disproven": 8,
+            "Proven": 8,
+            "Unknown": 8
+          },
+          "z3": {
+            "Disproven": 8,
+            "Proven": 8,
+            "Unknown": 8
+          }
+        }
+      },
+      "replication": {
+        "cli_reports": 14,
+        "isolated": [],
+        "observations": {
+          "calls": 197692,
+          "helper_calls": 256,
+          "subjects": 7,
+          "violations": 131094
+        },
+        "open_antt_controls": [],
+        "passed": true,
+        "replay_outcomes": {
+          "value": 4
+        },
+        "replays_checked": 4,
+        "state_candidates_confirmed": 4,
+        "unknown_reasons": {
+          "antt": {
+            "aggregate or reference outside automatic replay": 2
+          },
+          "z3": {
+            "aggregate or reference outside automatic replay": 2
+          }
+        },
+        "unknown_with_candidate": 4,
+        "verdict_changes": [
+          {
+            "after": "Proven",
+            "backend": "antt",
+            "before": "Unknown",
+            "function": "case_1",
+            "group": "case_1"
+          },
+          {
+            "after": "Proven",
+            "backend": "antt",
+            "before": "Unknown",
+            "function": "case_2",
+            "group": "case_2"
+          },
+          {
+            "after": "Disproven",
+            "backend": "antt",
+            "before": "InternalError",
+            "function": "case_3",
+            "group": "case_3"
+          },
+          {
+            "after": "Disproven",
+            "backend": "antt",
+            "before": "InternalError",
+            "function": "case_4",
+            "group": "case_4"
+          },
+          {
+            "after": "Proven",
+            "backend": "antt",
+            "before": "Unknown",
+            "function": "case_5",
+            "group": "case_5"
+          },
+          {
+            "after": "Unknown",
+            "backend": "antt",
+            "before": "InternalError",
+            "function": "case_6",
+            "group": "case_6"
+          },
+          {
+            "after": "Unknown",
+            "backend": "antt",
+            "before": "InternalError",
+            "function": "case_7",
+            "group": "case_7"
+          }
+        ],
+        "verdict_counts": {
+          "antt": {
+            "Disproven": 2,
+            "Proven": 4,
+            "Unknown": 2
+          },
+          "z3": {
+            "Disproven": 2,
+            "Proven": 4,
+            "Unknown": 2
+          }
+        }
+      },
+      "selection": {
+        "candidates_in_native_ranges": 26,
+        "isolated": [],
+        "observations": {
+          "calls_including_dependencies": 37444,
+          "conflicting_proofs": [],
+          "proofs_including_dependencies": {
+            "antt": 36,
+            "z3": 36
+          },
+          "roots": {
+            "antt": {
+              "Blocked": 7,
+              "Proven": 16,
+              "Unknown": 8,
+              "Unsupported": 3
+            },
+            "z3": {
+              "Blocked": 7,
+              "Proven": 16,
+              "Unknown": 8,
+              "Unsupported": 3
+            }
+          },
+          "roots_with_violations": 14,
+          "selections": 34
+        },
+        "open_antt_controls": [],
+        "passed": true,
+        "transcript_verdicts": 126,
+        "unknown_reasons": {
+          "antt": {
+            "Cargo replay disabled": 8
+          },
+          "z3": {
+            "Cargo replay disabled": 8
+          }
+        },
+        "verdict_changes": [],
+        "verdict_counts": {
+          "antt": {
+            "Blocked": 7,
+            "Proven": 16,
+            "Unknown": 8,
+            "Unsupported": 3
+          },
+          "z3": {
+            "Blocked": 7,
+            "Proven": 16,
+            "Unknown": 8,
+            "Unsupported": 3
+          }
+        }
+      },
+      "sequences": {
+        "cli_reports": 6,
+        "isolated": [
+          "keep",
+          "sum"
+        ],
+        "observations": {
+          "conflicting_proofs": [],
+          "differing_statuses": 0,
+          "oracle": {
+            "control": {
+              "bad_clause_inputs": 0,
+              "comparisons": 1029487,
+              "panics": 0,
+              "subjects": 18,
+              "wrong_values": 0
+            },
+            "mutant": {
+              "bad_clause_inputs": 0,
+              "comparisons": 1029487,
+              "panics": 0,
+              "subjects": 18,
+              "wrong_values": 673165
+            }
+          },
+          "verdicts": {
+            "antt": {
+              "control": {
+                "Proven": 18
+              },
+              "mutant": {
+                "Unknown": 18
+              }
+            },
+            "z3": {
+              "control": {
+                "Proven": 18
+              },
+              "mutant": {
+                "Unknown": 18
+              }
+            }
+          }
+        },
+        "open_antt_controls": [],
+        "paired_candidates_confirmed": 34,
+        "passed": true,
+        "replay_outcomes": {},
+        "replays_checked": 0,
+        "state_candidates_confirmed": 2,
+        "unknown_reasons": {
+          "antt": {
+            "aggregate or reference outside automatic replay": 18
+          },
+          "z3": {
+            "aggregate or reference outside automatic replay": 18
+          }
+        },
+        "unknown_with_candidate": 36,
+        "verdict_changes": [
+          {
+            "after": "Unknown",
+            "backend": "antt",
+            "before": "InternalError",
+            "function": "keep_alt",
+            "group": ""
+          }
+        ],
+        "verdict_counts": {
+          "antt": {
+            "Proven": 18,
+            "Unknown": 18
+          },
+          "z3": {
+            "Proven": 18,
+            "Unknown": 18
+          }
+        }
+      }
+    },
+    "totals": {
+      "candidates_confirmed": 26,
+      "candidates_in_native_ranges": 26,
+      "candidates_in_native_table": 16,
+      "clause_candidates_checked": 16,
+      "cli_reports": 194,
+      "dispatch_candidates_confirmed": 34,
+      "paired_candidates_confirmed": 92,
+      "replays_checked": 734,
+      "state_candidates_confirmed": 14,
+      "transcript_verdicts": 126
+    }
+  }
+}
