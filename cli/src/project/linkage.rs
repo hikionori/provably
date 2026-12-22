@@ -1,4 +1,4 @@
-//! Resolve external scalar calls only within the current Cargo check. Never
+//! Resolve external calls only within the current Cargo check. Never
 //! treat equal package names, source-level paths, or old metadata as evidence
 //! that a checked body is the implementation imported by another crate.
 use crate::mir_data::{Crate, Ty};
@@ -7,6 +7,29 @@ use std::collections::BTreeMap;
 
 /// MIR call key in one target to (target index, local body name).
 pub type Imports = BTreeMap<String, (usize, String)>;
+
+/// The caller's memory model can interpret these types without consulting
+/// the defining crate's private layouts. Never accept a reference result or
+/// a reference nested inside an argument.
+fn structural(signature: &[Ty]) -> bool {
+    fn value(t: &Ty, depth: usize) -> bool {
+        depth <= 32
+            && match t {
+                Ty::Unit | Ty::Bool | Ty::Int(_) => true,
+                Ty::Tuple(fields) => fields.iter().all(|t| value(t, depth + 1)),
+                Ty::Array(t, _) => value(t, depth + 1),
+                _ => false,
+            }
+    }
+    let Some((result, args)) = signature.split_first() else {
+        return false;
+    };
+    value(result, 0)
+        && args.iter().all(|t| match t {
+            Ty::Ref(inner, _) => value(inner, 1),
+            _ => value(t, 0),
+        })
+}
 
 pub fn resolve(targets: &[(String, Crate)]) -> Result<Vec<Imports>> {
     let mut metadata = BTreeMap::new();
@@ -48,10 +71,7 @@ pub fn resolve(targets: &[(String, Crate)]) -> Result<Vec<Imports>> {
             ensure!(
                 candidates.next().is_none()
                     && body.locals.get(..=body.args) == Some(import.signature.as_slice())
-                    && import
-                        .signature
-                        .iter()
-                        .all(|ty| matches!(ty, Ty::Bool | Ty::Int(_))),
+                    && structural(&import.signature),
                 "compiler signature mismatch for {key}"
             );
             imports.insert(key.clone(), (index, name.clone()));
@@ -59,4 +79,29 @@ pub fn resolve(targets: &[(String, Crate)]) -> Result<Vec<Imports>> {
         result.push(imports);
     }
     Ok(result)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_top_level_input_loans_and_builtin_values_can_cross_crates() {
+        let pair = Ty::Tuple(vec![Ty::Int("i16".into()), Ty::Bool]);
+        let array = Ty::Array(Box::new(pair.clone()), 4);
+        let borrowed = Ty::Ref(Box::new(array.clone()), true);
+        assert!(structural(&[Ty::Unit, borrowed.clone()]));
+        assert!(structural(&[array, Ty::Ref(Box::new(pair), false)]));
+        for unsupported in [
+            Ty::Adt("Token".into()),
+            Ty::Tuple(vec![borrowed.clone()]),
+            Ty::Ref(Box::new(borrowed.clone()), false),
+            Ty::Sequence(Box::new(Ty::Bool), "vec".into()),
+            Ty::Unsupported("unknown".into()),
+        ] {
+            assert!(!structural(&[Ty::Bool, unsupported.clone()]));
+            assert!(!structural(&[unsupported, Ty::Bool]));
+        }
+        assert!(!structural(&[borrowed]));
+    }
 }

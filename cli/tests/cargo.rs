@@ -410,6 +410,23 @@ pub fn leaf(x: u8) -> u8 { x }
 
 #[ensures(result == *x)]
 pub fn borrowed(x: &u8) -> u8 { *x }
+
+#[requires(*x < 255)]
+#[ensures(*x == old(*x) + 1)]
+pub fn increment(x: &mut u8) { *x += 1; }
+
+#[ensures(result.0 == a[1] && result.1 == pair.0)]
+pub fn pick(a: &[u8; 2], pair: (u8, bool)) -> (u8, u8) { (a[1], pair.0) }
+
+#[ensures(result[0] == x && result[1] == y)]
+pub fn array(x: u8, y: u8) -> [u8; 2] { [x, y] }
+
+#[ensures(*result == *x)]
+pub fn escape(x: &u8) -> &u8 { x }
+
+pub struct Token(pub u8);
+#[ensures(result == token.0)]
+pub fn unwrap_token(token: Token) -> u8 { token.0 }
 "#;
 
 /// Two dependencies intentionally share their library name, version,
@@ -493,6 +510,32 @@ pub fn unguarded(x: u8) -> u8 { first::leaf(x) }
 
 #[ensures(result == x)]
 pub fn borrowed_use(x: u8) -> u8 { first::borrowed(&x) }
+
+#[requires(x < 255)]
+#[ensures(result == x + 1)]
+pub fn bump(x: u8) -> u8 {
+    let mut pair = (x, 7u8);
+    first::increment(&mut pair.0);
+    assert!(pair.1 == 7);
+    pair.0
+}
+
+#[ensures(result == x + 1)]
+pub fn unchecked_bump(mut x: u8) -> u8 { first::increment(&mut x); x }
+
+#[ensures(result == y)]
+pub fn select(x: u8, y: u8) -> u8 {
+    let a = first::array(x, y);
+    let out = first::pick(&a, (x, false));
+    assert!(out.1 == x);
+    out.0
+}
+
+#[ensures(result == x)]
+pub fn illegal_return(x: u8) -> u8 { *first::escape(&x) }
+
+#[ensures(result == x)]
+pub fn external_type(x: u8) -> u8 { first::unwrap_token(first::Token(x)) }
 "#,
     )
     .unwrap();
@@ -531,12 +574,17 @@ fn workspace_calls_bind_exact_targets_and_revalidate_every_dependency() {
         "0",
         "{guard:?}"
     );
-    let refs = ws.check(&["--workspace", "--function", "borrowed_use"], false);
-    assert_eq!(report(&refs, "::borrowed_use")["status"], "Blocked");
+    let refs = ws.check(&["--workspace", "--function", "borrowed_use"], true);
+    assert_eq!(report(&refs, "::borrowed_use")["status"], "Proven");
+    for name in ["illegal_return", "external_type"] {
+        let rejected = ws.check(&["--workspace", "--function", name], false);
+        let status = report(&rejected, name)["status"].as_str().unwrap();
+        assert!(matches!(status, "Blocked" | "Unsupported"), "{rejected:?}");
+    }
 
     fs::write(
         ws.root.join("ledger/src/lib.rs"),
-        LINKED_LEAF.replace("{ x }", "{ 0 }"),
+        LINKED_LEAF.replacen("{ x }", "{ 0 }", 1),
     )
     .unwrap();
     let failed = ws.check(&select, false);
@@ -593,7 +641,7 @@ fn transitive_workspace_proof_is_bound_to_upstream_implementations() {
     // compiler's upstream crate identity and invalidates the old certificate.
     fs::write(
         ws.root.join("ledger/src/lib.rs"),
-        LINKED_LEAF.replace("{ x }", "{ x + 0 }"),
+        LINKED_LEAF.replacen("{ x }", "{ x + 0 }", 1),
     )
     .unwrap();
     let stale = run("--against");
@@ -602,4 +650,37 @@ fn transitive_workspace_proof_is_bound_to_upstream_implementations() {
     let rows = doc["results"].as_array().unwrap();
     assert_eq!(report(rows, "::leaf")["status"], "Proven", "{rows:?}");
     assert_eq!(report(rows, "::transit")["status"], "Blocked", "{rows:?}");
+}
+
+#[test]
+#[ignore = "requires the pinned driver, Z3, AnTT and antt-core"]
+fn workspace_memory_calls_preserve_value_shape_and_reference_effects() {
+    let ws = linked_workspace();
+    let bump = ["--workspace", "--function", "bump"];
+    let good = ws.check(&bump, true);
+    assert_eq!(
+        report(&good, "::bump")["dependencies"][0],
+        "ledger::lib::ledger::increment"
+    );
+    let pick = ws.check(&["--workspace", "--function", "select"], true);
+    assert_eq!(pick.len(), 3, "{pick:?}");
+    let proved = ws.command().arg("check").args(bump).output().unwrap();
+    assert!(proved.status.success(), "{}", output(&proved));
+
+    let guard = ws.check(&["--workspace", "--function", "unchecked_bump"], false);
+    assert_eq!(
+        report(&guard, "::unchecked_bump")["counterexample"]["x"],
+        "255",
+        "{guard:?}"
+    );
+
+    fs::write(
+        ws.root.join("ledger/src/lib.rs"),
+        LINKED_LEAF.replace("*x += 1;", "*x += 0;"),
+    )
+    .unwrap();
+    let failed = ws.check(&bump, false);
+    assert_ne!(report(&failed, "::increment")["status"], "Proven");
+    assert_eq!(report(&failed, "::bump")["status"], "Blocked");
+    assert_eq!(report(&failed, "::bump")["cached"], false);
 }

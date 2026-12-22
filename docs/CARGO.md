@@ -28,11 +28,36 @@ cargo provably check --all-features --target x86_64-unknown-linux-gnu
 cargo provably check --workspace --function client::bin::client::charge
 ```
 
-A caller can use a public free function from another selected Cargo library when the function has no generic parameters and its arguments and return type are integers or booleans. Select the defining library and the caller together. For example, `--workspace` makes eligible libraries available even when `--function` filters the verification roots. Checking only `--package client` still compiles the other package as a dependency, but does not authorize using its contracts.
+A caller can use a public free function from another selected Cargo library when the function has no generic parameters and its signature contains supported built-in types. The value types are unit, integers, booleans, tuples and fixed arrays of these values. An argument can also be a shared or mutable reference to one of these values. Select the defining library and the caller together. For example, `--workspace` makes eligible libraries available even when `--function` filters the verification roots. Checking only `--package client` still compiles the other package as a dependency, but does not authorize using its contracts.
 
-For each direct call, rustc supplies the upstream metadata file it loaded, the strict version hash of that crate, the definition path hash and the primitive signature. The CLI matches these against a freshly compiled selected library in the same Cargo invocation. The target and pointer width must agree. This distinguishes two dependencies with identical Rust library names, versions, exported paths and signatures, including calls through renamed imports. Matching by display name alone would allow a proof about the wrong implementation.
+For each direct call, rustc supplies the upstream metadata file it loaded, the strict version hash of that crate, the definition path hash and the full signature, including the mutability of reference inputs, array lengths and tuple fields. The CLI matches these against a freshly compiled selected library in the same Cargo invocation. The target and pointer width must agree. This distinguishes two dependencies with identical Rust library names, versions, exported paths and signatures, including calls through renamed imports. Matching by display name alone would allow a proof about the wrong implementation.
 
-Every reachable body must verify against its own contracts and dependencies before a caller uses its summary. Failed and missing dependencies block the caller even when a previous run cached its arithmetic problem. Reports use the complete Cargo function IDs. Reference arguments, generic external functions, methods, opaque dependencies and calls to libraries outside the selection remain unsupported across crate boundaries. Compiler identity checks rely on rustc, Cargo, the trusted local build and unchanged files during the run. The compiler hashes provide no authentication.
+Every reachable body must verify against its own contracts and dependencies before a caller uses its summary. Failed and missing dependencies block the caller even when a previous run cached its arithmetic problem. Reports use the complete Cargo function IDs. Reference returns, nested references, named data types, generic external functions, methods, opaque dependencies and calls to libraries outside the selection remain unsupported across crate boundaries. Compiler identity checks rely on rustc, Cargo, the trusted local build and unchanged files during the run. The compiler hashes provide no authentication.
+
+For example, this library function lets a client advance one field of a pair. The client has to show that the field is below 255 before the call. It can then use the guarantee that the field increased by one. The other field is outside the borrowed place and retains its original value.
+
+```rust
+use provably::prelude::*;
+
+#[requires(*x < 255)]
+#[ensures(*x == old(*x) + 1)]
+pub fn increment(x: &mut u8) { *x += 1; }
+```
+
+The client imports the library under its Cargo dependency name `ledger`.
+
+```rust
+use provably::prelude::*;
+
+#[requires(x < 255)]
+#[ensures(result == x + 1)]
+pub fn bump(x: u8) -> u8 {
+    let mut pair = (x, 7u8);
+    ledger::increment(&mut pair.0);
+    assert!(pair.1 == 7);
+    pair.0
+}
+```
 
 Cargo proof bindings include the selected compiler capture, absolute source and metadata paths and upstream hashes. Run `--against` from the same checkout and build directory with matching toolchain, features and profile. A dependency edit can invalidate a caller's previously exported proof even when the public specification is unchanged. A standalone source proof carries no Cargo linkage data. Its temporary compiler paths are replaced by the original source location.
 
