@@ -72,9 +72,19 @@ fn marker(a: &Attribute) -> Result<String> {
         return Ok(format!("#[doc=\"provably:{kind}()\"]"));
     }
     if kind == "derive" {
-        let list = a.meta.require_list()?.tokens.to_string().replace(' ', "");
+        let list = a.meta.require_list()?;
         ensure!(
-            list == "Verify" || list == "provably::Verify",
+            matches!(list.delimiter, syn::MacroDelimiter::Paren(_)),
+            "derive requires parentheses"
+        );
+        let ty = a.parse_args::<syn::Path>()?;
+        ensure!(
+            ty.is_ident("Verify")
+                || (ty.leading_colon.is_none()
+                    && ty.segments.len() == 2
+                    && ty.segments[0].ident == "provably"
+                    && ty.segments[1].ident == "Verify"
+                    && ty.segments.iter().all(|p| p.arguments.is_none())),
             "unsupported derive in standalone mode"
         );
         return Ok(String::new());
@@ -113,6 +123,12 @@ fn marker(a: &Attribute) -> Result<String> {
 }
 
 pub fn prepare(src: &str) -> Result<String> {
+    // syn discards the UTF-8 BOM before computing span byte offsets.
+    let src = src.strip_prefix('\u{feff}').unwrap_or(src);
+    ensure!(
+        !src.starts_with('\u{feff}'),
+        "duplicate UTF-8 byte order mark"
+    );
     let file = syn::parse_file(src)?;
     ensure!(
         file.shebang.is_none() && file.attrs.is_empty() && !file.items.is_empty(),
