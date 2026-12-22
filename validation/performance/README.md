@@ -148,3 +148,22 @@ records summed elaboration and initial admission times for this file only.
 Those times exclude imports. The second project is a timing instrument
 and cannot supply evidence to the verifier. Keep these measurements
 separate from the CLI duration.
+
+## Count solver subprocesses independently
+
+Use the [original build](../../docs/SOUNDNESS_AUDIT.md#reproduce-the-original-baseline)
+and a fresh candidate build on this machine.
+
+```sh
+python3 -IB validation/performance/solver_calls.py --baseline ../provably-baseline
+```
+
+The script forwards each SMT input unchanged to the matching Z3 executable
+and counts process launches, satisfiability queries and requested values.
+Both builds run the same failed remainder example and must report a panic
+for `i8::MIN % -1`. The comparison checks the specification, replay,
+22 obligations and solver digest. It checks that the old witness probe
+was exactly the prefix of the next model request. The extra subprocess
+for the optional expected return remains in both versions, where no
+screening result is available for that separate question. Do not use this
+intercepted run for latency comparisons.

@@ -21,8 +21,12 @@ safety, quotient reconstruction, large casts and quantified conditions.
 Range lemmas are kernel checked and recorded in the proof index.
 
 Two [translation studies](../validation/correspondence/README.md) compare
-402,564 compiled inputs to separate reference models and 301 obligations.
-They reproduced the checked-in evidence with both backends. A concurrent
+402,564 compiled inputs to separate reference models. There are 402,556
+inputs with traces and 301 distinct goals. Eight executions belong to
+unsupported or blocked controls. Both engines reproduced the saved results.
+The validators now check declarations, specification text, dependency names,
+return locations, loop guards, call sites, model attribution and proof labels.
+A concurrent
 cache write failure reproduced on Linux. Serializing writers and cleanup
 kept the original link-count check intact across 550 repeated test runs.
 The [three modes](VERIFICATION_MODEL.md#modes-and-proof-provenance)
@@ -31,10 +35,18 @@ kernel, unknown screening, mixed batches and changed certificate bindings.
 Doctor now checks a valid proof and a deliberately failing boundary.
 The text report shows compiled outcomes and separates candidate inputs
 from confirmed witnesses. `--verbose` prints the normalized obligations.
-`--timings` adds operation counts and inclusive phase timings. The
-installation, applicability and performance studies, the complete
-frozen-control rerun and independent review are still in progress.
-No release recommendation has been made.
+`--timings` adds operation counts and inclusive phase timings.
+
+Fresh-context reviews of [proofs](../validation/review/proofs/README.md),
+[assurance](../validation/review/modes/README.md),
+[installation](../validation/review/installation/README.md) and
+[audit evidence](../validation/review/evidence/README.md) identified issues
+at trust boundaries. We corrected exit-invariant labels, stale editor
+results, repeated selectors, replay after a spurious model and proof binding
+across Cargo features. The build rejects per-package profile flags that
+could disable checker overflow checks. The clean build passed all 24
+assurance checks and independently reproduced three proof exports,
+including checks against altered Rust bodies.
 
 ## Milestone matrix
 
@@ -47,9 +59,9 @@ No release recommendation has been made.
 | v0.5 Ownership | Partial | Shared and exclusive loans, fixed places, field and indexed reborrows, moves, partial moves, disjoint updates, selected standard owner drops | Rust supplies lifetime and borrow evidence. No escaping or nested loans, identity observation, unsafe code, interior mutation, general destructors, unwinding or independent lifetime verification. |
 | v0.6 Induction and collections | Partial | Natural, nested and sequential loops, integer ranges including inclusive ends, break and continue, inferred candidates, supplied invariants, descent, modular calls over stable lenders, direct recursion, finite quantifiers, guard-checked sequence observations, restricted arrays, slices, Vec, Box, String, Option, Result, Boolean-key maps and sets | No claim from bounded unrolling. No mutual recursion, recursion mixed with loops, arbitrary iterators, unbounded quantification, general allocation, arbitrary-key maps or unrestricted indexing into dynamic collections. |
 | v0.7 Abstraction | Partial | Compiler-observed concrete type and const instances, bounds and associated types, static local trait implementations, inherited guarantees, proof obligations for extra requirements, pure logical calls and composition | No parametric theorem, trait objects, general defaults, arbitrary external traits or guarantee for unseen instantiations. |
-| v0.8 Proofs | Working restricted subset | Default AnTT search and core recheck, simp, omega, grind, limited checked ring and inequality reflection, explicit Z3 mode, entry consistency, ghosts, hints, lemmas, proof export, formula recheck and fresh source comparison | Search is incomplete. SMT proofs have no reconstruction into AnTT. In-process submission and plugin APIs were investigated. The verified path uses upstream executables. Export covers one subject with separate dependency verification. |
-| v0.9 Workflow | Working integrations, partial stabilization | Human, JSON v1 and SARIF, coverage, open goals and diagnostic codes, GitHub workflow, local VSIX, stdio LSP and MCP, Codex and Claude skills, guarded specification comparisons, replay-derived tests and checked proof or invariant proposals | Experimental protocols and packaging. Guard integrity requires an independently protected baseline and verifier. No automatic approval of generated specifications. Hosted CI has no passing run claimed here. |
-| v1.0 Reliability | **Open** | Semantic and trust documentation, compiler and backend pins, checked installer, executable examples, property, differential, mutation and adversarial suites, benchmarks and a migration guide | Needs compatibility commitments, independent review of semantic correspondence, broader platform and project validation, clean hosted CI and the remaining [release gates](RELEASE_READINESS.md). |
+| v0.8 Proofs | Working restricted subset | Strict AnTT search and core recheck, fast Z3, optional hybrid screening, normalization, simp, omega, grind, checked ring and inequality reflection, entry consistency, ghosts, hints, lemmas, proof export, formula recheck and fresh source comparison | Search is incomplete. No SMT proof reconstruction. The verified path uses upstream executables. Export covers one subject with separate dependency verification. |
+| v0.9 Workflow | Working integrations, partial stabilization | Human, JSON v1 and SARIF, coverage, traces, evidence labels, GitHub workflow, local VSIX, stdio LSP and MCP, Codex and Claude skills, guarded specification comparisons, replay-derived tests and checked proof or invariant proposals | Experimental protocols and packaging. Guard integrity requires an independently protected baseline and verifier. No automatic approval of generated specifications. |
+| v1.0 Reliability | **Open** | Semantic and trust documentation, compiler and backend pins, checked installer, executable examples, property, differential, mutation and adversarial suites, real-project studies, benchmarks and a migration guide | Needs compatibility commitments, external review of semantic correspondence, broader platform and project validation and the remaining [release gates](RELEASE_READINESS.md). |
 
 ## How to interpret a result
 
@@ -70,11 +82,11 @@ arguments invalidate all stable mutable input referents at each enclosing
 induction cut. A dynamic sequence keeps its actual machine length. An access
 requires separate proof of representation within the 16-element prefix.
 
-## Local evidence
+## Historical development measurements
 
-The last verification semantics change was `4d36f6e`. The
+Before stabilization, the verification semantics at `4d36f6e` were used in the
 [withdrawal measurements](VALIDATION.md#integrated-measurements-at-47500fa)
-used `47500fa`. Commit `aeed57a` includes the strict rustdoc correction and
+at `47500fa`. Commit `aeed57a` includes the strict rustdoc correction and
 automated cross-target evidence check. The full matrix used the pinned nightly on Linux
 x86-64, a four-CPU quota, the v9 compiler adapter, Z3 4.15.4 and AnTT
 `3237c1496bb7566637d2bacf51c67d8c984d4e56`. All counts below are local.
@@ -103,6 +115,13 @@ fixes and specific regression files. It was an internal engineering review.
 No independent external audit has taken place.
 
 ## Hosted verification
+
+GitHub Actions passed on [the baseline](https://github.com/hikionori/provably/actions/runs/51049231356),
+[normalization](https://github.com/hikionori/provably/actions/runs/51074806174)
+and [the three-mode checkpoint](https://github.com/hikionori/provably/actions/runs/51084349731).
+Check [the live PR checks](https://github.com/hikionori/provably/pull/1/checks)
+against the exact proposed commit. A prior run cannot establish that later
+changes pass.
 
 The initial workflow was canceled during AnTT installation and draft updates
 skipped verification. Once PR #1 left draft, [the run at

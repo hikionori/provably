@@ -6,10 +6,15 @@ program. The independent check here executes Rust with overflow checks and
 tests the contracts on its concrete results. This is an internal engineering
 review. No external audit has taken place.
 
+For the stabilization results, start with the [frozen audit and repeat
+instructions](SOUNDNESS_AUDIT.md), [translation checks](../validation/correspondence/README.md),
+[current benchmarks](BENCHMARKS.md) and [real-project study](REAL_WORLD_EVALUATION.md).
+The earlier timings on this page identify specific historical builds.
+
 ## Reproduce
 
-Use the pinned toolchain and build the compiler adapter as described in the
-repository README. The solver test expects Z3 on PATH or at the path in
+Use the pinned toolchain and prepare the checkout tools as described in
+[Contributing](../CONTRIBUTING.md). The solver test expects Z3 on PATH or at the path in
 `Z3`. Use trusted inputs because the tests compile and execute programs.
 
 ```sh
