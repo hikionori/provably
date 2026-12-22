@@ -9,6 +9,7 @@ mod execute;
 mod ir;
 mod memory;
 mod mir_data;
+mod normalize;
 mod process;
 mod project;
 mod replay;

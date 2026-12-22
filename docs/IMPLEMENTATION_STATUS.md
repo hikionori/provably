@@ -12,11 +12,13 @@ The [audited baseline](SOUNDNESS_AUDIT.md) is pinned independently of
 this branch. All 205 implementation files and the 15 study inventories
 matched. The historical smoke test reproduced the original observations.
 The [hosted check on 9091d60](https://github.com/hikionori/provably/actions/runs/51049231356)
-passed. The immediate work is tracing source paths to goals, checking
-their semantics independently, resolving open arithmetic goals and
-distinguishing tactic refusal from an internal error. Keep all original
-negative controls unchanged and rerun the complete comparison before
-making a release recommendation.
+passed. JSON traces now expose MIR, path and goal indices, mutable exit
+slots and both raw and normalized problems. Replay confirmed the twelve
+original simplifier misses on the implementation branch. The signed
+quotient reconstruction and bounded quantifier examples now close with
+AnTT. Nested choices, casts and nonlinear machine safety still need work.
+The earlier negative controls remain frozen. A complete rerun, comparison
+and independent review are still required before a release decision.
 
 ## Milestone matrix
 

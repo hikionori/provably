@@ -123,3 +123,27 @@ reader that preserves signed 128-bit integers.
 The trace records what translation produced. It does not prove that all
 paths were captured. Independent validation must compare these observations
 with executable Rust, including paths which fail before reaching a return.
+
+### Normalization boundary
+
+`normalize::problem` processes a validated, complete problem before the
+cache, both backend encoders and artifact comparison. It changes only
+mathematical terms. It preserves the ordered lists of variables, entry
+predicates, goals, premises and source locations. A guard on a division
+inside `0 * (x / y)` therefore survives even if the product becomes zero.
+Expression equality never supplies a missing range or definedness proof.
+
+The pass folds constants only when representable, keeps signed subtraction
+separate from natural subtraction, and treats logic division and remainder
+at zero as 0 and the original dividend. These total functions are used only
+with independent guards for partial operations. For example, the signed
+identity `x - (x / y) * y = x % y` holds under truncation toward zero and
+also under that totalization. A quotient of opposite terms is −1 except
+at their shared zero. Adjacent closed integer ranges are joined only on the
+same variable, with no gap. No assumed bounds or reachability facts are
+used for these rewrites. The result is type-checked again.
+
+This pass is trusted. The kernel checks a theorem about the normalized
+problem. The trace retains both forms so independent interpreters can
+check them even on the inactive side of a conditional. Recreate exported
+artifacts when the problem or generated theorem changes.

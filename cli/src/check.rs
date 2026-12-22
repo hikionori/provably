@@ -93,6 +93,8 @@ impl Settings<'_> {
                 return Ok(None);
             }
         };
+        let original = self.trace.then(|| p.clone());
+        let p = crate::normalize::problem(p)?;
         r.obligations = p.goals.len();
         if let Some(flow) = flow {
             ensure!(flow.paths.len() == p.goals.len(), "missing goal trace");
@@ -101,7 +103,7 @@ impl Settings<'_> {
                 pointer_width: c.pointer_width,
                 body: (*body).clone(),
                 inputs,
-                problem: p.clone(),
+                problem: original.expect("enabled with flow tracing"),
                 normalized: p.clone(),
                 flow,
             }));
