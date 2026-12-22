@@ -85,6 +85,8 @@ fn constant_signs_casts_and_switch_bit_patterns() {
         fn sign(x:i8)->u8{match x {-128=>0,-1=>1,_=>2}}
     "#,
     );
+    assert!(k.host_target);
+    assert!(!k.target.is_empty());
     for (name, value, ty) in [
         ("lower", i128::MIN.to_string(), "i128"),
         ("upper", u128::MAX.to_string(), "u128"),
@@ -337,6 +339,8 @@ fn target_width_is_independent_of_host() {
         &["--target=i686-unknown-linux-gnu"],
     );
     assert_eq!(k.pointer_width, 32);
+    assert_eq!(k.target, "i686-unknown-linux-gnu");
+    assert_eq!(k.host_target, k.target == case("fn probe() {}").target);
     assert_eq!(
         values(&k, "maximum").next(),
         Some(&Rvalue::Use(Op::Const(

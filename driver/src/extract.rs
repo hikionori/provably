@@ -128,6 +128,8 @@ pub fn krate(tcx: TyCtxt<'_>, cargo: bool) -> Result<Crate> {
         source,
         name: tcx.crate_name(LOCAL_CRATE).to_string(),
         pointer_width: tcx.data_layout.pointer_size().bits() as u8,
+        target: tcx.sess.opts.target_triple.tuple().to_string(),
+        host_target: tcx.sess.target == tcx.sess.host,
         bodies,
         adts: cx.adts.into_values().collect(),
     })

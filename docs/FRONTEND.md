@@ -50,9 +50,10 @@ The adapter runs on a standalone crate with markers prepared by the CLI or as
 Cargo's workspace wrapper. Cargo check units record the fresh output directory
 as a `PROVABLY_OUTPUT` environment dependency. This forces the next check
 through rustc without changing the unit's artifact name or adding a cfg.
-The variable is reserved for the adapter. As with any Cargo wrapper, build
-scripts and macros must be trusted not to change program behavior based on
-verifier-specific environment variables. The adapter passes unrelated invocations
+`PROVABLY_OUTPUT` and `PROVABLY_REPLAY_FUNCTION` are reserved for the adapter.
+As with any Cargo wrapper, build scripts and macros must be trusted not to
+change program behavior based on verifier-specific environment variables.
+The adapter passes unrelated invocations
 through, excludes host link units and checks effective overflow and MIR
 optimization settings. It uses `TyCtxt::optimized_mir` at MIR optimization
 level zero. Mandatory compiler transformations and dead code removal can still
@@ -62,15 +63,20 @@ or all syntactic constructs in the source.
 
 After compilation succeeds, the adapter creates a new file with the versioned
 [exchange format](../cli/src/mir_data.rs). A pre-existing destination is an
-error. It includes the crate root, target pointer width, definitions, control
-flow, locations and any per-function lowering errors. Locations use one-based
+error. It records the crate root, target tuple, target pointer width, definitions,
+control flow, locations and any per-function lowering errors. Rustc's full target
+specification must match its host specification for `host_target` to be true.
+Matching pointer widths alone cannot establish this. Locations use one-based
 lines and character columns with exclusive ends. The adapter uses expanded
 doc markers and the `invariant` derive helper. In Cargo mode, the compiler's
 expansion site must point to the corresponding external `provably_macros`
 definition. A rustdoc comment cannot introduce a precondition. Renamed
 imports work because the check uses the macro's definition name. Standalone
-mode uses the CLI's own marker preparation. A compiler definition name does
-not authenticate a dependency's contents. Review specifications and use
+mode uses the CLI's own marker preparation. Invariants preserve the implicit
+parentheses around interpolated expressions in declarative macros. Misplaced
+function markers on types are rejected, including types with no callers.
+A compiler definition name does not authenticate a dependency's contents.
+Review specifications and use
 trusted projects, macros, build scripts, toolchains and adapters.
 
 * Local calls require a function definition in this crate. The adapter obtains
