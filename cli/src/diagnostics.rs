@@ -1,0 +1,181 @@
+use crate::{mir_data::Span, replay::Replay, spec::Specification};
+use serde::Serialize;
+use serde_json::json;
+use std::{collections::BTreeMap, process::ExitCode};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub enum Status {
+    Proven,
+    Disproven,
+    Unknown,
+    Unsupported,
+    Blocked,
+    InternalError,
+}
+
+pub const CODES: [(&str, &str); 7] = [
+    (
+        "PV0000",
+        "All obligations passed for feasible entry conditions. Check the backend and assumptions.",
+    ),
+    (
+        "PV0001",
+        "A model reproduced a panic or postcondition violation in compiled Rust. Inspect the replay arguments.",
+    ),
+    (
+        "PV0002",
+        "Proof search was inconclusive. A candidate model can describe an abstract call result or a path that never executes.",
+    ),
+    (
+        "PV0003",
+        "The requested program or specification is outside the supported subset. Inspect the rejected construct.",
+    ),
+    (
+        "PV0004",
+        "A dependency, recursive cycle, selection or required tool prevented verification. Resolve it before relying on this function.",
+    ),
+    (
+        "PV0005",
+        "A tool failed or returned inconsistent data. Check the toolchain with cargo provably doctor.",
+    ),
+    (
+        "PV0006",
+        "No input satisfies the declared conditions and machine ranges. Check preconditions, assumptions and invariants.",
+    ),
+];
+
+#[derive(Debug, Serialize)]
+pub struct Report {
+    pub function: String,
+    pub status: Status,
+    pub code: &'static str,
+    pub message: String,
+    pub span: Span,
+    pub backend: String,
+    pub assumptions: Vec<String>,
+    pub specification: Specification,
+    pub dependencies: Vec<String>,
+    pub obligations: usize,
+    pub counterexample: Option<BTreeMap<String, String>>,
+    pub replay: Option<Replay>,
+    pub cached: bool,
+}
+
+impl Report {
+    pub fn new(function: String, span: Span, backend: &str) -> Self {
+        Self {
+            function,
+            status: Status::InternalError,
+            code: "PV0005",
+            message: String::new(),
+            span,
+            backend: backend.into(),
+            assumptions: vec![],
+            specification: Specification::default(),
+            dependencies: vec![],
+            obligations: 0,
+            counterexample: None,
+            replay: None,
+            cached: false,
+        }
+    }
+    pub fn set(&mut self, status: Status, message: impl Into<String>) {
+        self.status = status;
+        self.code = CODES[status as usize].0;
+        self.message = message.into();
+    }
+}
+
+#[derive(Clone, Copy, Debug, clap::ValueEnum)]
+pub enum Format {
+    Human,
+    Json,
+    Sarif,
+}
+
+fn sarif(reports: &[Report]) -> serde_json::Value {
+    let results=reports.iter().filter(|r|r.status!=Status::Proven).map(|r|json!({
+        "ruleId":r.code,"level":"error",
+        "message":{"text":format!("{}: {}",r.function,r.message)},
+        "locations":[{"physicalLocation":{"artifactLocation":{"uri":r.span.file},"region":{"startLine":r.span.line.max(1),"startColumn":r.span.column.max(1)}}}],
+        "properties":r
+    })).collect::<Vec<_>>();
+    let rules = CODES
+        .iter()
+        .map(|(id, s)| json!({"id":id,"shortDescription":{"text":s}}))
+        .collect::<Vec<_>>();
+    json!({"version":"2.1.0","$schema":"https://json.schemastore.org/sarif-2.1.0.json","runs":[{
+        "tool":{"driver":{"name":"Provably","version":env!("CARGO_PKG_VERSION"),"rules":rules}},
+        "results":results,"properties":{"checked":reports.len(),"proven":reports.iter().filter(|r|r.status==Status::Proven).count()}
+    }]})
+}
+
+pub fn output(reports: &[Report], format: Format, timing: Option<(u128, u128)>) -> ExitCode {
+    match format {
+        Format::Json => {
+            let mut doc = json!({"schema_version":1,"results":reports});
+            if let Some((f, v)) = timing {
+                doc["timings"] = json!({"frontend_us":f,"verification_us":v});
+            }
+            println!("{doc}");
+        }
+        Format::Sarif => println!("{}", sarif(reports)),
+        Format::Human => {
+            for r in reports {
+                if r.status == Status::Proven {
+                    println!(
+                        "PROVED {} · {} obligations · {}{}",
+                        r.function,
+                        r.obligations,
+                        r.backend,
+                        if r.cached { " (cached)" } else { "" }
+                    );
+                } else {
+                    eprintln!(
+                        "UNPROVED {} · {} {:?} · {}:{}:{}\n  {}",
+                        r.function,
+                        r.code,
+                        r.status,
+                        r.span.file,
+                        r.span.line,
+                        r.span.column,
+                        r.message
+                    );
+                    if let Some(model) = &r.counterexample {
+                        eprintln!(
+                            "  {} {model:?}",
+                            if r.replay.is_some() {
+                                "replayed"
+                            } else {
+                                "candidate"
+                            }
+                        )
+                    }
+                }
+                if !r.assumptions.is_empty() {
+                    eprintln!("  assumptions: {}", r.assumptions.join(", "));
+                }
+                if !r.dependencies.is_empty() {
+                    eprintln!("  dependencies: {}", r.dependencies.join(", "));
+                }
+            }
+            if let Some((f, v)) = timing {
+                eprintln!("frontend {f} µs, verification {v} µs");
+            }
+        }
+    }
+    if reports.is_empty()
+        || reports.iter().any(|r| {
+            matches!(
+                r.status,
+                Status::InternalError | Status::Unsupported | Status::Blocked
+            )
+        })
+    {
+        ExitCode::from(2)
+    } else if reports.iter().all(|r| r.status == Status::Proven) {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::FAILURE
+    }
+}

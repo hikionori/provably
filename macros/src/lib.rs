@@ -24,6 +24,7 @@ attribute!(requires);
 attribute!(ensures);
 attribute!(assumes);
 attribute!(decreases);
+attribute!(loop_invariant);
 
 /// Register an invariant for the verification driver. No runtime code is emitted.
 #[proc_macro_derive(Verify, attributes(invariant))]

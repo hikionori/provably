@@ -1,0 +1,431 @@
+//! Symbolic execution of compiler-checked control flow. Every successor must
+//! reach a return, a checked failure edge, or an explicit induction boundary.
+mod induction;
+use crate::{
+    ir::{Expr, Goal, Op, Problem, bounds},
+    memory::{Memory, Value, fresh_value, range},
+    mir_data::{Body, Crate, Place, Rvalue, Span, Term, Ty},
+    spec::{Scope, Specification},
+};
+use anyhow::{Context, Result, bail, ensure};
+use std::collections::BTreeMap;
+
+pub const PANIC: &str = "::<builtin>::panic";
+pub type Registry<'a> = BTreeMap<String, (&'a Body, Specification)>;
+
+#[derive(Clone)]
+struct State {
+    mem: Memory,
+    facts: Vec<Expr>,
+    seen: Vec<usize>,
+    measure: Option<Expr>,
+}
+
+fn local(index: usize) -> Place {
+    Place {
+        local: index,
+        projection: vec![],
+    }
+}
+
+impl State {
+    fn goal(&self, p: &mut Problem, span: &Span, kind: String, claim: Expr) -> Result<()> {
+        ensure!(p.goals.len() < 4096, "obligation limit exceeded");
+        p.goals.push(Goal {
+            kind,
+            claim,
+            span: span.clone(),
+            facts: self.facts.clone(),
+        });
+        Ok(())
+    }
+
+    fn guard(&mut self, p: &mut Problem, span: &Span, kind: &str, claim: Expr) -> Result<()> {
+        if !self.facts.contains(&claim) {
+            self.goal(p, span, kind.to_owned(), claim.clone())?;
+            self.facts.push(claim);
+        }
+        Ok(())
+    }
+
+    fn assign(&mut self, c: &Crate, p: &mut Problem, a: &crate::mir_data::Assign) -> Result<()> {
+        let dest = self.mem.place_ty(c, &a.dest)?;
+        let value = match &a.value {
+            Rvalue::Use(o) => self.mem.operand(o)?,
+            Rvalue::Ref(place, mutable) => self.mem.borrow(place, *mutable)?,
+            Rvalue::Discriminant(place) => self.mem.discriminant(c, place)?,
+            Rvalue::Len(place) => {
+                let Ty::Array(_, n) = self.mem.place_ty(c, place)? else {
+                    bail!("unsupported length")
+                };
+                Value::Scalar(Expr::Int(n as i128), Ty::Int("usize".into()))
+            }
+            Rvalue::Aggregate(kind, ops) => {
+                let vs = ops
+                    .iter()
+                    .map(|o| self.mem.operand(o))
+                    .collect::<Result<Vec<_>>>()?;
+                Value::aggregate(c, &dest, kind, vs)?
+            }
+            Rvalue::Cast(o, ty) => {
+                let (x, from) = self.mem.operand(o)?.scalar()?;
+                let Ty::Int(name) = ty else {
+                    bail!("unsupported cast to {ty:?}")
+                };
+                let (lo, hi) = bounds(name, c.pointer_width)?;
+                let result = match from {
+                    Ty::Bool => x.ite(Expr::Int(1), Expr::Int(0)),
+                    Ty::Int(n) => {
+                        let (l, h) = bounds(&n, c.pointer_width)?;
+                        if lo <= l && h <= hi {
+                            x
+                        } else {
+                            // Offset the target interval to [0,modulus), and
+                            // turn Rust's signed remainder into Euclidean mod.
+                            let modulus = Expr::Int(hi - lo + 1);
+                            let r = x
+                                .binary(Op::Sub, Expr::Int(lo))
+                                .binary(Op::Rem, modulus.clone());
+                            r.clone()
+                                .binary(Op::Lt, Expr::Int(0))
+                                .ite(r.clone().binary(Op::Add, modulus), r)
+                                .binary(Op::Add, Expr::Int(lo))
+                        }
+                    }
+                    _ => bail!("unsupported numeric conversion"),
+                };
+                Value::Scalar(result, ty.clone())
+            }
+            Rvalue::Unary(op, o) => {
+                let (x, ty) = self.mem.operand(o)?.scalar()?;
+                match op.as_str() {
+                    "Not" if ty == Ty::Bool => Value::Scalar(x.negate(), ty),
+                    "Neg" => {
+                        let v = Expr::Int(0).binary(Op::Sub, x);
+                        self.guard(
+                            p,
+                            &a.span,
+                            "arithmetic safety: negation",
+                            range(&ty, c.pointer_width, v.clone())?,
+                        )?;
+                        Value::Scalar(v, ty)
+                    }
+                    _ => bail!("unsupported unary operation {op}"),
+                }
+            }
+            Rvalue::Binary(op, l, r) => {
+                let (x, ty) = self.mem.operand(l)?.scalar()?;
+                let (y, ty2) = self.mem.operand(r)?.scalar()?;
+                ensure!(ty == ty2, "unsupported {op} operands: {ty:?} and {ty2:?}");
+                let boolean = |e| Value::Scalar(e, Ty::Bool);
+                match op.as_str() {
+                    "Eq" => boolean(x.binary(Op::Eq, y)),
+                    "Ne" => boolean(x.binary(Op::Eq, y).negate()),
+                    "Lt" => boolean(x.binary(Op::Lt, y)),
+                    "Le" => boolean(x.binary(Op::Le, y)),
+                    "Gt" => boolean(y.binary(Op::Lt, x)),
+                    "Ge" => boolean(y.binary(Op::Le, x)),
+                    "BitAnd" if ty == Ty::Bool => boolean(x.binary(Op::And, y)),
+                    "BitOr" if ty == Ty::Bool => boolean(x.binary(Op::Or, y)),
+                    "BitXor" if ty == Ty::Bool => boolean(x.binary(Op::Eq, y).negate()),
+                    "Div" | "Rem" => {
+                        let Ty::Int(n) = &ty else {
+                            bail!("expected integer division")
+                        };
+                        let (min, _) = bounds(n, c.pointer_width)?;
+                        self.guard(
+                            p,
+                            &a.span,
+                            "arithmetic safety: zero divisor",
+                            y.clone().binary(Op::Eq, Expr::Int(0)).negate(),
+                        )?;
+                        if min < 0 {
+                            let overflow = x
+                                .clone()
+                                .binary(Op::Eq, Expr::Int(min))
+                                .binary(Op::And, y.clone().binary(Op::Eq, Expr::Int(-1)));
+                            self.guard(
+                                p,
+                                &a.span,
+                                "arithmetic safety: signed division",
+                                overflow.negate(),
+                            )?;
+                        }
+                        Value::Scalar(x.binary(if op == "Div" { Op::Div } else { Op::Rem }, y), ty)
+                    }
+                    "Add" | "Sub" | "Mul" | "AddWithOverflow" | "SubWithOverflow"
+                    | "MulWithOverflow" => {
+                        let operator = match &op[..3] {
+                            "Add" => Op::Add,
+                            "Sub" => Op::Sub,
+                            _ => Op::Mul,
+                        };
+                        let result = x.binary(operator, y);
+                        let safe = range(&ty, c.pointer_width, result.clone())?;
+                        // Also require the mathematical result to be in range
+                        // independently of any later MIR inspection of the flag.
+                        self.guard(
+                            p,
+                            &a.span,
+                            &format!("arithmetic safety: {op}"),
+                            safe.clone(),
+                        )?;
+                        let v = Value::Scalar(result, ty);
+                        if op.ends_with("WithOverflow") {
+                            Value::aggregate(c, &dest, "tuple", vec![v, boolean(safe.negate())])?
+                        } else {
+                            v
+                        }
+                    }
+                    _ => bail!("unsupported operation {op}"),
+                }
+            }
+        };
+        if let Value::Scalar(e, _) = &value {
+            e.sort(&p.vars)?;
+        }
+        self.mem.write(&a.dest, value)
+    }
+}
+
+fn switch_value(ty: &Ty, bits: &str, width: u8) -> Result<Expr> {
+    let raw = bits.parse::<u128>()?;
+    Ok(match ty {
+        Ty::Bool if raw <= 1 => Expr::Bool(raw == 1),
+        Ty::Int(n) => {
+            let (lo, hi) = bounds(n, width)?;
+            let modulus = hi - lo + 1;
+            ensure!(raw < modulus as u128, "switch value out of range");
+            let v = raw as i128;
+            Expr::Int(if v > hi { v - modulus } else { v })
+        }
+        _ => bail!("unsupported switch type"),
+    })
+}
+
+struct Function<'a> {
+    c: &'a Crate,
+    b: &'a Body,
+    s: &'a Specification,
+    entry: Memory,
+    registry: &'a Registry<'a>,
+}
+
+impl Function<'_> {
+    fn call(
+        &self,
+        st: &mut State,
+        p: &mut Problem,
+        span: &Span,
+        name: &str,
+        operands: &[crate::mir_data::Op],
+        dest: &Place,
+    ) -> Result<()> {
+        let (b, s) = self
+            .registry
+            .get(name)
+            .with_context(|| format!("unverified callee {name}"))?;
+        ensure!(operands.len() == b.args, "incorrect callee arity");
+        let args = operands
+            .iter()
+            .map(|o| st.mem.operand(o))
+            .collect::<Result<Vec<_>>>()?;
+        let old = st.mem.clone();
+        let pre = Scope {
+            krate: self.c,
+            body: b,
+            spec: s,
+            args: &args,
+            old: &old,
+            now: &old,
+            result: None,
+        };
+        for (kind, claim) in pre.entry()? {
+            st.guard(p, span, &format!("call {name} {kind}"), claim)?;
+        }
+        if name == self.b.name {
+            let measure = s.decreases.first().context("missing decreases")?;
+            let entry = Scope {
+                args: self.entry.inputs(),
+                old: &self.entry,
+                now: &self.entry,
+                ..pre
+            };
+            let before = entry.measure(measure)?;
+            let after = pre.measure(measure)?;
+            st.guard(
+                p,
+                span,
+                "recursive measure nonnegative",
+                Expr::Int(0).binary(Op::Le, before.clone()),
+            )?;
+            st.guard(
+                p,
+                span,
+                "recursive measure decreases",
+                after.binary(Op::Lt, before),
+            )?;
+        }
+        let mut fresh = |ty: &Ty, label: &str| {
+            fresh_value(self.c, ty, label, &mut |n, t| p.fresh(n, t), &mut st.facts)
+        };
+        let result = fresh(&b.locals[0], &format!("{name}.result"))?;
+        for (i, v) in args.iter().enumerate() {
+            if let Ty::Ref(t, true) = &b.locals[i + 1] {
+                let post = fresh(t, &format!("{name}.post{i}"))?;
+                st.mem.write_ref(v, post)?;
+            }
+        }
+        let post = Scope {
+            now: &st.mem,
+            result: Some(&result),
+            ..pre
+        };
+        for (_, e) in post.exit()? {
+            st.facts.push(e)
+        }
+        st.mem.write(dest, result)
+    }
+
+    fn execute(&self, p: &mut Problem, max_steps: usize) -> Result<()> {
+        let induction = induction::Loop::analyze(self)?;
+        let initial = State {
+            measure: None,
+            mem: self.entry.clone(),
+            facts: p.preconditions.clone(),
+            seen: vec![],
+        };
+        let mut work = vec![(0usize, initial)];
+        let mut steps = 0;
+        let mut returns = 0;
+        while let Some((bb, mut st)) = work.pop() {
+            steps += 1;
+            ensure!(
+                steps <= max_steps && work.len() <= max_steps,
+                "path limit exceeded"
+            );
+            if let Some(loop_) = &induction
+                && bb == loop_.header
+                && loop_.cut(self, &mut st, p)?
+            {
+                continue;
+            }
+            ensure!(
+                !st.seen.contains(&bb),
+                "unsupported cycle at bb{bb}, requires an inductive invariant"
+            );
+            st.seen.push(bb);
+            let block = self.b.blocks.get(bb).context("missing block")?;
+            for a in &block.assigns {
+                st.assign(self.c, p, a)
+                    .with_context(|| format!("bb{bb} at line {}", a.span.line))?;
+            }
+            let span = &block.span;
+            match &block.term {
+                Term::Return => {
+                    let result = st.mem.read(&local(0))?;
+                    let scope = Scope {
+                        krate: self.c,
+                        body: self.b,
+                        spec: self.s,
+                        args: self.entry.inputs(),
+                        old: &self.entry,
+                        now: &st.mem,
+                        result: Some(&result),
+                    };
+                    let claims = scope.exit()?;
+                    ensure!(!claims.is_empty(), "missing return obligations");
+                    for (kind, claim) in claims {
+                        st.goal(p, span, format!("bb{bb} {kind}"), claim)?;
+                    }
+                    returns += 1;
+                }
+                Term::Goto(to) => work.push((*to, st)),
+                Term::Switch(o, arms, otherwise) => {
+                    let (value, ty) = st.mem.operand(o)?.scalar()?;
+                    ensure!(arms.len() <= max_steps, "switch limit exceeded");
+                    let mut fallback = vec![];
+                    for (raw, to) in arms {
+                        let condition = value
+                            .clone()
+                            .binary(Op::Eq, switch_value(&ty, raw, self.c.pointer_width)?);
+                        if condition == Expr::Bool(false) {
+                            continue;
+                        }
+                        let mut other = st.clone();
+                        other.facts.push(condition.clone());
+                        work.push((*to, other));
+                        fallback.push(condition.negate());
+                    }
+                    if !fallback.contains(&Expr::Bool(false)) {
+                        st.facts.extend(fallback);
+                        work.push((*otherwise, st));
+                    }
+                }
+                Term::Assert(o, expected, why, to) => {
+                    let (value, t) = st.mem.operand(o)?.scalar()?;
+                    ensure!(t == Ty::Bool, "expected boolean assertion");
+                    st.guard(
+                        p,
+                        span,
+                        &format!("bb{bb} arithmetic safety: {why}"),
+                        if *expected { value } else { value.negate() },
+                    )?;
+                    work.push((*to, st));
+                }
+                Term::Unreachable => {
+                    st.goal(p, span, format!("bb{bb} unreachable"), Expr::Bool(false))?
+                }
+                Term::Call(name, _, _, None) if name == PANIC => st.goal(
+                    p,
+                    span,
+                    format!("bb{bb} assertion or panic"),
+                    Expr::Bool(false),
+                )?,
+                Term::Call(name, args, dest, Some(to)) => {
+                    self.call(&mut st, p, span, name, args, dest)?;
+                    work.push((*to, st));
+                }
+                Term::Call(name, ..) => bail!("unsupported diverging call {name}"),
+                Term::Drop(..) => bail!("unsupported drop semantics"),
+            }
+        }
+        ensure!(returns > 0, "missing reachable return obligations");
+        Ok(())
+    }
+}
+
+pub fn generate(
+    c: &Crate,
+    registry: &Registry<'_>,
+    name: &str,
+    max_steps: usize,
+) -> Result<(Problem, usize)> {
+    let (b, s) = registry.get(name).context("missing selected function")?;
+
+    let mut p = Problem::default();
+    let mut facts = vec![];
+    let entry = Memory::new(c, b, &mut |n, t| p.fresh(n, t), &mut facts)?;
+    let scope = Scope {
+        krate: c,
+        body: b,
+        spec: s,
+        args: entry.inputs(),
+        old: &entry,
+        now: &entry,
+        result: None,
+    };
+    facts.extend(scope.entry()?.into_iter().map(|(_, e)| e));
+    p.preconditions = facts;
+    let inputs = p.vars.len();
+    Function {
+        c,
+        b,
+        s,
+        entry,
+        registry,
+    }
+    .execute(&mut p, max_steps)?;
+    p.validate()?;
+    Ok((p, inputs))
+}

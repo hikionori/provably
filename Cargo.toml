@@ -15,3 +15,7 @@ provably-macros = { path = "macros" }
 
 [profile.release]
 overflow-checks = true
+
+# Cache lookup hashes the actual solver and verifier executable on every run.
+[profile.dev.package.sha2]
+opt-level = 3

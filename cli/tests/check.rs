@@ -15,10 +15,6 @@ fn check(source: &str) -> Output {
     Command::new(env!("CARGO_BIN_EXE_cargo-provably"))
         .arg("provably")
         .arg(file)
-        .env(
-            "ANTT",
-            std::env::var_os("ANTT").unwrap_or_else(|| dir.path().into()),
-        )
         .output()
         .unwrap()
 }
@@ -53,7 +49,7 @@ fn reject_unsupported_source_before_backend() {
             "unsupported",
         ),
         (
-            "#[provably::ensures(result==a)] fn f(a:u8)->u8 {a*2}",
+            "#[provably::ensures(result==a)] fn f(a:u8)->u8 {a<<2}",
             "unsupported",
         ),
         (

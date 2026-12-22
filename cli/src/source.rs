@@ -1,0 +1,179 @@
+//! Standalone files use the same marker encoding as the proc macros. Rewrite
+//! only marker spans. Never pretty-print or independently compile each body.
+use crate::{
+    driver,
+    mir_data::{Crate, Span},
+};
+use anyhow::{Context, Result, bail, ensure};
+use quote::ToTokens;
+use std::{fs, path::Path};
+use syn::{Attribute, Item, spanned::Spanned, visit::Visit};
+
+struct SourceCheck(bool);
+impl<'ast> Visit<'ast> for SourceCheck {
+    fn visit_macro(&mut self, m: &'ast syn::Macro) {
+        if m.path.is_ident("assert")
+            && let Ok(condition) = m.parse_body::<syn::Expr>()
+        {
+            self.visit_expr(&condition);
+            return;
+        }
+        self.0 = true;
+    }
+    fn visit_attribute(&mut self, a: &'ast Attribute) {
+        if a.path().is_ident("cfg") || a.path().is_ident("cfg_attr") {
+            self.0 = true
+        }
+        syn::visit::visit_attribute(self, a);
+    }
+}
+
+fn marker(a: &Attribute) -> Result<String> {
+    let path = a
+        .path()
+        .segments
+        .iter()
+        .map(|s| s.ident.to_string())
+        .collect::<Vec<_>>()
+        .join("::");
+    let kind = path.strip_prefix("provably::").unwrap_or(&path);
+    if kind == "derive" {
+        let list = a.meta.require_list()?.tokens.to_string().replace(' ', "");
+        ensure!(
+            list == "Verify" || list == "provably::Verify",
+            "unsupported derive in standalone mode"
+        );
+        return Ok(String::new());
+    }
+    if kind == "doc" && path == "doc" {
+        if let syn::Meta::NameValue(m) = &a.meta
+            && let syn::Expr::Lit(l) = &m.value
+            && let syn::Lit::Str(s) = &l.lit
+        {
+            ensure!(
+                !s.value().starts_with("provably:"),
+                "reserved documentation prefix"
+            );
+            return Ok(String::new());
+        }
+        bail!("unsupported doc attribute")
+    }
+    ensure!(
+        matches!(
+            kind,
+            "requires" | "ensures" | "assumes" | "invariant" | "decreases" | "loop_invariant"
+        ),
+        "unsupported attribute {path} in standalone file"
+    );
+    let expr = a.parse_args::<syn::Expr>()?;
+    let text = format!("provably:{kind}({})", expr.to_token_stream());
+    Ok(format!("#[doc={text:?}]"))
+}
+
+pub fn prepare(src: &str) -> Result<String> {
+    let file = syn::parse_file(src)?;
+    ensure!(
+        file.shebang.is_none() && file.attrs.is_empty() && !file.items.is_empty(),
+        "expected a nonempty file without crate attributes"
+    );
+    let mut check = SourceCheck(false);
+    check.visit_file(&file);
+    ensure!(
+        !check.0,
+        "unsupported macro or conditional compilation in standalone mode"
+    );
+    let mut changes = vec![];
+    let mut attrs = vec![];
+    for item in &file.items {
+        match item {
+            Item::Use(u)
+                if u.attrs.is_empty()
+                    && u.to_token_stream().to_string().replace(' ', "")
+                        == "useprovably::prelude::*;" =>
+            {
+                changes.push((u.span().byte_range(), String::new()));
+            }
+            Item::Fn(f) => attrs.extend(&f.attrs),
+            Item::Impl(i)
+                if i.attrs.is_empty() && i.trait_.is_none() && i.generics.params.is_empty() =>
+            {
+                for method in &i.items {
+                    let syn::ImplItem::Fn(m) = method else {
+                        bail!("unsupported associated item")
+                    };
+                    attrs.extend(&m.attrs);
+                }
+            }
+            Item::Struct(s) => attrs.extend(&s.attrs),
+            Item::Enum(e) => attrs.extend(&e.attrs),
+            _ => bail!("unsupported standalone item, use Cargo mode for modules and imports"),
+        }
+    }
+    for a in attrs {
+        changes.push((a.span().byte_range(), marker(a)?));
+    }
+    changes.sort_by_key(|(r, _)| r.start);
+    let mut result = src.to_string();
+    for (range, mut replacement) in changes.into_iter().rev() {
+        let old = result.get(range.clone()).context("invalid source range")?;
+        replacement.push_str(&"\n".repeat(old.matches('\n').count()));
+        result.replace_range(range, &replacement);
+    }
+    Ok(result)
+}
+
+pub fn load(path: &Path) -> Result<(Crate, String)> {
+    let src = prepare(&fs::read_to_string(path)?)?;
+    let temp = tempfile::tempdir()?;
+    let file = temp.path().join("subject.rs");
+    fs::write(&file, &src)?;
+    let mut c = driver::file(&file)?;
+    let mut functions = 0;
+    let remap = |s: &mut Span| {
+        if Path::new(&s.file) == file {
+            s.file = path.display().to_string()
+        }
+    };
+    for b in &mut c.bodies {
+        functions += 1;
+        ensure!(
+            b.docs.iter().any(|d| d.starts_with("provably:")),
+            "missing contract for {}",
+            b.name
+        );
+        remap(&mut b.span);
+        for block in &mut b.blocks {
+            remap(&mut block.span);
+            for a in &mut block.assigns {
+                remap(&mut a.span)
+            }
+        }
+    }
+    ensure!(functions > 0, "missing functions");
+    c.source = path.display().to_string();
+    Ok((c, src))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn preserves_bodies_and_lines() {
+        let src = "use provably::prelude::*;\n#[ensures(\nresult == α)]\nfn f(α:u8)->u8 {α}";
+        let out = prepare(src).unwrap();
+        assert_eq!(out.lines().count(), src.lines().count());
+        assert!(out.ends_with("fn f(α:u8)->u8 {α}"));
+        assert!(out.contains("provably:ensures(result == α)"));
+    }
+    #[test]
+    fn refuses_unprocessed_context() {
+        for s in [
+            "",
+            "include!(\"some.rs\");",
+            "#[cfg(test)] fn f(){}",
+            "use other::prelude::*;",
+        ] {
+            assert!(prepare(s).is_err(), "{s}");
+        }
+    }
+}

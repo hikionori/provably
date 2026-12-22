@@ -1,168 +1,354 @@
-mod contract;
-mod mir;
+mod antt;
+mod cache;
+mod check;
+mod diagnostics;
+mod driver;
+mod execute;
+mod ir;
+mod memory;
+mod mir_data;
+mod process;
+mod project;
+mod replay;
+mod smt;
+mod source;
+mod spec;
 
-use anyhow::{Context, Result, bail, ensure};
-use contract::Contract;
-use mir::Goal;
-use quote::ToTokens;
+use anyhow::{Context, Result, ensure};
+use clap::Parser;
+use diagnostics::{CODES, Format, Report, Status};
+use mir_data::Span;
 use std::{
-    env, fs,
+    env,
     path::{Path, PathBuf},
-    process::{Command, ExitCode, Output},
+    process::{Command, ExitCode},
+    time::Instant,
 };
 
-fn output(o: &Output) -> String {
-    format!(
-        "{}{}",
-        String::from_utf8_lossy(&o.stdout),
-        String::from_utf8_lossy(&o.stderr)
-    )
+#[derive(Parser)]
+#[command(
+    name = "cargo provably",
+    version,
+    about = "Check Rust contracts using checked MIR and explicit proof backends",
+    after_help = "Commands: check [FILE.rs] (default), explain PV0001, doctor, clean, recheck DIR\nWithout a file, check selected Cargo library and binary targets."
+)]
+struct Args {
+    /// Rust source for standalone checking. Omit for Cargo discovery.
+    file: Option<PathBuf>,
+    #[arg(long,value_parser=["antt","z3"],default_value="antt")]
+    backend: String,
+    #[arg(long, value_enum, default_value = "human")]
+    format: Format,
+    #[arg(long)]
+    manifest_path: Option<PathBuf>,
+    #[arg(short = 'p', long)]
+    package: Option<String>,
+    #[arg(long)]
+    workspace: bool,
+    #[arg(long)]
+    function: Option<String>,
+    #[arg(long, value_delimiter = ',')]
+    features: Vec<String>,
+    #[arg(long)]
+    all_features: bool,
+    #[arg(long)]
+    no_default_features: bool,
+    #[arg(long)]
+    lib: bool,
+    #[arg(long)]
+    bin: Option<String>,
+    #[arg(long)]
+    target: Option<String>,
+    #[arg(long)]
+    locked: bool,
+    #[arg(long)]
+    no_cache: bool,
+    #[arg(long)]
+    timings: bool,
+    #[arg(long)]
+    timeout_ms: Option<u64>,
+    #[arg(long)]
+    max_steps: Option<usize>,
+    #[arg(short = 'j', long)]
+    jobs: Option<usize>,
+    /// Save checked AnTT formulas and proof files for one selected function.
+    #[arg(long)]
+    export: Option<PathBuf>,
 }
 
-fn compile(f: &syn::ItemFn, dir: &Path) -> Result<String> {
-    fs::write(dir.join("subject.rs"), f.to_token_stream().to_string())?;
-    let out = Command::new("rustup")
-        .args(["run", "nightly-2026-08-15", "rustc"])
-        .current_dir(dir)
-        .args([
-            "--edition=2024",
-            "--crate-type=lib",
-            "-C",
-            "overflow-checks=yes",
-            "--emit=mir=subject.mir",
-            "subject.rs",
-        ])
-        .output()?;
-    ensure!(out.status.success(), "rustc failed\n{}", output(&out));
-    Ok(fs::read_to_string(dir.join("subject.mir"))?)
+impl Args {
+    fn options(&self) -> project::Options {
+        project::Options {
+            manifest_path: self.manifest_path.clone(),
+            package: self.package.clone(),
+            workspace: self.workspace,
+            features: self.features.clone(),
+            all_features: self.all_features,
+            no_default_features: self.no_default_features,
+            lib: self.lib,
+            bin: self.bin.clone(),
+            target: self.target.clone(),
+            locked: self.locked,
+        }
+    }
 }
 
-fn module(c: &Contract, goals: &[Goal]) -> String {
-    let args = (0..c.args.len())
-        .map(|i| format!("x{i}"))
-        .collect::<Vec<_>>()
-        .join(" ");
-    let mut s =
-        "from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌\nfrom std.Path use ◌≡◌\n".to_string();
-    for (i, g) in goals.iter().enumerate() {
-        let params = (0..g.facts.len())
-            .map(|j| format!("h{j}"))
-            .collect::<Vec<_>>()
-            .join(" ");
-        s += &format!(
-            "\ngoal{i} : ({args} : ℕ) → {} → {}\ngoal{i} {args} {params} = omega\n",
-            g.facts.join(" → "),
-            g.claim
+fn tool(var: &str, relative: &str) -> PathBuf {
+    env::var_os(var).map(PathBuf::from).unwrap_or_else(|| {
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../target/tools")
+            .join(relative)
+    })
+}
+fn z3() -> Result<PathBuf> {
+    let mut path = tool("Z3", "z3/bin/z3");
+    if !path.is_file() && env::var_os("Z3").is_none() {
+        path = env::split_paths(&env::var_os("PATH").unwrap_or_default())
+            .map(|p| p.join("z3"))
+            .find(|p| p.is_file())
+            .context("cannot locate Z3. Run bash scripts/bootstrap.sh or set Z3")?;
+    }
+    path.canonicalize().context("cannot locate Z3 binary")
+}
+
+fn doctor() -> Result<()> {
+    println!(
+        "compiler {}\nadapter {}",
+        driver::TOOLCHAIN,
+        driver::locate()?.display()
+    );
+    let solver = z3()?;
+    let out = process::run(Command::new(&solver).arg("--version"), 5000)?;
+    ensure!(out.status.success(), "Z3 failed");
+    println!(
+        "{} ({})",
+        String::from_utf8_lossy(&out.stdout).trim(),
+        solver.display()
+    );
+    let root = tool("ANTT", "antt")
+        .canonicalize()
+        .context("missing ANTT")?;
+    for f in ["target/release/antt", "target/release/antt-core", "lib"] {
+        ensure!(root.join(f).exists(), "missing AnTT component {f}");
+    }
+    println!("AnTT {}", root.display());
+    let dir = tempfile::tempdir()?;
+    let file = dir.path().join("doctor.rs");
+    std::fs::write(&file, "#[ensures(result==x)] fn identity(x:u8)->u8{x}")?;
+    let args = Args::try_parse_from([std::ffi::OsStr::new("provably"), file.as_os_str()])?;
+    let (rows, _) = check(&args)?;
+    ensure!(
+        rows.len() == 1 && rows[0].status == Status::Proven,
+        "proof smoke test failed: {rows:?}"
+    );
+    println!("Compiler, feasibility check, AnTT and core recheck passed");
+    Ok(())
+}
+
+fn check(args: &Args) -> Result<(Vec<Report>, (u128, u128))> {
+    let started = Instant::now();
+    let mut root = None;
+    let mut source = None;
+    let mut targets = vec![];
+    let opts = args.options();
+    let cfg = if let Some(path) = &args.file {
+        ensure!(
+            !args.workspace
+                && args.package.is_none()
+                && args.manifest_path.is_none()
+                && args.features.is_empty()
+                && !args.all_features
+                && !args.no_default_features
+                && !args.lib
+                && args.bin.is_none()
+                && args.target.is_none()
+                && !args.locked,
+            "Cargo selection flags cannot be used with a standalone file"
+        );
+        let (krate, src) = source::load(path)?;
+        source = Some(src);
+        targets.push((String::new(), krate));
+        project::Config::default()
+    } else {
+        let project = project::discover(&opts)?;
+        let crates = project::compile(&opts, &project)?;
+        ensure!(
+            crates.len() == project.targets.len(),
+            "missing Cargo target capture"
+        );
+        for (t, c) in project.targets.iter().zip(crates) {
+            targets.push((format!("{}::{}::{}::", t.package, t.kind, t.name), c));
+        }
+        root = Some(project.root);
+        project.config
+    };
+    let frontend = started.elapsed().as_micros();
+    let start = Instant::now();
+    let timeout = args.timeout_ms.or(cfg.timeout_ms).unwrap_or(30_000);
+    let jobs = args
+        .jobs
+        .or(cfg.jobs)
+        .unwrap_or(if args.backend == "antt" { 1 } else { 2 });
+    let steps = args.max_steps.or(cfg.max_steps).unwrap_or(1024);
+    ensure!(
+        timeout > 0 && steps > 0 && (1..=64).contains(&jobs),
+        "require positive limits and 1..=64 jobs"
+    );
+    let pool = rayon::ThreadPoolBuilder::new()
+        .num_threads(jobs)
+        .stack_size(16 * 1024 * 1024)
+        .build()?;
+    let solver = z3()?;
+    let antt = tool("ANTT", "antt");
+    let cache = if let Some(root) = root
+        && args.backend == "z3"
+        && !args.no_cache
+    {
+        cache::Cache::new(&root, &solver)
+            .map_err(|e| eprintln!("cache disabled: {e:#}"))
+            .ok()
+    } else {
+        None
+    };
+    let settings = check::Settings {
+        backend: &args.backend,
+        solver: smt::Solver {
+            executable: &solver,
+            timeout_ms: timeout,
+        },
+        antt: &antt,
+        max_steps: steps,
+        source: source.as_deref(),
+        cache,
+        export: args.export.as_deref(),
+    };
+    let mut selected = vec![];
+    if let Some(filter) = &args.function {
+        for (i, (prefix, c)) in targets.iter().enumerate() {
+            for b in &c.bodies {
+                if filter == &format!("{prefix}{}", b.name)
+                    || filter == &b.name
+                    || Some(filter.as_str()) == b.name.rsplit("::").next()
+                {
+                    selected.push((i, Some(b.name.as_str())));
+                }
+            }
+        }
+        ensure!(
+            selected.len() == 1,
+            "expected one function named {filter}, found {}",
+            selected.len()
+        );
+    } else {
+        selected.extend((0..targets.len()).map(|i| (i, None)));
+    }
+    if args.export.is_some() {
+        ensure!(
+            args.backend == "antt"
+                && selected.len() == 1
+                && (args.function.is_some()
+                    || targets[0]
+                        .1
+                        .bodies
+                        .iter()
+                        .filter(|b| b.docs.iter().any(|s| s.starts_with("provably:")))
+                        .count()
+                        == 1),
+            "--export requires a single AnTT function, use --function NAME"
         );
     }
-    s
-}
-
-fn verify(f: &mut syn::ItemFn, antt: &Path) -> Result<bool> {
-    let c = Contract::extract(f)?;
-    let temp = tempfile::tempdir()?;
-    let dir = temp.path();
-    let mir = compile(f, dir)?;
-    let goals = mir::execute(&c, &mir)?;
-    fs::create_dir(dir.join("src"))?;
-    fs::write(dir.join("src/Lib.antt"), module(&c, &goals))?;
-    fs::write(
-        dir.join("antt-project.json"),
-        serde_json::json!({
-            "name":"provably","mounts":{"std":antt.join("lib")},"native-extensions":["nat"]
-        })
-        .to_string(),
-    )?;
-    let bin = antt.join("target/release");
-    let cache = dir.join("cache");
-    let out = Command::new(bin.join("antt"))
-        .current_dir(dir)
-        .env("ANTT_CACHE_DIR", &cache)
-        .args(["check", "src"])
-        .output()
-        .context("cannot run antt, see README")?;
-    if !out.status.success() {
-        let log = output(&out);
-        let mut failures = 0;
-        for line in log.lines().filter(|l| l.contains("TacticRefused:")) {
-            let Some((_, rest)) = line.split_once("in `goal") else {
-                continue;
-            };
-            let Some((index, msg)) = rest.split_once("`: ") else {
-                continue;
-            };
-            let g = goals.get(index.parse::<usize>()?).context("bad goal id")?;
-            eprintln!("UNPROVED {} · {} · {}\n  {msg}", c.name, g.kind, g.claim);
-            failures += 1;
-        }
-        if out.status.code() != Some(1)
-            || failures == 0
-            || log.lines().any(|l| {
-                l.starts_with("src/Lib.antt:")
-                    && !l.contains("TacticRefused:")
-                    && !l.contains("warning:")
-                    && !l.contains("declaration(s) admitted")
-            })
-        {
-            bail!("AnTT failed\n{log}")
-        }
-        for (i, arg) in c.args.iter().enumerate() {
-            eprintln!("  x{i} = {arg}")
-        }
-        return Ok(false);
+    let mut rows = vec![];
+    for (i, filter) in selected {
+        let (prefix, c) = &targets[i];
+        rows.extend(pool.install(|| settings.verify(c, prefix, filter))?);
     }
-    let core = Command::new(bin.join("antt-core"))
-        .current_dir(dir)
-        .args([
-            "--allow-native-ext",
-            "nat",
-            "--show",
-            &format!("provably.goal{}", goals.len() - 1),
-        ])
-        .arg(cache)
-        .output()
-        .context("cannot run antt-core")?;
-    ensure!(
-        core.status.success(),
-        "core recheck failed\n{}",
-        output(&core)
-    );
-    println!("PROVED {} · {} obligations", c.name, goals.len());
-    Ok(true)
+    ensure!(!rows.is_empty(), "no verification results");
+    Ok((rows, (frontend, start.elapsed().as_micros())))
 }
 
 fn run() -> Result<ExitCode> {
-    let mut args = env::args().skip(1).peekable();
-    if args.peek().is_some_and(|s| s == "provably") {
-        args.next();
+    let mut argv = env::args_os().skip(1).collect::<Vec<_>>();
+    if argv.first().is_some_and(|a| a == "provably") {
+        argv.remove(0);
     }
-    let path = args.next().context("usage: cargo provably FILE.rs")?;
-    if path == "--help" || path == "-h" {
-        println!(
-            "cargo provably FILE.rs\nCheck standalone unsigned functions using ANTT=/path/to/rattle/antt."
-        );
-        return Ok(ExitCode::SUCCESS);
+    let first = argv.first().and_then(|s| s.to_str()).unwrap_or("");
+    match first {
+        "check" => {
+            argv.remove(0);
+        }
+        "doctor" => {
+            ensure!(argv.len() == 1, "usage: cargo provably doctor");
+            doctor()?;
+            return Ok(ExitCode::SUCCESS);
+        }
+        "explain" => {
+            ensure!(argv.len() == 2, "usage: cargo provably explain PV0001");
+            let (id, msg) = CODES
+                .iter()
+                .find(|(code, _)| argv[1] == *code)
+                .context("unknown diagnostic code")?;
+            println!("{id} {msg}");
+            return Ok(ExitCode::SUCCESS);
+        }
+        "recheck" => {
+            ensure!(argv.len() == 2, "usage: cargo provably recheck DIR");
+            antt::recheck(&tool("ANTT", "antt"), Path::new(&argv[1]), 30_000)?;
+            println!(
+                "Rechecked saved formulas and proof artifacts. Source freshness was not checked."
+            );
+            return Ok(ExitCode::SUCCESS);
+        }
+        "clean" => {
+            #[derive(Parser)]
+            struct Clean {
+                #[arg(long)]
+                manifest_path: Option<PathBuf>,
+            }
+            let clean = Clean::parse_from(argv);
+            let root = project::workspace_root(&project::Options {
+                manifest_path: clean.manifest_path,
+                ..Default::default()
+            })?;
+            cache::clean(&root)?;
+            println!("Cleared Provably Z3 cache for {}", root.display());
+            return Ok(ExitCode::SUCCESS);
+        }
+        _ => {}
     }
-    ensure!(args.next().is_none(), "expected one source file");
-    let mut file = syn::parse_file(&fs::read_to_string(&path)?)?;
-    ensure!(
-        file.attrs.is_empty() && !file.items.is_empty(),
-        "expected a nonempty file without crate attributes"
-    );
-    let antt = PathBuf::from(env::var_os("ANTT").context("set ANTT to the built AnTT directory")?)
-        .canonicalize()?;
-    let mut success = true;
-    for item in &mut file.items {
-        let syn::Item::Fn(f) = item else {
-            bail!("only standalone functions are supported")
-        };
-        let name = f.sig.ident.to_string();
-        success &= verify(f, &antt).with_context(|| format!("{path} · {name}"))?;
-    }
-    Ok(if success {
-        ExitCode::SUCCESS
-    } else {
-        ExitCode::FAILURE
+    argv.insert(0, "cargo provably".into());
+    let args = Args::parse_from(argv);
+    Ok(match check(&args) {
+        Ok((rows, t)) => diagnostics::output(&rows, args.format, args.timings.then_some(t)),
+        Err(e) => {
+            let path = args
+                .file
+                .as_ref()
+                .or(args.manifest_path.as_ref())
+                .cloned()
+                .unwrap_or_else(|| "Cargo.toml".into());
+            let span = Span {
+                file: path.display().to_string(),
+                line: 1,
+                column: 1,
+                end_line: 1,
+                end_column: 1,
+            };
+            let mut r = Report::new(
+                args.function.unwrap_or_else(|| "<selection>".into()),
+                span,
+                &args.backend,
+            );
+            let msg = format!("{e:#}");
+            r.set(
+                if msg.contains("cannot locate") || msg.contains("missing compiler") {
+                    Status::Blocked
+                } else {
+                    Status::Unsupported
+                },
+                msg,
+            );
+            diagnostics::output(&[r], args.format, None)
+        }
     })
 }
 
