@@ -1,0 +1,338 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Provably verification report v1",
+  "description": "Output of cargo provably check --format json. New fields may appear. Consumers must also check process exit, selected targets, dependency closure and contract identity.",
+  "type": "object",
+  "required": ["schema_version", "results", "coverage"],
+  "properties": {
+    "schema_version": {"const": 1},
+    "results": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/result"}},
+    "coverage": {"type": "array", "items": {"$ref": "#/$defs/coverage"}},
+    "timings_us": {"description": "Inclusive phase totals in microseconds. Phases and workers can overlap.", "type": "object", "additionalProperties": {"$ref": "#/$defs/count"}},
+    "counts": {"description": "Instrumented calls per phase, including failed attempts.", "type": "object", "additionalProperties": {"$ref": "#/$defs/count"}},
+    "timings": {
+      "type": "object",
+      "required": ["frontend_us", "verification_us"],
+      "properties": {
+        "frontend_us": {"$ref": "#/$defs/count"},
+        "verification_us": {"$ref": "#/$defs/count"}
+      }
+    }
+  },
+  "if": {
+    "properties": {
+      "results": {"contains": {"properties": {"status": {"const": "Proven"}}}}
+    }
+  },
+  "then": {"properties": {"coverage": {"minItems": 1}}},
+  "$defs": {
+    "count": {"type": "integer", "minimum": 0},
+    "coordinate": {"type": "integer", "minimum": 1},
+    "strings": {"type": "array", "items": {"type": "string"}},
+    "bindings": {"type": "object", "additionalProperties": {"type": "string"}},
+    "trace": {
+      "description": "Opt-in translation evidence, not a proof input. Use a parser supporting i128 integer literals.",
+      "type": "object",
+      "required": ["version", "pointer_width", "body", "inputs", "problem", "normalized", "paths", "returns"],
+      "properties": {
+        "version": {"const": 1},
+        "pointer_width": {"enum": [16, 32, 64]},
+        "body": {"type": "object", "required": ["blocks", "locals", "arg_names", "name"]},
+        "inputs": {"$ref": "#/$defs/count"},
+        "problem": {"type": "object", "required": ["vars", "preconditions", "goals"]},
+        "normalized": {"type": "object", "required": ["vars", "preconditions", "goals"]},
+        "paths": {
+          "type": "array", "minItems": 1,
+          "items": {"type": "array", "items": {"$ref": "#/$defs/count"}}
+        },
+        "returns": {
+          "type": "array", "minItems": 1,
+          "items": {
+            "type": "object", "required": ["path", "result", "poststate", "first_goal", "goal_count"],
+            "properties": {
+              "path": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/count"}},
+              "result": {"type": ["object", "null"]},
+              "poststate": {"type": "array", "items": {"type": "array", "minItems": 2, "maxItems": 2}},
+              "first_goal": {"$ref": "#/$defs/count"},
+              "goal_count": {"type": "integer", "minimum": 1}
+            }
+          }
+        }
+      }
+    },
+    "coverage": {
+      "type": "object",
+      "required": [
+        "target", "target_triple", "features", "pointer_width", "discovered",
+        "annotated", "checked", "proven", "omitted"
+      ],
+      "properties": {
+        "target": {
+          "type": "string",
+          "description": "Standalone source path or Cargo package::kind::target identity."
+        },
+        "target_triple": {"type": "string", "minLength": 1},
+        "features": {"$ref": "#/$defs/strings", "uniqueItems": true},
+        "pointer_width": {"enum": [16, 32, 64]},
+        "discovered": {"$ref": "#/$defs/count"},
+        "annotated": {"$ref": "#/$defs/count"},
+        "checked": {"$ref": "#/$defs/count"},
+        "proven": {"$ref": "#/$defs/count"},
+        "omitted": {"$ref": "#/$defs/strings", "uniqueItems": true}
+      }
+    },
+    "span": {
+      "description": "One-based source locations. Columns count Unicode code points.",
+      "type": "object",
+      "required": ["file", "line", "column", "end_line", "end_column"],
+      "properties": {
+        "file": {"type": "string"},
+        "line": {"$ref": "#/$defs/coordinate"},
+        "column": {"$ref": "#/$defs/coordinate"},
+        "end_line": {"$ref": "#/$defs/coordinate"},
+        "end_column": {"$ref": "#/$defs/coordinate"}
+      }
+    },
+    "specification": {
+      "type": "object",
+      "required": [
+        "signature", "requires", "ensures", "assumes", "invariants", "signed",
+        "decreases", "loop_invariants", "types"
+      ],
+      "properties": {
+        "signature": {"type": "string"},
+        "requires": {"$ref": "#/$defs/strings"},
+        "ensures": {"$ref": "#/$defs/strings"},
+        "assumes": {"$ref": "#/$defs/strings"},
+        "invariants": {"$ref": "#/$defs/strings"},
+        "decreases": {"$ref": "#/$defs/strings"},
+        "loop_invariants": {"$ref": "#/$defs/strings"},
+        "signed": {"type": "boolean"},
+        "hints": {"$ref": "#/$defs/strings"},
+        "frames": {"$ref": "#/$defs/strings"},
+        "ghosts": {"$ref": "#/$defs/bindings"},
+        "safety": {"type": "boolean"},
+        "pure": {"type": "boolean"},
+        "lemma": {"type": "boolean"},
+        "definitions": {
+          "description": "Direct pure logical references keyed by crate-local callee path.",
+          "type": "object",
+          "additionalProperties": {
+            "type": "object",
+            "required": ["spec", "expression"],
+            "properties": {
+              "spec": {"$ref": "#/$defs/specification"},
+              "expression": {"type": "string", "minLength": 1}
+            }
+          }
+        },
+        "types": {
+          "type": "object",
+          "description": "Reachable compiler layouts. Preserve the entire object when comparing specifications.",
+          "additionalProperties": {
+            "type": "object",
+            "required": ["layout", "invariants", "signed"],
+            "properties": {
+              "layout": {"type": "object"},
+              "invariants": {"$ref": "#/$defs/strings"},
+              "signed": {"type": "boolean"}
+            }
+          }
+        }
+      }
+    },
+    "literal": {
+      "type": "string",
+      "description": "Typed host Rust literal. Code generators must validate exact ranges before use.",
+      "not": {"pattern": "[\\r\\n\\u2028\\u2029]"},
+      "pattern": "^(?:true|false|(?:0|[1-9][0-9]{0,38})u(?:8|16|32|64|128|size)|(?:0|-?[1-9][0-9]{0,38})i(?:8|16|32|64|128|size))$"
+    },
+    "valueShape": {
+      "$comment": "Each valueN schema uses a $ref to validate the field names here. Its sibling additionalProperties then validates every constructor payload at the next depth.",
+      "description": "A typed scalar, homogeneous fixed array, or heterogeneous tuple. An empty tuple represents unit. The renderer checks array types, numeric ranges and the shared node budget.",
+      "oneOf": [
+        {"$ref": "#/$defs/literal"},
+        {
+          "type": "object",
+          "minProperties": 1,
+          "maxProperties": 1,
+          "additionalProperties": false,
+          "properties": {
+            "array": {"type": "array", "maxItems": 256},
+            "tuple": {"type": "array", "maxItems": 1023}
+          }
+        }
+      ]
+    },
+    "argument": {
+      "description": "A shared reference is permitted only at the argument root. Each edge consumes one level, including a shared reference.",
+      "oneOf": [
+        {"$ref": "#/$defs/value0"},
+        {
+          "type": "object",
+          "required": ["shared"],
+          "additionalProperties": false,
+          "properties": {"shared": {"$ref": "#/$defs/value1"}}
+        }
+      ]
+    },
+    "value0": {"$ref": "#/$defs/valueShape", "additionalProperties": {"items": {"$ref": "#/$defs/value1"}}},
+    "value1": {"$ref": "#/$defs/valueShape", "additionalProperties": {"items": {"$ref": "#/$defs/value2"}}},
+    "value2": {"$ref": "#/$defs/valueShape", "additionalProperties": {"items": {"$ref": "#/$defs/value3"}}},
+    "value3": {"$ref": "#/$defs/valueShape", "additionalProperties": {"items": {"$ref": "#/$defs/value4"}}},
+    "value4": {"$ref": "#/$defs/valueShape", "additionalProperties": {"items": {"$ref": "#/$defs/value5"}}},
+    "value5": {"$ref": "#/$defs/valueShape", "additionalProperties": {"items": {"$ref": "#/$defs/value6"}}},
+    "value6": {"$ref": "#/$defs/valueShape", "additionalProperties": {"items": {"$ref": "#/$defs/value7"}}},
+    "value7": {"$ref": "#/$defs/valueShape", "additionalProperties": {"items": {"$ref": "#/$defs/value8"}}},
+    "value8": {"$ref": "#/$defs/valueShape", "additionalProperties": {"items": {"$ref": "#/$defs/value9"}}},
+    "value9": {"$ref": "#/$defs/valueShape", "additionalProperties": {"items": {"$ref": "#/$defs/value10"}}},
+    "value10": {"$ref": "#/$defs/valueShape", "additionalProperties": {"items": {"$ref": "#/$defs/value11"}}},
+    "value11": {"$ref": "#/$defs/valueShape", "additionalProperties": {"items": {"$ref": "#/$defs/value12"}}},
+    "value12": {"$ref": "#/$defs/valueShape", "additionalProperties": {"items": {"$ref": "#/$defs/value13"}}},
+    "value13": {"$ref": "#/$defs/valueShape", "additionalProperties": {"items": {"$ref": "#/$defs/value14"}}},
+    "value14": {"$ref": "#/$defs/valueShape", "additionalProperties": {"items": {"$ref": "#/$defs/value15"}}},
+    "value15": {"$ref": "#/$defs/valueShape", "additionalProperties": {"items": {"$ref": "#/$defs/value16"}}},
+    "value16": {"$ref": "#/$defs/valueShape", "additionalProperties": {"maxItems": 0}},
+    "replay": {
+      "type": "object",
+      "required": ["arguments", "outcome", "value"],
+      "properties": {
+        "arguments": {
+          "description": "The combined tree may contain at most 1,024 values, counting every container and scalar across the entire call. The renderer enforces this global limit.",
+          "type": "array",
+          "maxItems": 1024,
+          "items": {"$ref": "#/$defs/argument"}
+        },
+        "outcome": {"enum": ["panic", "value"]},
+        "z3_unique_result": {
+          "$ref": "#/$defs/literal",
+          "description": "Optional Z3-derived result for these arguments only, even on an AnTT run."
+        }
+      },
+      "if": {"properties": {"outcome": {"const": "panic"}}},
+      "then": {"properties": {"value": {"type": "null"}}},
+      "else": {"properties": {"value": {"$ref": "#/$defs/literal"}}}
+    },
+    "result": {
+      "type": "object",
+      "required": [
+        "function", "status", "code", "message", "span", "backend", "assumptions",
+        "specification", "dependencies", "obligations", "counterexample", "replay",
+        "cached", "level", "artifact"
+      ],
+      "properties": {
+        "function": {"type": "string"},
+        "trace": {"$ref": "#/$defs/trace"},
+        "message": {"type": "string"},
+        "span": {"$ref": "#/$defs/span"},
+        "backend": {"enum": ["antt", "z3"]},
+        "mode": {"enum": ["fast", "strict", "hybrid"]},
+        "provenance": {
+          "enum": ["SolverVerified", "KernelChecked", "ConcreteCounterexample",
+            "UnconfirmedCandidate", "Unknown", "Unsupported", "Blocked", "InternalError"]
+        },
+        "screening": {
+          "description": "Hybrid Z3 answers for negated goals. Counts exclude entry feasibility.",
+          "type": "object",
+          "required": ["sat", "unsat", "unknown"],
+          "properties": {
+            "sat": {"$ref": "#/$defs/count"},
+            "unsat": {"$ref": "#/$defs/count"},
+            "unknown": {"$ref": "#/$defs/count"}
+          }
+        },
+        "assumptions": {"$ref": "#/$defs/strings"},
+        "specification": {"$ref": "#/$defs/specification"},
+        "dependencies": {"$ref": "#/$defs/strings"},
+        "obligations": {"$ref": "#/$defs/count"},
+        "exit_invariant_goals": {"description": "Exit invariant obligations emitted across return paths, including their definedness guards. Input-only declarations do not count.", "$ref": "#/$defs/count"},
+        "counterexample": {"anyOf": [{"type": "null"}, {"$ref": "#/$defs/bindings"}]},
+        "cached": {"type": "boolean"},
+        "artifact": {"type": ["string", "null"]},
+        "evidence_level": {"const": "L5"},
+        "open_goals": {
+          "description": "Function-local zero-based obligations left open by the proof engine.",
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "required": ["index", "kind", "span"],
+            "properties": {
+              "index": {"$ref": "#/$defs/count"},
+              "kind": {"type": "string", "minLength": 1},
+              "span": {"$ref": "#/$defs/span"}
+            }
+          }
+        }
+      },
+      "if": {"required": ["evidence_level"]},
+      "then": {
+        "properties": {
+          "status": {"const": "Proven"},
+          "artifact": {"type": "string", "minLength": 1},
+          "backend": {"const": "antt"},
+          "cached": {"const": false}
+        }
+      },
+      "oneOf": [
+        {
+          "not": {"required": ["open_goals"]},
+          "properties": {
+            "status": {"const": "Proven"},
+            "code": {"const": "PV0000"},
+            "function": {"minLength": 1},
+            "obligations": {"minimum": 1},
+            "level": {"enum": ["L2", "L3", "L4"]},
+            "counterexample": {"type": "null"}
+          }
+        },
+        {
+          "properties": {
+            "status": {"const": "Disproven"},
+            "code": {"const": "PV0001"},
+            "counterexample": {"type": "object"},
+            "replay": {"$ref": "#/$defs/replay"}
+          }
+        },
+        {"properties": {"status": {"const": "Unknown"}, "code": {"const": "PV0002"}, "provenance": {"enum": ["Unknown", "UnconfirmedCandidate"]}}},
+        {"properties": {"status": {"const": "Unsupported"}, "code": {"const": "PV0003"}, "provenance": {"const": "Unsupported"}}},
+        {"properties": {"status": {"const": "Blocked"}, "code": {"enum": ["PV0004", "PV0006"]}, "provenance": {"const": "Blocked"}}},
+        {"properties": {"status": {"const": "InternalError"}, "code": {"const": "PV0005"}, "provenance": {"const": "InternalError"}}}
+      ],
+      "dependentRequired": {"mode": ["provenance"], "provenance": ["mode"], "screening": ["mode"]},
+      "allOf": [
+        {
+          "if": {"properties": {"backend": {"const": "z3"}}},
+          "then": {"properties": {"mode": {"const": "fast"}}},
+          "else": {"properties": {"mode": {"enum": ["strict", "hybrid"]}, "cached": {"const": false}}}
+        },
+        {
+          "if": {"required": ["screening"]},
+          "then": {"properties": {"mode": {"const": "hybrid"}}}
+        },
+        {
+          "if": {"properties": {"status": {"const": "Proven"}, "backend": {"const": "z3"}}},
+          "then": {"properties": {"provenance": {"const": "SolverVerified"}}}
+        },
+        {
+          "if": {"properties": {"status": {"const": "Proven"}, "backend": {"const": "antt"}}},
+          "then": {"properties": {"provenance": {"const": "KernelChecked"}, "screening": {"properties": {"sat": {"const": 0}}}}}
+        },
+        {
+          "if": {"properties": {"status": {"const": "Unknown"}, "counterexample": {"type": "object"}}},
+          "then": {"properties": {"provenance": {"const": "UnconfirmedCandidate"}}},
+          "else": {"properties": {"provenance": {"not": {"const": "UnconfirmedCandidate"}}}}
+        },
+        {
+          "if": {"properties": {"status": {"const": "Proven"}}},
+          "else": {"properties": {"level": {"type": "null"}, "cached": {"const": false}}}
+        },
+        {
+          "if": {"properties": {"status": {"const": "Disproven"}}},
+          "then": {"properties": {"provenance": {"const": "ConcreteCounterexample"}}},
+          "else": {"properties": {"replay": {"type": "null"}}}
+        }
+      ]
+    }
+  }
+}

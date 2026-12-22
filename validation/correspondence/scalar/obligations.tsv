@@ -1,0 +1,184 @@
+suite	function	goal	source_line	mir_span	path	kind	active_inputs	false_inputs
+originals	route	0	3	11.2-11.2	0/1/9	bb9 ensures #1	2	0
+originals	route	1	4	11.2-11.2	0/1/9	bb9 ensures #2	2	0
+originals	route	2	9	9.24-9.29	0/2/3	arithmetic safety: AddWithOverflow	253	0
+originals	route	3	9	9.24-9.29	0/2/3	bb3 arithmetic safety: Add overflow	253	0
+originals	route	4	10	10.5-10.13	0/2/3/5/7	arithmetic safety: AddWithOverflow	253	0
+originals	route	5	10	10.5-10.13	0/2/3/5/7	bb7 arithmetic safety: Add overflow	253	0
+originals	route	6	3	11.2-11.2	0/2/3/5/7/8/9	bb9 ensures #1	253	0
+originals	route	7	4	11.2-11.2	0/2/3/5/7/8/9	bb9 ensures #2	253	0
+originals	route	8	9	9.39-9.44	0/2/4	arithmetic safety: SubWithOverflow	253	0
+originals	route	9	9	9.39-9.44	0/2/4	bb4 arithmetic safety: Sub overflow	253	0
+originals	route	10	10	10.5-10.13	0/2/4/6/7	arithmetic safety: AddWithOverflow	253	0
+originals	route	11	10	10.5-10.13	0/2/4/6/7	bb7 arithmetic safety: Add overflow	253	0
+originals	route	12	3	11.2-11.2	0/2/4/6/7/8/9	bb9 ensures #1	253	0
+originals	route	13	4	11.2-11.2	0/2/4/6/7/8/9	bb9 ensures #2	253	0
+originals	classify	0	13	21.2-21.2	0/1/5	bb5 ensures #1	253	0
+originals	classify	1	13	21.2-21.2	0/2/5	bb5 ensures #1	1	0
+originals	classify	2	13	21.2-21.2	0/3/5	bb5 ensures #1	1	0
+originals	classify	3	13	21.2-21.2	0/4/5	bb5 ensures #1	1	0
+originals	quotient	0	27	27.5-27.10	0	bb0 arithmetic safety: division by zero	65279	0
+originals	quotient	1	27	27.5-27.10	0/1	bb1 arithmetic safety: Div overflow	65279	0
+originals	quotient	2	27	27.5-27.10	0/1/2	arithmetic safety: signed division	65279	0
+originals	quotient	3	25	28.2-28.2	0/1/2	bb2 definedness: ensures #1	65279	0
+originals	quotient	4	25	28.2-28.2	0/1/2	bb2 ensures #1	65279	0
+originals	residue	0	30	40.2-40.2	0/1/10	bb10 definedness: ensures #1	256	0
+originals	residue	1	30	40.2-40.2	0/1/10	bb10 ensures #1	256	0
+originals	residue	2	31	40.2-40.2	0/1/10	bb10 definedness: ensures #2	256	0
+originals	residue	3	31	40.2-40.2	0/1/10	bb10 ensures #2	256	0
+originals	residue	4	30	40.2-40.2	0/2/3/5/10	bb10 definedness: ensures #1	1	0
+originals	residue	5	30	40.2-40.2	0/2/3/5/10	bb10 ensures #1	1	0
+originals	residue	6	31	40.2-40.2	0/2/3/5/10	bb10 definedness: ensures #2	1	0
+originals	residue	7	31	40.2-40.2	0/2/3/5/10	bb10 ensures #2	1	0
+originals	residue	8	39	39.5-39.10	0/2/3/6/7	bb7 arithmetic safety: remainder by zero	254	0
+originals	residue	9	39	39.5-39.10	0/2/3/6/7/8	bb8 arithmetic safety: Rem overflow	254	0
+originals	residue	10	39	39.5-39.10	0/2/3/6/7/8/9	arithmetic safety: signed division	254	0
+originals	residue	11	30	40.2-40.2	0/2/3/6/7/8/9/10	bb10 definedness: ensures #1	254	0
+originals	residue	12	30	40.2-40.2	0/2/3/6/7/8/9/10	bb10 ensures #1	254	0
+originals	residue	13	31	40.2-40.2	0/2/3/6/7/8/9/10	bb10 definedness: ensures #2	254	0
+originals	residue	14	31	40.2-40.2	0/2/3/6/7/8/9/10	bb10 ensures #2	254	0
+originals	residue	15	39	39.5-39.10	0/2/4/7	bb7 arithmetic safety: remainder by zero	65025	0
+originals	residue	16	39	39.5-39.10	0/2/4/7/8	bb8 arithmetic safety: Rem overflow	65025	0
+originals	residue	17	39	39.5-39.10	0/2/4/7/8/9	arithmetic safety: signed division	65025	0
+originals	residue	18	30	40.2-40.2	0/2/4/7/8/9/10	bb10 definedness: ensures #1	65025	0
+originals	residue	19	30	40.2-40.2	0/2/4/7/8/9/10	bb10 ensures #1	65025	0
+originals	residue	20	31	40.2-40.2	0/2/4/7/8/9/10	bb10 definedness: ensures #2	65025	0
+originals	residue	21	31	40.2-40.2	0/2/4/7/8/9/10	bb10 ensures #2	65025	0
+originals	guarded	0	42	44.1-44.30	entry	definedness: requires #1	256	0
+originals	guarded	1	45	45.15-45.21	0/1	bb1 arithmetic safety: division by zero	195	0
+originals	guarded	2	45	45.15-45.21	0/1/3	bb3 arithmetic safety: Div overflow	195	0
+originals	guarded	3	45	45.15-45.21	0/1/3/4	arithmetic safety: signed division	195	0
+originals	guarded	4	43	46.2-46.2	0/1/3/4/5	bb5 definedness: ensures #1	195	0
+originals	guarded	5	43	46.2-46.2	0/1/3/4/5	bb5 ensures #1	195	0
+originals	guarded	6	43	46.2-46.2	0/2/5	bb5 definedness: ensures #1	1	0
+originals	guarded	7	43	46.2-46.2	0/2/5	bb5 ensures #1	1	0
+originals	discount	0	52	52.18-52.24	0/1	arithmetic safety: SubWithOverflow	244	0
+originals	discount	1	52	52.18-52.24	0/1	bb1 arithmetic safety: Sub overflow	244	0
+originals	discount	2	48	53.2-53.2	0/1/2/4	bb4 ensures #1	244	0
+originals	discount	3	49	53.2-53.2	0/1/2/4	bb4 ensures #2	244	0
+originals	discount	4	50	53.2-53.2	0/1/2/4	bb4 ensures #3	244	0
+originals	discount	5	48	53.2-53.2	0/3/4	bb4 ensures #1	12	0
+originals	discount	6	49	53.2-53.2	0/3/4	bb4 ensures #2	12	0
+originals	discount	7	50	53.2-53.2	0/3/4	bb4 ensures #3	12	0
+originals	magnitude	0	58	58.16-58.18	0/1	bb1 arithmetic safety: negation overflow	127	0
+originals	magnitude	1	58	58.16-58.18	0/1/2	arithmetic safety: negation	127	0
+originals	magnitude	2	56	59.2-59.2	0/1/2/4	bb4 ensures #1	127	0
+originals	magnitude	3	56	59.2-59.2	0/3/4	bb4 ensures #1	128	0
+originals	rescale	0	64	64.5-64.11	0	arithmetic safety: MulWithOverflow	85	0
+originals	rescale	1	64	64.5-64.11	0	bb0 arithmetic safety: Mul overflow	85	0
+originals	rescale	2	65	65.5-65.10	0/1	arithmetic safety: SubWithOverflow	85	0
+originals	rescale	3	65	65.5-65.10	0/1	bb1 arithmetic safety: Sub overflow	85	0
+originals	rescale	4	62	66.2-66.2	0/1/2	bb2 ensures #1	85	0
+originals	decode	0	68	71.2-71.2	0	bb0 ensures #1	256	0
+originals	checked	0	77	77.5-77.11	0/1	bb1 arithmetic safety: Shl overflow	32	0
+originals	checked	1	77	77.5-77.11	0/1/3	arithmetic safety: shift count	32	0
+originals	checked	2	74	78.2-78.2	0/1/3	bb3 ensures #1	32	0
+originals	checked	3	76	76.5-76.20	0/2	bb2 assertion or panic	0	0
+originals	permission	0	80	83.2-83.2	0/1/3	bb3 ensures #1	4	0
+originals	permission	1	80	83.2-83.2	0/2/3	bb3 ensures #1	4	0
+originals	floor_half	0	87	87.5-87.11	0	bb0 arithmetic safety: Shr overflow	256	0
+originals	floor_half	1	87	87.5-87.11	0/1	arithmetic safety: shift count	256	0
+originals	floor_half	2	85	88.2-88.2	0/1	bb1 ensures #1	256	0
+originals	wide	0	92	92.17-92.32	0	arithmetic safety: MulWithOverflow	256	0
+originals	wide	1	92	92.17-92.32	0	bb0 arithmetic safety: Mul overflow	256	0
+originals	wide	2	92	92.5-92.32	0/1	arithmetic safety: SubWithOverflow	256	0
+originals	wide	3	92	92.5-92.32	0/1	bb1 arithmetic safety: Sub overflow	256	0
+originals	wide	4	90	93.2-93.2	0/1/2	bb2 ensures #1	256	0
+originals	flag	0	97	97.5-97.34	0	arithmetic safety: AddWithOverflow	512	0
+originals	flag	1	97	97.5-97.34	0	bb0 arithmetic safety: Add overflow	512	0
+originals	flag	2	95	98.2-98.2	0/1	bb1 ensures #1	512	0
+mutants	route	0	3	11.2-11.2	0/1/9	bb9 ensures #1	4	1
+mutants	route	1	4	11.2-11.2	0/1/9	bb9 ensures #2	4	0
+mutants	route	2	9	9.24-9.29	0/2/3	arithmetic safety: AddWithOverflow	252	0
+mutants	route	3	9	9.24-9.29	0/2/3	bb3 arithmetic safety: Add overflow	252	0
+mutants	route	4	10	10.5-10.13	0/2/3/5/7	arithmetic safety: AddWithOverflow	252	0
+mutants	route	5	10	10.5-10.13	0/2/3/5/7	bb7 arithmetic safety: Add overflow	252	0
+mutants	route	6	3	11.2-11.2	0/2/3/5/7/8/9	bb9 ensures #1	252	0
+mutants	route	7	4	11.2-11.2	0/2/3/5/7/8/9	bb9 ensures #2	252	0
+mutants	route	8	9	9.39-9.44	0/2/4	arithmetic safety: SubWithOverflow	252	0
+mutants	route	9	9	9.39-9.44	0/2/4	bb4 arithmetic safety: Sub overflow	252	0
+mutants	route	10	10	10.5-10.13	0/2/4/6/7	arithmetic safety: AddWithOverflow	252	0
+mutants	route	11	10	10.5-10.13	0/2/4/6/7	bb7 arithmetic safety: Add overflow	252	0
+mutants	route	12	3	11.2-11.2	0/2/4/6/7/8/9	bb9 ensures #1	252	0
+mutants	route	13	4	11.2-11.2	0/2/4/6/7/8/9	bb9 ensures #2	252	0
+mutants	classify	0	13	21.2-21.2	0/1/5	bb5 ensures #1	253	1
+mutants	classify	1	13	21.2-21.2	0/2/5	bb5 ensures #1	1	0
+mutants	classify	2	13	21.2-21.2	0/3/5	bb5 ensures #1	1	1
+mutants	classify	3	13	21.2-21.2	0/4/5	bb5 ensures #1	1	0
+mutants	quotient	0	27	27.5-27.10	0	bb0 arithmetic safety: remainder by zero	65279	0
+mutants	quotient	1	27	27.5-27.10	0/1	bb1 arithmetic safety: Rem overflow	65279	0
+mutants	quotient	2	27	27.5-27.10	0/1/2	arithmetic safety: signed division	65279	0
+mutants	quotient	3	25	28.2-28.2	0/1/2	bb2 definedness: ensures #1	65279	0
+mutants	quotient	4	25	28.2-28.2	0/1/2	bb2 ensures #1	65279	64414
+mutants	residue	0	30	40.2-40.2	0/1/10	bb10 definedness: ensures #1	256	0
+mutants	residue	1	30	40.2-40.2	0/1/10	bb10 ensures #1	256	0
+mutants	residue	2	31	40.2-40.2	0/1/10	bb10 definedness: ensures #2	256	0
+mutants	residue	3	31	40.2-40.2	0/1/10	bb10 ensures #2	256	0
+mutants	residue	4	30	40.2-40.2	0/2/3/5/10	bb10 definedness: ensures #1	1	0
+mutants	residue	5	30	40.2-40.2	0/2/3/5/10	bb10 ensures #1	1	0
+mutants	residue	6	31	40.2-40.2	0/2/3/5/10	bb10 definedness: ensures #2	1	0
+mutants	residue	7	31	40.2-40.2	0/2/3/5/10	bb10 ensures #2	1	0
+mutants	residue	8	39	39.5-39.10	0/2/3/6/7	bb7 arithmetic safety: remainder by zero	254	0
+mutants	residue	9	39	39.5-39.10	0/2/3/6/7/8	bb8 arithmetic safety: Rem overflow	254	1
+mutants	residue	10	39	39.5-39.10	0/2/3/6/7/8/9	arithmetic safety: signed division	253	0
+mutants	residue	11	30	40.2-40.2	0/2/3/6/7/8/9/10	bb10 definedness: ensures #1	253	0
+mutants	residue	12	30	40.2-40.2	0/2/3/6/7/8/9/10	bb10 ensures #1	253	0
+mutants	residue	13	31	40.2-40.2	0/2/3/6/7/8/9/10	bb10 definedness: ensures #2	253	0
+mutants	residue	14	31	40.2-40.2	0/2/3/6/7/8/9/10	bb10 ensures #2	253	0
+mutants	residue	15	39	39.5-39.10	0/2/4/7	bb7 arithmetic safety: remainder by zero	65025	0
+mutants	residue	16	39	39.5-39.10	0/2/4/7/8	bb8 arithmetic safety: Rem overflow	65025	0
+mutants	residue	17	39	39.5-39.10	0/2/4/7/8/9	arithmetic safety: signed division	65025	0
+mutants	residue	18	30	40.2-40.2	0/2/4/7/8/9/10	bb10 definedness: ensures #1	65025	0
+mutants	residue	19	30	40.2-40.2	0/2/4/7/8/9/10	bb10 ensures #1	65025	0
+mutants	residue	20	31	40.2-40.2	0/2/4/7/8/9/10	bb10 definedness: ensures #2	65025	0
+mutants	residue	21	31	40.2-40.2	0/2/4/7/8/9/10	bb10 ensures #2	65025	0
+mutants	guarded	0	42	44.1-44.30	entry	definedness: requires #1	256	0
+mutants	guarded	1	45	45.15-45.21	0/1	bb1 arithmetic safety: division by zero	128	1
+mutants	guarded	2	45	45.15-45.21	0/1/3	bb3 arithmetic safety: Div overflow	127	0
+mutants	guarded	3	45	45.15-45.21	0/1/3/4	arithmetic safety: signed division	127	0
+mutants	guarded	4	43	46.2-46.2	0/1/3/4/5	bb5 definedness: ensures #1	127	0
+mutants	guarded	5	43	46.2-46.2	0/1/3/4/5	bb5 ensures #1	127	0
+mutants	guarded	6	43	46.2-46.2	0/2/5	bb5 definedness: ensures #1	68	0
+mutants	guarded	7	43	46.2-46.2	0/2/5	bb5 ensures #1	68	0
+mutants	discount	0	52	52.18-52.24	0/1	arithmetic safety: SubWithOverflow	245	1
+mutants	discount	1	52	52.18-52.24	0/1	bb1 arithmetic safety: Sub overflow	244	0
+mutants	discount	2	48	53.2-53.2	0/1/2/4	bb4 ensures #1	244	0
+mutants	discount	3	49	53.2-53.2	0/1/2/4	bb4 ensures #2	244	0
+mutants	discount	4	50	53.2-53.2	0/1/2/4	bb4 ensures #3	244	0
+mutants	discount	5	48	53.2-53.2	0/3/4	bb4 ensures #1	11	0
+mutants	discount	6	49	53.2-53.2	0/3/4	bb4 ensures #2	11	0
+mutants	discount	7	50	53.2-53.2	0/3/4	bb4 ensures #3	11	0
+mutants	magnitude	0	58	58.16-58.18	0/1	bb1 arithmetic safety: negation overflow	128	1
+mutants	magnitude	1	58	58.16-58.18	0/1/2	arithmetic safety: negation	127	0
+mutants	magnitude	2	56	59.2-59.2	0/1/2/4	bb4 ensures #1	127	0
+mutants	magnitude	3	56	59.2-59.2	0/3/4	bb4 ensures #1	128	0
+mutants	rescale	0	64	64.5-64.11	0	arithmetic safety: MulWithOverflow	86	1
+mutants	rescale	1	64	64.5-64.11	0	bb0 arithmetic safety: Mul overflow	85	0
+mutants	rescale	2	65	65.5-65.10	0/1	arithmetic safety: SubWithOverflow	85	0
+mutants	rescale	3	65	65.5-65.10	0/1	bb1 arithmetic safety: Sub overflow	85	0
+mutants	rescale	4	62	66.2-66.2	0/1/2	bb2 ensures #1	85	0
+mutants	decode	0	68	71.2-71.2	0	bb0 ensures #1	256	256
+mutants	checked	0	77	77.5-77.11	0/1	bb1 arithmetic safety: Shl overflow	31	0
+mutants	checked	1	77	77.5-77.11	0/1/3	arithmetic safety: shift count	31	0
+mutants	checked	2	74	78.2-78.2	0/1/3	bb3 ensures #1	31	0
+mutants	checked	3	76	76.5-76.20	0/2	bb2 assertion or panic	1	1
+mutants	permission	0	80	83.2-83.2	0/1/3	bb3 ensures #1	4	2
+mutants	permission	1	80	83.2-83.2	0/2/3	bb3 ensures #1	4	2
+mutants	floor_half	0	87	87.5-87.11	0	bb0 arithmetic safety: Shl overflow	256	0
+mutants	floor_half	1	87	87.5-87.11	0/1	arithmetic safety: shift count	256	0
+mutants	floor_half	2	85	88.2-88.2	0/1	bb1 ensures #1	256	255
+mutants	wide	0	92	92.17-92.32	0	arithmetic safety: MulWithOverflow	256	0
+mutants	wide	1	92	92.17-92.32	0	bb0 arithmetic safety: Mul overflow	256	0
+mutants	wide	2	92	92.5-92.32	0/1	arithmetic safety: SubWithOverflow	256	0
+mutants	wide	3	92	92.5-92.32	0/1	bb1 arithmetic safety: Sub overflow	256	0
+mutants	wide	4	90	93.2-93.2	0/1/2	bb2 ensures #1	256	255
+mutants	flag	0	97	97.5-97.37	0	arithmetic safety: AddWithOverflow	512	0
+mutants	flag	1	97	97.5-97.37	0	bb0 arithmetic safety: Add overflow	512	0
+mutants	flag	2	95	98.2-98.2	0/1	bb1 ensures #1	512	512
+partial	undefined_entry	0	1	3.1-3.36	entry	definedness: requires #1	256	1
+partial	undefined_entry	1	2	5.2-5.2	0	bb0 ensures #1	12	0
+partial	undefined_exit	0	8	11.2-11.2	0/1/4	bb4 definedness: ensures #1	1	1
+partial	undefined_exit	1	8	11.2-11.2	0/1/4	bb4 ensures #1	1	0
+partial	undefined_exit	2	10	10.28-10.34	0/2	bb2 arithmetic safety: division by zero	12	0
+partial	undefined_exit	3	8	11.2-11.2	0/2/3/4	bb4 definedness: ensures #1	12	0
+partial	undefined_exit	4	8	11.2-11.2	0/2/3/4	bb4 ensures #1	12	0

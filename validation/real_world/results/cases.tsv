@@ -1,0 +1,155 @@
+project	source	function	lowered	signature	marker_code	marker_span	contract_attrs	marker	contract	rewrite	contract_goals	contract_level	diagnostics
+anstyle	color.rs:22-26	color::Color::on	0	0	PV0003	signature	0	Unsupported	Unsupported	-	0	-	generic template has no supported concrete instance or an unsupported specialization
+anstyle	color.rs:30-32	color::Color::on_default	1	1	PV0004	signature	0	Blocked	Blocked	-	0	-	callee style::Style::fg_color
+anstyle	color.rs:36-42	color::Color::render_fg	1	1	PV0004	signature	0	Blocked	Blocked	-	0	-	callee color::Ansi256Color::as_fg_buffer
+anstyle	color.rs:46-53	color::Color::write_fg_to	0	0	PV0003	signature	0	Unsupported	Unsupported	-	0	-	unsupported rvalue move _13 as &mut dyn std::io::Write (PointerCoercion(Unsize, Implicit))
+anstyle	color.rs:57-63	color::Color::render_bg	1	1	PV0004	signature	0	Blocked	Blocked	-	0	-	callee color::Ansi256Color::as_bg_buffer
+anstyle	color.rs:67-74	color::Color::write_bg_to	0	0	PV0003	signature	0	Unsupported	Unsupported	-	0	-	unsupported rvalue move _13 as &mut dyn std::io::Write (PointerCoercion(Unsize, Implicit))
+anstyle	color.rs:77-83	color::Color::render_underline	1	1	PV0004	signature	0	Blocked	Blocked	-	0	-	callee color::Ansi256Color::as_underline_buffer
+anstyle	color.rs:87-94	color::Color::write_underline_to	0	0	PV0003	signature	0	Unsupported	Unsupported	-	0	-	unsupported rvalue move _13 as &mut dyn std::io::Write (PointerCoercion(Unsize, Implicit))
+anstyle	color.rs:99-101	<color::Color as core::convert::From<color::AnsiColor>>::from	0	0	PV0003	signature	0	Unsupported	Unsupported	-	0	-	unsupported external trait implementation
+anstyle	color.rs:106-108	<color::Color as core::convert::From<color::Ansi256Color>>::from	0	0	PV0003	signature	0	Unsupported	Unsupported	-	0	-	unsupported external trait implementation
+anstyle	color.rs:113-115	<color::Color as core::convert::From<color::RgbColor>>::from	0	0	PV0003	signature	0	Unsupported	Unsupported	-	0	-	unsupported external trait implementation
+anstyle	color.rs:120-122	<color::Color as core::convert::From<u8>>::from	0	0	PV0003	signature	0	Unsupported	Unsupported	-	0	-	unsupported external trait implementation
+anstyle	color.rs:127-129	<color::Color as core::convert::From<(u8, u8, u8)>>::from	0	0	PV0003	signature	0	Unsupported	Unsupported	-	0	-	unsupported external trait implementation
+anstyle	color.rs:191-195	color::AnsiColor::on	0	0	PV0003	signature	0	Unsupported	Unsupported	-	0	-	generic template has no supported concrete instance or an unsupported specialization
+anstyle	color.rs:199-201	color::AnsiColor::on_default	1	1	PV0004	signature	0	Blocked	Blocked	-	0	-	callee style::Style::fg_color
+anstyle	color.rs:205-207	color::AnsiColor::render_fg	1	1	PV0004	signature	0	Blocked	Blocked	-	0	-	callee color::AnsiColor::as_fg_str
+anstyle	color.rs:210-229	color::AnsiColor::as_fg_str	0	0	PV0003	signature	0	Unsupported	Unsupported	-	0	-	unsupported constant type &str
+anstyle	color.rs:232-234	color::AnsiColor::as_fg_buffer	0	0	PV0003	signature	0	Unsupported	Unsupported	-	0	-	unsupported external trait dispatch to ::core::default::Default::default
+anstyle	color.rs:238-240	color::AnsiColor::render_bg	1	1	PV0004	signature	0	Blocked	Blocked	-	0	-	callee color::AnsiColor::as_bg_str
+anstyle	color.rs:243-262	color::AnsiColor::as_bg_str	0	0	PV0003	signature	0	Unsupported	Unsupported	-	0	-	unsupported constant type &str
+anstyle	color.rs:265-267	color::AnsiColor::as_bg_buffer	0	0	PV0003	signature	0	Unsupported	Unsupported	-	0	-	unsupported external trait dispatch to ::core::default::Default::default
+anstyle	color.rs:270-273	color::AnsiColor::as_underline_buffer	0	0	PV0003	signature	0	Unsupported	Unsupported	-	0	-	unsupported external trait dispatch to ::core::convert::From::from
+anstyle	color.rs:278-318	color::AnsiColor::bright	1	1	PV0003	signature	1	Unsupported	Unsupported	-	0	-	unsupported safety-only return type | unsupported contract expression result as u8
+anstyle	color.rs:322-341	color::AnsiColor::is_bright	1	1	PV0000	signature	1	Proven	Unsupported	-	0	-	unsupported contract expression self as u8
+anstyle	color.rs:357-361	color::Ansi256Color::on	0	0	PV0003	signature	0	Unsupported	Unsupported	-	0	-	generic template has no supported concrete instance or an unsupported specialization
+anstyle	color.rs:365-367	color::Ansi256Color::on_default	1	1	PV0004	signature	0	Blocked	Blocked	-	0	-	callee style::Style::fg_color
+anstyle	color.rs:371-373	color::Ansi256Color::index	1	1	PV0000	signature	1	Proven	Proven	-	1	L3	-
+anstyle	color.rs:377-397	color::Ansi256Color::into_ansi	1	1	PV0003	signature	1	Unsupported	Proven	-	17	L4	unsupported safety-only return type
+anstyle	color.rs:401-420	color::Ansi256Color::from_ansi	1	1	PV0003	signature	1	Unsupported	Proven	-	17	L3	unsupported safety-only return type
+anstyle	color.rs:424-426	color::Ansi256Color::render_fg	1	1	PV0004	signature	0	Blocked	Blocked	-	0	-	callee color::Ansi256Color::as_fg_buffer
+anstyle	color.rs:429-434	color::Ansi256Color::as_fg_buffer	0	0	PV0003	signature	0	Unsupported	Unsupported	-	0	-	unsupported external trait dispatch to ::core::default::Default::default
+anstyle	color.rs:438-440	color::Ansi256Color::render_bg	1	1	PV0004	signature	0	Blocked	Blocked	-	0	-	callee color::Ansi256Color::as_bg_buffer
+anstyle	color.rs:443-448	color::Ansi256Color::as_bg_buffer	0	0	PV0003	signature	0	Unsupported	Unsupported	-	0	-	unsupported external trait dispatch to ::core::default::Default::default
+anstyle	color.rs:451-456	color::Ansi256Color::as_underline_buffer	0	0	PV0003	signature	0	Unsupported	Unsupported	-	0	-	unsupported external trait dispatch to ::core::default::Default::default
+anstyle	color.rs:461-463	<color::Ansi256Color as core::convert::From<u8>>::from	0	0	PV0003	signature	1	Unsupported	Unsupported	-	0	-	unsupported external trait implementation
+anstyle	color.rs:468-470	<color::Ansi256Color as core::convert::From<color::AnsiColor>>::from	0	0	PV0003	signature	0	Unsupported	Unsupported	-	0	-	unsupported external trait implementation
+anstyle	color.rs:481-485	color::RgbColor::on	0	0	PV0003	signature	0	Unsupported	Unsupported	-	0	-	generic template has no supported concrete instance or an unsupported specialization
+anstyle	color.rs:489-491	color::RgbColor::on_default	1	1	PV0004	signature	0	Blocked	Blocked	-	0	-	callee style::Style::fg_color
+anstyle	color.rs:495-497	color::RgbColor::r	1	1	PV0000	signature	1	Proven	Proven	-	1	L3	-
+anstyle	color.rs:501-503	color::RgbColor::g	1	1	PV0000	signature	1	Proven	Proven	-	1	L3	-
+anstyle	color.rs:507-509	color::RgbColor::b	1	1	PV0000	signature	1	Proven	Proven	-	1	L3	-
+anstyle	color.rs:513-515	color::RgbColor::render_fg	1	1	PV0004	signature	0	Blocked	Blocked	-	0	-	callee color::RgbColor::as_fg_buffer
+anstyle	color.rs:518-527	color::RgbColor::as_fg_buffer	0	0	PV0003	signature	0	Unsupported	Unsupported	-	0	-	unsupported external trait dispatch to ::core::default::Default::default
+anstyle	color.rs:531-533	color::RgbColor::render_bg	1	1	PV0004	signature	0	Blocked	Blocked	-	0	-	callee color::RgbColor::as_bg_buffer
+anstyle	color.rs:536-545	color::RgbColor::as_bg_buffer	0	0	PV0003	signature	0	Unsupported	Unsupported	-	0	-	unsupported external trait dispatch to ::core::default::Default::default
+anstyle	color.rs:548-557	color::RgbColor::as_underline_buffer	0	0	PV0003	signature	0	Unsupported	Unsupported	-	0	-	unsupported external trait dispatch to ::core::default::Default::default
+anstyle	color.rs:562-565	<color::RgbColor as core::convert::From<(u8, u8, u8)>>::from	0	0	PV0003	signature	1	Unsupported	Unsupported	-	0	-	unsupported external trait implementation
+anstyle	color.rs:579-585	color::DisplayBuffer::write_str	0	0	PV0003	signature	0	Unsupported	Unsupported	-	0	-	unsupported external trait dispatch to ::core::iter::traits::iterator::Iterator::enumerate
+anstyle	color.rs:589-609	color::DisplayBuffer::write_code	1	1	PV0003	signature	2	Unsupported	Proven	-	45	L3	unsupported safety-only return type
+anstyle	color.rs:612-618	color::DisplayBuffer::as_str	0	0	PV0003	signature	0	Unsupported	Unsupported	-	0	-	unsafe functions and blocks are unsupported
+anstyle	color.rs:622-624	color::DisplayBuffer::write_to	0	0	PV0003	signature	0	Unsupported	Unsupported	-	0	-	unsupported external trait dispatch to ::core::io::write::Write::write_all
+anstyle	color.rs:629-631	<color::DisplayBuffer as core::fmt::Display>::fmt	0	0	PV0003	signature	0	Unsupported	Unsupported	-	0	-	unsupported external trait implementation
+anstyle	color.rs:639-641	<color::NullFormatter as core::fmt::Display>::fmt	0	0	PV0003	signature	0	Unsupported	Unsupported	-	0	-	unsupported external trait implementation
+clap_lex	lib.rs:153-155	RawArgs::from_args	0	0	PV0003	signature	0	Unsupported	Unsupported	-	0	-	unsupported generic type argument std::ffi::OsString
+clap_lex	lib.rs:170-173	RawArgs::new	0	0	PV0003	signature	0	Unsupported	Unsupported	-	0	-	unsupported specialization: unsupported generic type argument std::ffi::OsString
+clap_lex	lib.rs:188-190	RawArgs::cursor	1	1	PV0004	signature	1	Blocked	Unsupported	-	0	-	callee ArgCursor::new | unsupported destructor for RawArgs
+clap_lex	lib.rs:193-195	RawArgs::next	0	0	PV0003	signature	0	Unsupported	Unsupported	-	0	-	unsupported constant type fn(&std::ffi::OsStr) -> ParsedArg<'_> {ParsedArg::<'_>::new}
+clap_lex	lib.rs:198-202	RawArgs::next_os	0	0	PV0003	signature	0	Unsupported	Unsupported	-	0	-	unsupported external trait dispatch to ::core::ops::deref::Deref::deref
+clap_lex	lib.rs:205-207	RawArgs::peek	0	0	PV0003	signature	0	Unsupported	Unsupported	-	0	-	unsupported constant type fn(&std::ffi::OsStr) -> ParsedArg<'_> {ParsedArg::<'_>::new}
+clap_lex	lib.rs:210-212	RawArgs::peek_os	0	0	PV0003	signature	0	Unsupported	Unsupported	-	0	-	unsupported external trait dispatch to ::core::ops::deref::Deref::deref
+clap_lex	lib.rs:227-231	RawArgs::remaining	0	0	PV0003	signature	0	Unsupported	Unsupported	-	0	-	unsupported external trait dispatch to ::core::ops::index::Index::index
+clap_lex	lib.rs:234-242	RawArgs::seek	0	0	PV0003	signature	0	Unsupported	Unsupported	-	0	-	unsupported external trait dispatch to ::core::cmp::Ord::max
+clap_lex	lib.rs:245-254	RawArgs::insert	0	0	PV0003	signature	0	Unsupported	Unsupported	-	0	-	generic template has no supported concrete instance or an unsupported specialization
+clap_lex	lib.rs:257-259	RawArgs::is_end	1	1	PV0004	signature	0	Blocked	Blocked	-	0	-	callee RawArgs::peek_os
+clap_lex	lib.rs:267-271	<RawArgs as core::convert::From<I>>::from	0	0	PV0003	signature	0	Unsupported	Unsupported	-	0	-	unsupported external trait implementation
+clap_lex	lib.rs:281-283	ArgCursor::new	1	1	PV0003	signature	1	Unsupported	Proven	-	1	L3	unsupported safety-only return type
+clap_lex	lib.rs:293-295	ParsedArg::<'s>::new	1	1	PV0003	signature	0	Unsupported	Unsupported	-	0	-	unsupported return type: unsupported type: reference inside an aggregate field
+clap_lex	lib.rs:298-300	ParsedArg::<'s>::is_empty	1	1	PV0004	signature	0	Blocked	Blocked	-	0	-	callee ::std::ffi::os_str::OsStr::is_empty
+clap_lex	lib.rs:303-305	ParsedArg::<'s>::is_stdio	0	0	PV0003	signature	0	Unsupported	Unsupported	-	0	-	unsupported constant type &&str
+clap_lex	lib.rs:308-310	ParsedArg::<'s>::is_escape	0	0	PV0003	signature	0	Unsupported	Unsupported	-	0	-	unsupported constant type &&str
+clap_lex	lib.rs:316-321	ParsedArg::<'s>::is_negative_number	0	0	PV0003	signature	0	Unsupported	Unsupported	-	0	-	unsupported aggregate Closure
+clap_lex	lib.rs:324-339	ParsedArg::<'s>::to_long	0	0	PV0003	signature	0	Unsupported	Unsupported	-	0	-	unsupported constant type &str
+clap_lex	lib.rs:342-344	ParsedArg::<'s>::is_long	0	0	PV0003	signature	0	Unsupported	Unsupported	-	0	-	unsupported constant type &str
+clap_lex	lib.rs:347-360	ParsedArg::<'s>::to_short	0	0	PV0003	signature	0	Unsupported	Unsupported	-	0	-	unsupported constant type &str
+clap_lex	lib.rs:363-365	ParsedArg::<'s>::is_short	0	0	PV0003	signature	0	Unsupported	Unsupported	-	0	-	unsupported constant type &str
+clap_lex	lib.rs:374-376	ParsedArg::<'s>::to_value_os	1	1	PV0003	signature	0	Unsupported	Unsupported	-	0	-	unsupported return type: unsupported escaping or nested reference
+clap_lex	lib.rs:385-387	ParsedArg::<'s>::to_value	1	1	PV0004	signature	0	Blocked	Blocked	-	0	-	callee ::core::option::Option::<T>::ok_or
+clap_lex	lib.rs:392-394	ParsedArg::<'s>::display	1	1	PV0004	signature	0	Blocked	Blocked	-	0	-	callee ::std::ffi::os_str::OsStr::to_string_lossy
+clap_lex	lib.rs:406-414	ShortFlags::<'s>::new	1	1	PV0004	signature	0	Blocked	Blocked	-	0	-	callee ::core::str::<impl str>::char_indices
+clap_lex	lib.rs:417-422	ShortFlags::<'s>::advance_by	0	0	PV0003	signature	0	Unsupported	Unsupported	-	0	-	unsupported external trait dispatch to ::core::iter::traits::iterator::Iterator::next
+clap_lex	lib.rs:425-427	ShortFlags::<'s>::is_empty	1	1	PV0004	signature	0	Blocked	Blocked	-	0	-	callee ::core::str::iter::CharIndices::<'a>::as_str
+clap_lex	lib.rs:432-434	ShortFlags::<'s>::is_negative_number	1	1	PV0004	signature	0	Blocked	Blocked	-	0	-	callee ::core::str::iter::CharIndices::<'a>::as_str
+clap_lex	lib.rs:439-450	ShortFlags::<'s>::next_flag	0	0	PV0003	signature	0	Unsupported	Unsupported	-	0	-	unsupported external trait dispatch to ::core::iter::traits::iterator::Iterator::next
+clap_lex	lib.rs:453-468	ShortFlags::<'s>::next_value_os	0	0	PV0003	signature	0	Unsupported	Unsupported	-	0	-	unsafe functions and blocks are unsupported
+clap_lex	lib.rs:474-476	<ShortFlags<'s> as core::iter::traits::iterator::Iterator>::next	0	0	PV0003	signature	0	Unsupported	Unsupported	-	0	-	unsupported external trait implementation
+clap_lex	lib.rs:479-490	split_nonutf8_once	0	0	PV0003	signature	0	Unsupported	Unsupported	-	0	-	unsafe functions and blocks are unsupported
+clap_lex	lib.rs:492-522	is_number	0	0	PV0003	signature	1	Unsupported	Unsupported	-	0	-	unsupported external trait dispatch to ::core::iter::traits::iterator::Iterator::enumerate
+itoa	lib.rs:78-80	<Buffer as core::default::Default>::default	0	0	PV0003	signature	0	Unsupported	Unsupported	Unsupported	0	-	unsupported external trait implementation
+itoa	lib.rs:88-90	<Buffer as core::clone::Clone>::clone	0	0	PV0003	signature	0	Unsupported	Unsupported	Unsupported	0	-	unsupported external trait implementation
+itoa	lib.rs:98-101	Buffer::new	0	0	PV0003	signature	0	Unsupported	Unsupported	Unsupported	0	-	unsupported rvalue [move _2; 40]
+itoa	lib.rs:106-113	Buffer::format	0	0	PV0003	signature	0	Unsupported	Unsupported	Unsupported	0	-	unsafe functions and blocks are unsupported
+itoa	lib.rs:231-237	divmod100	1	1	PV0003	signature	2	Unsupported	Proven	Proven	9	L3	unsupported safety-only return type
+itoa	lib.rs:247-253	slice_buffer_to_str	0	0	PV0003	signature	0	Unsupported	Unsupported	Unsupported	0	-	unsafe functions and blocks are unsupported
+itoa	lib.rs:336-409	<u128 as Unsigned>::fmt	0	0	PV0003	signature	0	Unsupported	Unsupported	Unsupported	0	-	unsafe functions and blocks are unsupported
+itoa	lib.rs:414-444	enc_16lsd::<23> | enc_16lsd::<7>	0	0	PV0003	signature	0	Unsupported	Unsupported	Unsupported	0	-	unsafe functions and blocks are unsupported
+itoa	lib.rs:456-472	div_rem_1e16	1	1	PV0004	signature	1	Blocked	Blocked	Unknown	0	-	callee u128_ext::mulhi | arithmetic safety: MulWithOverflow · arithmetic safety: SubWithOverflow · bb7 ensures #1 (result.0 * 10000000000000000 + result.1 == n && result.1 < 10000000000000000) · no confirmed counterexample
+itoa	u128_ext.rs:7-22	u128_ext::mulhi	0	0	PV0003	signature	1	Unsupported	Unsupported	Proven	0	-	unsupported external trait dispatch to ::core::convert::From::from
+regex-syntax	utf8.rs:113-133	utf8::Utf8Sequence::from_encoded_range	0	0	PV0003	signature	0	Unsupported	Unsupported	Unsupported	0	-	unsafe functions and blocks are unsupported
+regex-syntax	utf8.rs:136-144	utf8::Utf8Sequence::as_slice	0	0	PV0003	signature	0	Unsupported	Unsupported	Unsupported	0	-	unsupported external trait dispatch to ::core::ops::index::Index::index
+regex-syntax	utf8.rs:149-151	utf8::Utf8Sequence::len	1	1	PV0004	signature	1	Blocked	Blocked	Blocked	0	-	callee utf8::Utf8Sequence::as_slice
+regex-syntax	utf8.rs:169-176	utf8::Utf8Sequence::reverse	0	0	PV0003	signature	0	Unsupported	Unsupported	Unsupported	0	-	unsupported rvalue move _11 as &mut [utf8::Utf8Range] (PointerCoercion(Unsize, Implicit))
+regex-syntax	utf8.rs:180-190	utf8::Utf8Sequence::matches	0	0	PV0003	signature	0	Unsupported	Unsupported	Unsupported	0	-	unsupported external trait dispatch to ::core::iter::traits::iterator::Iterator::zip
+regex-syntax	utf8.rs:197-199	<&'a utf8::Utf8Sequence as core::iter::traits::collect::IntoIterator>::into_iter	0	0	PV0003	signature	0	Unsupported	Unsupported	Unsupported	0	-	unsupported external trait implementation
+regex-syntax	utf8.rs:203-213	<utf8::Utf8Sequence as core::fmt::Debug>::fmt	0	0	PV0003	signature	0	Unsupported	Unsupported	Unsupported	0	-	unsupported external trait implementation
+regex-syntax	utf8.rs:226-228	utf8::Utf8Range::new	1	1	PV0003	signature	1	Unsupported	Proven	Proven	1	L3	unsupported safety-only return type
+regex-syntax	utf8.rs:231-233	utf8::Utf8Range::matches	1	1	PV0000	signature	1	Proven	Proven	Proven	2	L3	-
+regex-syntax	utf8.rs:237-243	<utf8::Utf8Range as core::fmt::Debug>::fmt	0	0	PV0003	signature	0	Unsupported	Unsupported	Unsupported	0	-	unsupported external trait implementation
+regex-syntax	utf8.rs:304-308	utf8::Utf8Sequences::new	0	0	PV0003	signature	0	Unsupported	Unsupported	Unsupported	0	-	unsupported external trait dispatch to ::core::convert::From::from
+regex-syntax	utf8.rs:315-318	utf8::Utf8Sequences::reset	0	0	PV0003	signature	0	Unsupported	Unsupported	Unsupported	0	-	unsupported external trait dispatch to ::core::convert::From::from
+regex-syntax	utf8.rs:320-322	utf8::Utf8Sequences::push	1	1	PV0004	signature	0	Blocked	Blocked	Blocked	0	-	callee ::alloc::vec::Vec::<T, A>::push
+regex-syntax	utf8.rs:331-333	<utf8::ScalarRange as core::fmt::Debug>::fmt	0	0	PV0003	signature	0	Unsupported	Unsupported	Unsupported	0	-	unsupported external trait implementation
+regex-syntax	utf8.rs:339-387	<utf8::Utf8Sequences as core::iter::traits::iterator::Iterator>::next	0	0	PV0003	signature	0	Unsupported	Unsupported	Unsupported	0	-	unsupported external trait implementation
+regex-syntax	utf8.rs:396-405	utf8::ScalarRange::split	1	1	PV0003	signature	1	Unsupported	Proven	Proven	3	L3	unsupported safety-only return type
+regex-syntax	utf8.rs:408-410	utf8::ScalarRange::is_valid	1	1	PV0000	signature	1	Proven	Proven	Proven	1	L3	-
+regex-syntax	utf8.rs:414-422	utf8::ScalarRange::as_ascii	0	0	PV0003	signature	2	Unsupported	Unsupported	Unsupported	0	-	unsupported external trait dispatch to ::core::convert::TryFrom::try_from | unwrap requires scalar payloads
+regex-syntax	utf8.rs:426-428	utf8::ScalarRange::is_ascii	1	1	PV0000	signature	1	Proven	Proven	Proven	2	L4	-
+regex-syntax	utf8.rs:435-442	utf8::ScalarRange::encode	1	1	PV0004	signature	0	Blocked	Blocked	Blocked	0	-	callee ::core::char::from_u32
+regex-syntax	utf8.rs:445-453	utf8::max_scalar_value	0	0	PV0003	signature	2	Unsupported	Unsupported	Unsupported	0	-	unsupported constant type &str
+serde_json	lexical/exponent.rs:10-16	lexical::exponent::into_i32	1	1	PV0000	signature	1	Proven	Proven	Proven	2	L3	-
+serde_json	lexical/exponent.rs:24-36	lexical::exponent::scientific_exponent	1	1	PV0004	signature	2	Blocked	Blocked	Proven/Unknown	0	-	callee ::core::num::<impl i32>::saturating_add | bb9 ensures #2 (if integer_digits == 0 { result <= exponent } else { result >= exponent }) · no confirmed counterexample
+serde_json	lexical/exponent.rs:44-50	lexical::exponent::mantissa_exponent	1	1	PV0004	signature	2	Blocked	Blocked	Proven/Unknown	0	-	callee ::core::num::<impl i32>::saturating_add | bb9 ensures #2 (if fraction_digits > truncated { result <= exponent } else { result >= exponent }) · no confirmed counterexample
+strsim	lib.rs:38-44	<StrSimError as core::fmt::Display>::fmt	0	0	PV0003	signature	0	Unsupported	Unsupported	-	0	-	unsupported external trait implementation
+strsim	lib.rs:53-72	generic_hamming	0	0	PV0003	signature	0	Unsupported	Unsupported	-	0	-	unsupported specialization: unsupported generic type argument std::str::Chars<'_>
+strsim	lib.rs:84-86	hamming	0	0	PV0003	signature	1	Unsupported	Unsupported	-	0	-	unsupported generic type argument std::str::Chars<'_>
+strsim	lib.rs:90-164	generic_jaro	0	0	PV0003	signature	0	Unsupported	Unsupported	-	0	-	unsupported specialization: unsupported generic type argument StringWrapper<'_>
+strsim	lib.rs:172-174	<&'a StringWrapper<'b> as core::iter::traits::collect::IntoIterator>::into_iter	0	0	PV0003	signature	0	Unsupported	Unsupported	-	0	-	unsupported external trait implementation
+strsim	lib.rs:186-188	jaro	0	0	PV0003	signature	0	Unsupported	Unsupported	-	0	-	unsupported generic type argument StringWrapper<'_>
+strsim	lib.rs:191-211	generic_jaro_winkler	0	0	PV0003	signature	0	Unsupported	Unsupported	-	0	-	unsupported specialization: unsupported generic type argument StringWrapper<'_>
+strsim	lib.rs:221-223	jaro_winkler	0	0	PV0003	signature	0	Unsupported	Unsupported	-	0	-	unsupported generic type argument StringWrapper<'_>
+strsim	lib.rs:233-259	generic_levenshtein	0	0	PV0003	signature	0	Unsupported	Unsupported	-	0	-	unsupported specialization: unsupported generic type argument StringWrapper<'_>
+strsim	lib.rs:269-271	levenshtein	0	0	PV0003	signature	1	Unsupported	Unsupported	-	0	-	unsupported generic type argument StringWrapper<'_>
+strsim	lib.rs:285-290	normalized_levenshtein	0	0	PV0003	signature	0	Unsupported	Unsupported	-	0	-	unsupported constant type f64
+strsim	lib.rs:300-337	osa_distance	0	0	PV0003	signature	0	Unsupported	Unsupported	-	0	-	unsupported external trait dispatch to ::core::iter::traits::iterator::Iterator::count
+strsim	lib.rs:341-343	flat_index	1	1	PV0002	other	2	Unknown	Proven	-	5	L3	arithmetic safety: MulWithOverflow · arithmetic safety: AddWithOverflow · no confirmed counterexample
+strsim	lib.rs:353-414	generic_damerau_levenshtein	0	0	PV0003	signature	0	Unsupported	Unsupported	-	0	-	generic template has no supported concrete instance or an unsupported specialization
+strsim	lib.rs:422-424	<RowId as core::default::Default>::default	0	0	PV0003	signature	0	Unsupported	Unsupported	-	0	-	unsupported external trait implementation
+strsim	lib.rs:451-458	<GrowingHashmapChar<ValueType> as core::default::Default>::default	0	0	PV0003	signature	0	Unsupported	Unsupported	-	0	-	unsupported external trait implementation
+strsim	lib.rs:465-469	GrowingHashmapChar::<RowId>::get	0	0	PV0003	signature	0	Unsupported	Unsupported	-	0	-	unsupported aggregate Closure
+strsim	lib.rs:471-500	GrowingHashmapChar::<RowId>::get_mut	0	0	PV0003	signature	0	Unsupported	Unsupported	-	0	-	unsupported constant type &str
+strsim	lib.rs:502-505	GrowingHashmapChar::<RowId>::allocate	0	0	PV0003	signature	0	Unsupported	Unsupported	-	0	-	unsupported external trait dispatch to ::core::default::Default::default
+strsim	lib.rs:509-532	GrowingHashmapChar::<RowId>::lookup	0	0	PV0003	signature	0	Unsupported	Unsupported	-	0	-	unsupported constant type &str
+strsim	lib.rs:534-564	GrowingHashmapChar::<RowId>::grow	0	0	PV0003	signature	0	Unsupported	Unsupported	-	0	-	unsupported constant type &str
+strsim	lib.rs:576-584	HybridGrowingHashmapChar::<RowId>::get	0	0	PV0003	signature	0	Unsupported	Unsupported	-	0	-	unsupported external trait dispatch to ::core::convert::TryFrom::try_from
+strsim	lib.rs:586-594	HybridGrowingHashmapChar::<RowId>::get_mut	0	0	PV0003	signature	0	Unsupported	Unsupported	-	0	-	unsupported external trait dispatch to ::core::convert::TryFrom::try_from
+strsim	lib.rs:601-606	<HybridGrowingHashmapChar<ValueType> as core::default::Default>::default	0	0	PV0003	signature	0	Unsupported	Unsupported	-	0	-	unsupported external trait implementation
+strsim	lib.rs:609-667	damerau_levenshtein_impl	0	0	PV0003	signature	0	Unsupported	Unsupported	-	0	-	unsupported specialization: unsupported generic type argument std::str::Chars<'_>
+strsim	lib.rs:677-679	damerau_levenshtein	0	0	PV0003	signature	0	Unsupported	Unsupported	-	0	-	unsupported external trait dispatch to ::core::iter::traits::iterator::Iterator::count
+strsim	lib.rs:693-702	normalized_damerau_levenshtein	0	0	PV0003	signature	0	Unsupported	Unsupported	-	0	-	unsupported constant type f64
+strsim	lib.rs:705-707	bigrams	0	0	PV0003	signature	0	Unsupported	Unsupported	-	0	-	unsupported external trait dispatch to ::core::iter::traits::iterator::Iterator::skip
+strsim	lib.rs:721-754	sorensen_dice	0	0	PV0003	signature	0	Unsupported	Unsupported	-	0	-	unsupported aggregate Closure
+utf8parse	lib.rs:39-41	Parser::new	1	1	PV0003	signature	1	Unsupported	Proven	-	1	L3	unsupported safety-only return type
+utf8parse	lib.rs:47-54	Parser::advance	0	0	PV0003	signature	0	Unsupported	Unsupported	-	0	-	generic template has no supported concrete instance or an unsupported specialization
+utf8parse	lib.rs:56-91	Parser::perform_action	0	0	PV0003	signature	0	Unsupported	Unsupported	-	0	-	unsafe functions and blocks are unsupported
+utf8parse	types.rs:56-99	types::State::advance	1	1	PV0003	signature	1	Unsupported	Unsupported	-	0	-	unsupported safety-only return type | unsupported contract expression self as u8

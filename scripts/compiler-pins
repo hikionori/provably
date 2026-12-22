@@ -1,0 +1,3 @@
+toolchain=nightly-2026-08-15
+rustc_commit=d453bdd8f092d099bc336f0bda4163f809ad18e0
+cargo_commit=eb98b54bc9f3c74519f43d066cb3fd02ebc88df0

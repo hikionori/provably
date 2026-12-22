@@ -1,0 +1,12 @@
+{
+  "name": "provably-local-vsix-builder",
+  "private": true,
+  "description": "Isolated build tools for the local development extension",
+  "engines": {
+    "node": ">=22"
+  },
+  "dependencies": {
+    "@vscode/vsce": "4.1.1",
+    "esbuild": "0.27.2"
+  }
+}

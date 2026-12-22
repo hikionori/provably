@@ -1,0 +1,21 @@
+[workspace]
+members = ["cli", "macros"]
+exclude = ["driver"]
+resolver = "3"
+
+[package]
+name = "provably"
+version = "0.1.0"
+edition = "2024"
+license = "Apache-2.0"
+publish = false
+
+[dependencies]
+provably-macros = { path = "macros" }
+
+[profile.release]
+overflow-checks = true
+
+# Cache lookup hashes the actual solver and verifier executable on every run.
+[profile.dev.package.sha2]
+opt-level = 3

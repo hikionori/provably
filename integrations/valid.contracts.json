@@ -1,0 +1,92 @@
+{
+  "backend": "z3",
+  "declarations": [
+    {
+      "assumptions": [
+        "x <= 100"
+      ],
+      "file": "samples/valid.rs",
+      "function": "cap",
+      "specification": {
+        "assumes": [],
+        "decreases": [],
+        "ensures": [
+          "result <= 110"
+        ],
+        "invariants": [],
+        "loop_invariants": [],
+        "requires": [
+          "x <= 100"
+        ],
+        "signature": "fn cap(x: Int(\"u16\"), limit: Int(\"u16\")) -> Int(\"u16\") [pointer width 64]",
+        "signed": false,
+        "types": {}
+      }
+    },
+    {
+      "assumptions": [
+        "x < 4294967295"
+      ],
+      "file": "samples/valid.rs",
+      "function": "increment",
+      "specification": {
+        "assumes": [],
+        "decreases": [],
+        "ensures": [
+          "result > x"
+        ],
+        "invariants": [],
+        "loop_invariants": [],
+        "requires": [
+          "x < 4294967295"
+        ],
+        "signature": "fn increment(x: Int(\"u32\")) -> Int(\"u32\") [pointer width 64]",
+        "signed": false,
+        "types": {}
+      }
+    },
+    {
+      "assumptions": [],
+      "file": "samples/valid.rs",
+      "function": "saturating",
+      "specification": {
+        "assumes": [],
+        "decreases": [],
+        "ensures": [
+          "result == balance - amount"
+        ],
+        "invariants": [],
+        "loop_invariants": [],
+        "requires": [],
+        "signature": "fn saturating(balance: Int(\"u8\"), amount: Int(\"u8\")) -> Int(\"u8\") [pointer width 64]",
+        "signed": false,
+        "types": {}
+      }
+    },
+    {
+      "assumptions": [
+        "amount <= balance"
+      ],
+      "file": "samples/valid.rs",
+      "function": "withdraw",
+      "specification": {
+        "assumes": [],
+        "decreases": [],
+        "ensures": [
+          "result + amount == balance",
+          "result <= balance"
+        ],
+        "invariants": [],
+        "loop_invariants": [],
+        "requires": [
+          "amount <= balance"
+        ],
+        "signature": "fn withdraw(balance: Int(\"u64\"), amount: Int(\"u64\")) -> Int(\"u64\") [pointer width 64]",
+        "signed": false,
+        "types": {}
+      }
+    }
+  ],
+  "target": "samples/valid.rs",
+  "version": 1
+}

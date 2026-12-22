@@ -1,0 +1,139 @@
+name: Verify Provably
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: verify-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verification:
+    if: github.event_name == 'workflow_dispatch' || !github.event.pull_request.draft
+    runs-on: ubuntu-24.04
+    # The cold Linux runner builds the full proof tools, runs both profiles
+    # with real backends, then installs a fresh bundle for the consumer tests.
+    timeout-minutes: 90
+    env:
+      PROVABLY_DRIVER: ${{ github.workspace }}/driver/target/release/provably-driver
+      Z3: ${{ github.workspace }}/target/tools/z3/bin/z3
+      ANTT: ${{ github.workspace }}/target/tools/antt
+      PROVABLY_INTEGRATION: "1"
+    steps:
+      # No shared build or proof cache. Never expose write credentials to the build.
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+
+      - name: Read the reviewed contract baseline before building
+        id: policy
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.sha }}
+        run: |
+          file=integrations/valid.contracts.json
+          if [[ "$BASE" == 7f014072b1ab63a1d0e802ea15c9efbab5255d32 ]]; then
+            echo "::warning::Initial baseline. Review the protected workflow and contracts independently and require code owner approval."
+            # Main had no lock when the verifier was introduced. Do not let a
+            # simultaneous source and lock edit silently reset the contract.
+            digest=833ceea60ea3a6a30475fd0aff161dbfe8ba0c866a2295cb3728c47707d94954
+            printf '%s  %s\n' "$digest" "$file" | sha256sum --check --strict
+            BASE="$GITHUB_SHA"
+          fi
+          git show "$BASE:$file" > "$RUNNER_TEMP/reviewed.json"
+          cmp "$file" "$RUNNER_TEMP/reviewed.json"
+          echo "digest=$(sha256sum "$RUNNER_TEMP/reviewed.json" | cut -d ' ' -f 1)" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version: "24.22.3"
+          package-manager-cache: false
+
+      - name: Install pinned compiler, Z3 and AnTT
+        run: |
+          bash scripts/bootstrap.sh
+          rustup component add --toolchain nightly-2026-08-15 clippy rustfmt
+          rustup target add i686-unknown-linux-gnu --toolchain nightly-2026-08-15
+          cargo build --workspace --locked
+          echo "$PWD/target/debug" >> "$GITHUB_PATH"
+
+      - name: Verify contracts and inspect SARIF
+        env:
+          DIGEST: ${{ steps.policy.outputs.digest }}
+        run: |
+          cargo provably doctor
+          printf '%s  %s\n' "$DIGEST" "$RUNNER_TEMP/reviewed.json" | sha256sum --check --strict
+          python3 -I integrations/bridge guard --file samples/valid.rs --mode fast --lock "$RUNNER_TEMP/reviewed.json"
+          cargo provably check samples/valid.rs --mode hybrid --format sarif > "$RUNNER_TEMP/provably.sarif"
+          python3 -I - "$RUNNER_TEMP/provably.sarif" <<'PY'
+          import json, sys
+          with open(sys.argv[1]) as report:
+              data = json.load(report)
+          assert data["version"] == "2.1.0"
+          assert data["runs"][0]["results"] == []
+          assert data["runs"][0]["properties"]["proven"] == 4
+          proofs = data["runs"][0]["properties"]["verification"]
+          assert len(proofs) == 4 and all(
+              p["mode"] == "hybrid" and p["provenance"] == "KernelChecked" for p in proofs
+          )
+          PY
+
+      - name: Check Rust workspace and compiler adapter
+        run: |
+          cargo fmt --all --check
+          cargo fmt --manifest-path driver/Cargo.toml --check
+          cargo clippy --workspace --all-targets --locked -- -D warnings
+          cargo clippy --manifest-path driver/Cargo.toml --all-targets --locked -- -D warnings
+          RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps --locked --document-private-items
+          RUSTDOCFLAGS="-D warnings" cargo doc --manifest-path driver/Cargo.toml --no-deps --locked --document-private-items
+          cargo test --manifest-path driver/Cargo.toml --locked -- --include-ignored
+          cargo test --workspace --locked -- --include-ignored
+          cargo test --manifest-path driver/Cargo.toml --release --locked -- --include-ignored
+          cargo test --workspace --release --locked -- --include-ignored
+
+      - name: Compare compiled Rust with independent specifications and proof obligations
+        run: |
+          cargo build --workspace --release --locked
+          bash validation/install/compiler.sh
+          python3 -IB validation/primary/test_primary.py
+          python3 -IB validation/supplementary/test_supplementary.py
+          python3 -IB validation/performance/test_study.py
+          python3 -IB validation/check_results.py
+          python3 -IB validation/correspondence/scalar/test_reference.py
+          python3 -IB validation/correspondence/state/test_state.py
+          python3 -IB validation/correspondence/scalar/run.py --check-results
+          python3 -IB validation/correspondence/state/study.py --output "$RUNNER_TEMP/state.json"
+          cmp "$RUNNER_TEMP/state.json" validation/correspondence/state/results.json
+          python3 -IB validation/review/proofs/run.py "$PWD/target/release/cargo-provably"
+          python3 -IB validation/review/modes/run.py "$PWD/target/release/cargo-provably"
+
+      - name: Check all reviewed sample functions on both backends
+        run: python3 -I scripts/test-samples.py
+
+      - name: Check the ledger tutorial and a guarded repair
+        run: |
+          manifest=examples/ledger/Cargo.toml
+          cargo fmt --all --manifest-path "$manifest" --check
+          cargo clippy --locked --all-features --all-targets --workspace --manifest-path "$manifest" -- -D warnings
+          cargo test --locked --all-features --workspace --manifest-path "$manifest"
+          cargo provably check --locked --workspace --manifest-path "$manifest" --coverage
+          python3 -I scripts/test-ledger.py --with-evidence
+
+      - name: Install offline and verify an independent Rust consumer
+        run: bash scripts/test-install.sh
+
+      - name: Exercise guarded repair, replay, LSP, MCP and editor routing
+        run: |
+          python3 -I -m unittest discover -s integrations/tests -v
+          npm ci --prefix integrations --ignore-scripts --no-audit --no-fund
+          node integrations/tests/extension.test.js
+          node integrations/tests/lsp.test.js
+
+      - name: Compare two clean local extension packages
+        run: |
+          npm ci --prefix integrations/packaging --ignore-scripts --no-audit --no-fund
+          python3 -I integrations/packaging/build.py --check

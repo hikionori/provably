@@ -1,0 +1,4 @@
+function	goals	runs	export_wall_us_median	export_wall_us_p95	export_rss_kib_median	export_rss_kib_p95	project_us_median	project_us_p95	core_us_median	core_us_p95	serialization_us_median	serialization_us_p95	file_wall_us_median	file_wall_us_p95	file_elab_us_median	file_elab_us_p95	file_admit_us_median	file_admit_us_p95
+withdraw	4	6	723585.0	858242	71422.0	71632	439732.5	554331	163866.0	227905	1470.0	1862	364978.0	448299	5747.0	28934	1976.5	2625
+twice	15	6	705965.5	871161	79486.0	79660	453071.0	472912	172497.5	311966	2610.0	5406	557687.5	851404	51316.0	78725	14080.0	25884
+residue	22	6	968528.0	1754474	86264.0	86676	599030.5	1373163	205914.5	453118	3322.0	162241	549670.0	1184541	51962.0	214979	14102.0	82976

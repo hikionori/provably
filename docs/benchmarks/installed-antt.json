@@ -1,0 +1,152 @@
+{
+  "function": "withdraw",
+  "backend": "antt",
+  "verifier_sha256": "fea89ca774e8a81c1a4febd2cf88a66f7c627ede120d4f37d66488c89bb0b02a",
+  "bundle_sha256": "ba65cddc2e45bda0375a06e8ab93737c389d35dbef4cad827900dc7dd3c8ff70",
+  "manifest_sha256": "9f005d514c08dcb65def3cd4ab2f56995d29812bdad27d5900a005fe2fb8f099",
+  "workspace_sha256": "9f005d514c08dcb65def3cd4ab2f56995d29812bdad27d5900a005fe2fb8f099",
+  "cargo_lock_sha256": "44653f93c386fd884c4f01e0871006b6901afbb16137eede97b0aa69b52f92aa",
+  "selected": "account::lib::account::withdraw",
+  "functions": {
+    "account::lib::account::withdraw": {
+      "obligations": 4,
+      "dependencies": [],
+      "source_sha256": "4bd8480cf578b5f2f37c64b75e6f03dc173c4f49d4f92001bf790a57be47923c"
+    }
+  },
+  "targets": [
+    {
+      "target": "account::lib::account",
+      "target_triple": "x86_64-unknown-linux-gnu",
+      "features": [],
+      "pointer_width": 64
+    }
+  ],
+  "runs": 21,
+  "warmup": {
+    "wall_us": 759725.923,
+    "frontend_us": 338091,
+    "verification_us": 417602
+  },
+  "summary": {
+    "wall_us": {
+      "median": 763363.313,
+      "p95": 1166498.636
+    },
+    "frontend_us": {
+      "median": 341085,
+      "p95": 612746
+    },
+    "verification_us": {
+      "median": 377415,
+      "p95": 806419
+    }
+  },
+  "samples": [
+    {
+      "wall_us": 1404396.39,
+      "frontend_us": 398747,
+      "verification_us": 999691
+    },
+    {
+      "wall_us": 826348.486,
+      "frontend_us": 412083,
+      "verification_us": 409698
+    },
+    {
+      "wall_us": 864675.663,
+      "frontend_us": 386921,
+      "verification_us": 470640
+    },
+    {
+      "wall_us": 1149967.118,
+      "frontend_us": 784157,
+      "verification_us": 357994
+    },
+    {
+      "wall_us": 676084.31,
+      "frontend_us": 349230,
+      "verification_us": 324137
+    },
+    {
+      "wall_us": 1166498.636,
+      "frontend_us": 355877,
+      "verification_us": 806419
+    },
+    {
+      "wall_us": 763363.313,
+      "frontend_us": 376327,
+      "verification_us": 383601
+    },
+    {
+      "wall_us": 590896.813,
+      "frontend_us": 281437,
+      "verification_us": 306935
+    },
+    {
+      "wall_us": 956078.823,
+      "frontend_us": 272466,
+      "verification_us": 679601
+    },
+    {
+      "wall_us": 639853.036,
+      "frontend_us": 340725,
+      "verification_us": 296440
+    },
+    {
+      "wall_us": 564442.802,
+      "frontend_us": 265880,
+      "verification_us": 296785
+    },
+    {
+      "wall_us": 964398.226,
+      "frontend_us": 340811,
+      "verification_us": 619897
+    },
+    {
+      "wall_us": 638457.905,
+      "frontend_us": 307561,
+      "verification_us": 328285
+    },
+    {
+      "wall_us": 597595.314,
+      "frontend_us": 317378,
+      "verification_us": 277925
+    },
+    {
+      "wall_us": 1065990.7,
+      "frontend_us": 330040,
+      "verification_us": 732551
+    },
+    {
+      "wall_us": 724683.897,
+      "frontend_us": 387390,
+      "verification_us": 335052
+    },
+    {
+      "wall_us": 704353.325,
+      "frontend_us": 341085,
+      "verification_us": 361014
+    },
+    {
+      "wall_us": 1043981.0,
+      "frontend_us": 612746,
+      "verification_us": 427998
+    },
+    {
+      "wall_us": 696601.733,
+      "frontend_us": 305107,
+      "verification_us": 389222
+    },
+    {
+      "wall_us": 663291.351,
+      "frontend_us": 283847,
+      "verification_us": 377415
+    },
+    {
+      "wall_us": 816220.195,
+      "frontend_us": 507305,
+      "verification_us": 306569
+    }
+  ]
+}
