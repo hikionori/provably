@@ -7,6 +7,7 @@ cargo provably check samples/telemetry.rs --backend antt
 cargo provably check samples/collections.rs --backend z3
 cargo provably check samples/maps.rs --backend z3
 cargo provably check samples/vector.rs --backend antt
+cargo provably check samples/fallible.rs --backend z3
 ```
 
 ## Fixed arrays
@@ -66,6 +67,12 @@ Pattern matching uses the compiler discriminant and only the corresponding
 payload. Supported total observations include `is_some()`, `is_none()`,
 `is_ok()`, `is_err()` and `unwrap_or(default)` for a scalar successful value
 in a type with no destructor. The default is an ordinary evaluated argument.
+
+An executable `unwrap()` requires a proof of `is_some()` or `is_ok()` on
+every path that reaches it. Both success and error payloads must be primitive
+integers or booleans. [These functions](../samples/fallible.rs) use a
+precondition or an early return to establish the guard. An absent value is
+a panic path, even if a postcondition could hold for some fallback.
 
 For `&Box<T, Global>` or `&mut Box<T, Global>` where `T` is an integer or bool,
 write `**x` in contracts and `*x.as_ref()` or `*x.as_mut()` in the executable

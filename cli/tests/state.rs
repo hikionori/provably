@@ -610,3 +610,62 @@ fn vector_writes_check_length_and_representation_and_require_explicit_frames() {
     check_failure(&r, "undocumented", "ensures");
     assert_ne!(row(&r, "resize")["status"], "Proven");
 }
+
+#[path = "../../samples/fallible.rs"]
+mod fallible;
+const FALLIBLE: &str = include_str!("../../samples/fallible.rs");
+
+#[test]
+fn compiled_unwrap_boundaries() {
+    assert_eq!(fallible::present(Some(u16::MAX)), u16::MAX);
+    assert!(fallible::accepted(Ok(true)));
+    assert!(!fallible::accepted(Ok(false)));
+    assert_eq!(fallible::read_or_zero(Err(u8::MAX)), 0);
+    for i in i8::MIN..=i8::MAX {
+        assert_eq!(fallible::read_or_zero(Ok(i)), i);
+    }
+}
+
+#[test]
+#[ignore = "requires the compiler adapter, Z3 and AnTT"]
+fn unwrap_requires_the_success_variant_on_every_path() {
+    for backend in ["z3", "antt"] {
+        let r = verify(FALLIBLE, backend, true);
+        assert_eq!(r["results"].as_array().unwrap().len(), 3);
+    }
+    let src = FALLIBLE
+        .replace("value.is_some()", "value.is_none()")
+        .replace("reply.is_ok()", "reply.is_err()")
+        .replace("input.is_err()", "input.is_ok()");
+    let r = verify(&src, "z3", false);
+    for f in ["present", "accepted", "read_or_zero"] {
+        check_failure(&r, f, "unwrap on None or Err");
+    }
+}
+
+#[test]
+#[ignore = "requires the compiler adapter and Z3"]
+fn unwrap_checks_known_absence_and_rejects_unsupported_payloads() {
+    let r = verify(
+        r#"
+    #[ensures(result == x)]
+    fn absent(x:u8) -> u8 { let v:Option<u8>=None; v.unwrap() }
+    #[ensures(result)]
+    fn error(x:i8) -> bool { let v:Result<bool,i8>=Err(x); v.unwrap() }
+    #[requires(x.is_some())]
+    #[ensures(result == 1)]
+    fn pairs(x: Option<(u8,u8)>)->u8 { x.unwrap().0 }
+    #[requires(x.is_ok())]
+    #[ensures(result == 1)]
+    fn custom(x: Result<u8,(u8,u8)>)->u8 { x.unwrap() }
+    "#,
+        "z3",
+        false,
+    );
+    for f in ["absent", "error"] {
+        check_failure(&r, f, "unwrap on None or Err");
+    }
+    for f in ["pairs", "custom"] {
+        assert_ne!(row(&r, f)["status"], "Proven");
+    }
+}

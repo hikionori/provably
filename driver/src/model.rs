@@ -262,16 +262,19 @@ pub fn call<'tcx>(
             _ => None,
         });
     }
-    if !recv.needs_drop(tcx, ty::TypingEnv::fully_monomorphized())
-        && (option || result)
+    if (option || result)
         && !shared
-        && name.as_str() == "unwrap_or"
-        && args.len() == 2
-        && arg(1) == output
         && (output.is_integral() || output.is_bool())
         && params.types().next() == Some(output)
+        && !recv.needs_drop(tcx, ty::TypingEnv::fully_monomorphized())
     {
-        return Ok(Some("unwrap_or"));
+        return Ok(match (name.as_str(), args.len()) {
+            ("unwrap_or", 2) if arg(1) == output => Some("unwrap_or"),
+            ("unwrap", 1) if params.types().all(|t| t.is_bool() || t.is_integral()) => {
+                Some("unwrap")
+            }
+            _ => None,
+        });
     }
     Ok(None)
 }

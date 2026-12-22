@@ -101,6 +101,15 @@ pub fn model(
         .map(|o| mem.operand(o))
         .collect::<Result<Vec<_>>>()?;
     let receiver = mem.deref(args.first().context("missing receiver")?)?;
+    if kind == "unwrap" {
+        ensure!(
+            args.len() == 1 && matches!(args[0], Value::Enum(..)),
+            "unwrap expects a single owned enum"
+        );
+        let (valid, payload) = unwrap(c, &receiver)?;
+        guards.push(("unwrap on None or Err".into(), valid));
+        return Ok(payload);
+    }
     if matches!(kind, "contains" | "contains_key" | "map_index") {
         let [Value::Ref(_, false), key @ Value::Ref(_, false)] = args.as_slice() else {
             bail!("expected shared collection and key references")
@@ -180,6 +189,61 @@ fn fallback(default: &Value, ty: &Ty) -> Result<Expr> {
 
 fn boolean(e: Expr) -> Value {
     Value::Scalar(e, Ty::Bool)
+}
+
+/// The first result is a mandatory definedness condition. Inactive payloads
+/// of constructed values have no storage. A typed placeholder makes it
+/// possible to diagnose the failed guard even on a statically absent value.
+pub(crate) fn unwrap(c: &Crate, receiver: &Value) -> Result<(Expr, Value)> {
+    let Value::Enum(Ty::Adt(id), tag, payloads) = receiver else {
+        bail!("expected Option or Result")
+    };
+    let variant = if id.starts_with("core::option::Option<") {
+        "Some"
+    } else if id.starts_with("core::result::Result<") {
+        "Ok"
+    } else {
+        bail!("unsupported unwrap receiver")
+    };
+    let layout = adt(c, id)?;
+    ensure!(
+        layout
+            .variants
+            .iter()
+            .flat_map(|v| &v.fields)
+            .all(|(_, ty)| matches!(ty, Ty::Bool | Ty::Int(_))),
+        "unwrap requires scalar payloads"
+    );
+    let (i, shape) = layout
+        .variants
+        .iter()
+        .enumerate()
+        .find(|(_, v)| v.name == variant)
+        .context("missing success variant")?;
+    let [(_, ty)] = shape.fields.as_slice() else {
+        bail!("invalid success variant")
+    };
+    let hit = tag
+        .clone()
+        .binary(Op::Eq, Expr::decimal(&shape.discriminant)?);
+    let payload = if hit == Expr::Bool(false) {
+        Value::Scalar(
+            if ty == &Ty::Bool {
+                Expr::Bool(false)
+            } else {
+                Expr::Int(0)
+            },
+            ty.clone(),
+        )
+    } else {
+        payloads
+            .get(i)
+            .and_then(|fields| fields.first())
+            .context("missing success payload")?
+            .clone()
+    };
+    ensure!(payload.owned_ty()? == *ty, "wrong success payload type");
+    Ok((hit, payload))
 }
 
 /// Pure, total observations have the same interpretation in MIR and clauses.
