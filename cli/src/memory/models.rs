@@ -7,6 +7,9 @@ use crate::{
 };
 use anyhow::{Context, Result, bail, ensure};
 
+mod logic;
+pub(crate) use logic::{get, index, observe};
+
 const PREFIX: usize = 16;
 
 pub(super) fn sequence(
@@ -326,50 +329,4 @@ pub(crate) fn method(c: &Crate, receiver: &Value, name: &str, args: &[Value]) ->
         }
         _ => bail!("unsupported model method {name}"),
     }
-}
-
-/// A total logical observation. An inactive cell is never read as a value
-/// of the sequence, even though the symbolic input has a padded prefix.
-pub(crate) fn get(receiver: &Value, index: Expr, method: &str, args: &[Value]) -> Result<Value> {
-    if let Value::Product(ty @ Ty::BoolMap(item, kind), cells) = receiver {
-        ensure!(kind == "map", "get() on HashSet is not modeled");
-        let valid = member(ty, cells, &boolean(index.clone()))?;
-        return Ok(match (method, args) {
-            ("is_some", []) => boolean(valid),
-            ("is_none", []) => boolean(valid.negate()),
-            ("unwrap_or", [default]) => Value::Scalar(
-                valid.ite(map_value(&cells[2..], index)?, fallback(default, item)?),
-                *item.clone(),
-            ),
-            _ => bail!("unsupported map observation"),
-        });
-    }
-    let Value::Product(Ty::Sequence(item, kind), values) = receiver else {
-        bail!("expected slice or vector")
-    };
-    ensure!(
-        matches!(kind.as_str(), "vec" | "slice"),
-        "unsupported byte access on text"
-    );
-    let (len, items) = values.split_first().context("missing sequence length")?;
-    let valid = Expr::Int(0)
-        .binary(Op::Le, index.clone())
-        .binary(Op::And, index.clone().binary(Op::Lt, len.expr()?));
-    Ok(match (method, args) {
-        ("is_some", []) => boolean(valid),
-        ("is_none", []) => boolean(valid.negate()),
-        ("unwrap_or", [default]) => {
-            let Expr::Int(i) = index else {
-                bail!("expected a literal or finite quantifier index")
-            };
-            let field = items
-                .get(usize::try_from(i)?)
-                .context("specification index outside modeled sequence prefix")?;
-            Value::Scalar(
-                valid.ite(field.expr()?, fallback(default, item)?),
-                *item.clone(),
-            )
-        }
-        _ => bail!("unsupported get() observation"),
-    })
 }

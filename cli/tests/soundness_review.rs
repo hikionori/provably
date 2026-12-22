@@ -180,7 +180,14 @@ fn a_sequence_prefix_cannot_bound_the_logical_length_or_an_induction_step() {
         length(row(&results, "wrong_default", "Unknown"), "data.len"),
         0
     );
-    row(&results, "past_prefix", "Unsupported");
+    let past = row(&results, "past_prefix", "Unknown");
+    assert_eq!(length(past, "data.len"), 17);
+    assert!(
+        past["message"]
+            .as_str()
+            .unwrap()
+            .contains("modeled sequence prefix")
+    );
 }
 
 fn project() -> tempfile::TempDir {

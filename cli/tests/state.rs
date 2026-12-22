@@ -399,7 +399,8 @@ fn sequences_do_not_imply_a_small_length_or_make_empty_reads_safe() {
     check_failure(&r, "wrong_limit", "ensures");
     check_failure(&r, "missing_check", "index out of bounds");
     check_failure(&r, "unrepresented", "modeled sequence prefix");
-    assert_eq!(row(&r, "partial_spec")["status"], "Unsupported");
+    check_failure(&r, "partial_spec", "definedness");
+    assert_eq!(row(&r, "partial_spec")["counterexample"]["xs.len"], "0");
     assert_eq!(row(&r, "empty_fallback")["status"], "Proven");
     assert_eq!(row(&r, "impossible_allocation")["status"], "Blocked");
 }

@@ -290,12 +290,11 @@ impl Scope<'_> {
                 mem.field(self.krate, &value(&f.base)?, &key)?
             }
             E::Index(i) => {
-                let idx = number(&i.index)?;
-                ensure!(
-                    matches!(idx, Expr::Int(_)),
-                    "unsupported dynamic specification index"
-                );
-                mem.index(&value(&i.expr)?, idx)?
+                let (guards, result) = models::index(mem, &value(&i.expr)?, &value(&i.index)?)?;
+                for guard in guards {
+                    view.require(guard)?;
+                }
+                result
             }
             E::Unary(u) => match u.op {
                 UnOp::Not(_) => boolean(pred(&u.expr)?.negate()),
@@ -348,25 +347,27 @@ impl Scope<'_> {
             E::MethodCall(m) if m.turbofish.is_none() => {
                 let args = m.args.iter().map(value).collect::<Result<Vec<_>>>()?;
                 let method = m.method.to_string();
-                if method == "unwrap" && args.is_empty() {
-                    let (guard, payload) = models::unwrap(self.krate, &value(&m.receiver)?)?;
-                    view.require(guard)?;
-                    payload
-                } else if let E::MethodCall(get) = &*m.receiver
+                let (guards, result) = if let E::MethodCall(get) = &*m.receiver
                     && get.method == "get"
                     && get.turbofish.is_none()
                     && get.args.len() == 1
                 {
-                    let receiver = value(&get.receiver)?;
-                    let key = if matches!(receiver, Value::Product(Ty::BoolMap(..), _)) {
-                        expect(value(&get.args[0])?, Sort::Bool)?
-                    } else {
-                        number(&get.args[0])?
-                    };
-                    models::get(&receiver, key, &method, &args)?
+                    models::get(
+                        &value(&get.receiver)?,
+                        &value(&get.args[0])?,
+                        &method,
+                        &args,
+                    )?
+                } else if method == "unwrap" && args.is_empty() {
+                    let (guard, payload) = models::unwrap(self.krate, &value(&m.receiver)?)?;
+                    (vec![guard], payload)
                 } else {
-                    models::method(self.krate, &value(&m.receiver)?, &method, &args)?
+                    models::observe(self.krate, &value(&m.receiver)?, &method, &args)?
+                };
+                for guard in guards {
+                    view.require(guard)?;
                 }
+                result
             }
             E::Call(f) => {
                 let E::Path(p) = &*f.func else {
