@@ -23,10 +23,15 @@ export RUSTC=/bin/false RUSTC_WRAPPER=/bin/false CARGO_BUILD_TARGET=wasm32-unkno
 export RUSTFLAGS=-Coverflow-checks=no CARGO_ENCODED_RUSTFLAGS=-Coverflow-checks=no
 export CARGO_PROFILE_RELEASE_OVERFLOW_CHECKS=false
 export CARGO_UNSTABLE_PROFILE_RUSTFLAGS=true
+export CARGO_BUILD_BUILD_DIR="$tmp/consumer/build" CARGO_TARGET_DIR="$tmp/consumer/target"
 source scripts/bootstrap-env.sh
 cd "$tmp"
 pinned_cargo rustc --release --offline --target-dir target -- --print cfg > cfg
 grep -Fxq overflow_checks cfg || { echo 'Host compiler lost overflow checks' >&2; exit 1; }
+[[ ! -e "$tmp/consumer" && ! -v CARGO_TARGET_DIR && ! -v CARGO_BUILD_BUILD_DIR ]] || {
+    echo 'Host build used the consumer output directories' >&2
+    exit 1
+}
 
 # Simulate a per-package flag that Cargo can apply after resolving a checked
 # profile. On the pinned compiler, disabling this feature rejects the config.

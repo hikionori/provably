@@ -31,8 +31,10 @@ and [trust model](TRUST_MODEL.md).
 ## Stabilization rerun
 
 The [candidate](https://github.com/hikionori/provably/commit/4b960781e39bdceab087afae6de1365b1ca6f171)
-was rebuilt in a separate clean tree. Later commits add validation,
-workflow and documentation changes. The two generated studies repeated
+was rebuilt in a separate clean tree. Later changes cover validation,
+CI, documentation and isolation of installer build directories.
+The verifier and Rust compiler adapter sources are unchanged from the
+measured build. The two generated studies repeated
 **131,237,888 compiled comparisons** on all 4,048 bodies, including
 2,024 unchanged incorrect implementations. Of the observed returns,
 16,691,685 violated their contracts. Each engine checked 40,083

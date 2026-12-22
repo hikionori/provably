@@ -17,6 +17,13 @@ bash scripts/install.sh
 
 Record the displayed commit. If you already have an authorized checkout, run the last two commands from its root. For reproducibility use a clean checkout of the reviewed revision. The default prefix is `$CARGO_HOME` or `$HOME/.cargo`. For an isolated installation, use `bash scripts/install.sh --prefix "$HOME/.local/provably"`. The script prints the exact commands for that prefix and leaves shell configuration unchanged.
 
+For planning, a [timed offline install](BENCHMARKS.md#installation-and-first-use)
+with the Rust toolchain and source dependencies already available took
+10 minutes 39 seconds on a four-CPU Linux host. The first consumer proof
+took another 6.66 seconds. Allow additional time and disk space for a
+new Rust toolchain and downloads. The registry commands are unavailable
+until the crates are published.
+
 ## Use it in a project
 
 In a fresh Bash session, set `prefix` to the installation directory you chose. The example uses the default. If your shell has no default Rust toolchain, use `export RUSTUP_TOOLCHAIN=nightly-2026-08-15` for this session.
@@ -98,6 +105,12 @@ Explicit `PROVABLY_DRIVER`, `Z3` and `ANTT` overrides take priority over bundled
 After a successful build, use `bash scripts/install.sh --offline` with the same prefix to reinstall from the local Rustup toolchain, Cargo registry cache, Z3 executable and Rattle archive. The bootstrap scripts also accept `PROVABLY_OFFLINE=1`. Missing dependencies cause an error. For offline checks in a consumer, ensure the project's dependencies and lockfile are available and set `CARGO_NET_OFFLINE=true`.
 
 The installer uses Cargo's checksum freshness mode for the compiler adapter and verifier. A source archive can preserve timestamps older than the last build. The first upgrade from a timestamp-based build can trigger a full rebuild. A changed checkout input, failed build or failed staged proof stops activation of the new bundle.
+
+The host-tool bootstrap clears `CARGO_TARGET_DIR` and
+`CARGO_BUILD_BUILD_DIR` in the installer subprocess. Cargo can move
+intermediate files independently of `--target-dir`. Inheriting the
+application's intermediate tree can force a different build and bundle
+identity during an upgrade. Consumer builds retain their own environment.
 
 ### Upgrade a checkout installation
 
