@@ -110,6 +110,20 @@ fn declarations(n: usize) -> Vec<String> {
     (0..n).map(|i| format!("goal{i}")).collect()
 }
 
+/// first_of reports one representative failure, sometimes a simp miss
+/// rather than a refusal from omega or grind. Other RewriteNoOccurrence
+/// findings (e.g. trying to unfold an axiom) are not ordinary search misses.
+fn simp_miss(error: &Value, script: &Script, index: usize) -> bool {
+    error["kind"] == "RewriteNoOccurrence"
+        && error["matter"]["class"] == "nothing-found"
+        && error["matter"]["code"] == "simp-no-instance"
+        && error["matter"]["tactic"]["spelled"] == "simp"
+        && script.plan.for_goal(index).is_none()
+        && script.source.lines().any(|line| {
+            line.starts_with(&format!("goal{index} ")) && line.contains(" = first_of (simp h")
+        })
+}
+
 /// Parse the pinned project's JSON response rather than trusting fragments of
 /// human diagnostics. A change to this protocol should fail closed.
 fn report(out: &Output, count: usize, script: &Script) -> Result<Vec<usize>> {
@@ -250,6 +264,7 @@ fn report(out: &Output, count: usize, script: &Script) -> Result<Vec<usize>> {
                 && !errors.is_empty()
                 && errors.iter().all(|e| {
                     matches!(e["kind"].as_str(), Some("NoProofFound" | "TacticRefused"))
+                        || simp_miss(e, script, i)
                         || (e["kind"] == "TypeMismatch"
                             && script.plan.for_goal(i).is_some_and(|tactic| {
                                 e["message"].as_str().is_some_and(|s| tactic.refused(s))

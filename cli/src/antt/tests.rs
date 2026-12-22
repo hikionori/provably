@@ -43,6 +43,32 @@ fn task(goals: Vec<Goal>) -> Problem {
 }
 
 #[test]
+fn only_a_pinned_simp_miss_in_a_generated_tactic_is_a_refusal() {
+    let error = json!({
+        "kind": "RewriteNoOccurrence",
+        "matter": {"class": "nothing-found", "code": "simp-no-instance",
+                   "tactic": {"spelled": "simp"}},
+    });
+    let script = Script {
+        source: "goal0 x0 h0 = first_of (simp h0, omega, grind)\n".to_owned(),
+        plan: Plan::default(),
+    };
+    assert!(simp_miss(&error, &script, 0));
+    assert!(!simp_miss(&error, &script, 1));
+    assert!(!simp_miss(&error, &Script::default(), 0));
+    for (field, value) in [
+        ("/kind", "TypeMismatch"),
+        ("/matter/class", "bug"),
+        ("/matter/code", "axiom-to-open"),
+        ("/matter/tactic/spelled", "rw"),
+    ] {
+        let mut other = error.clone();
+        *other.pointer_mut(field).unwrap() = json!(value);
+        assert!(!simp_miss(&other, &script, 0));
+    }
+}
+
+#[test]
 fn typed_closed_goals_and_generated_binders_only() {
     let mut p = Problem::default();
     let x = p.fresh("bogus\ngoal999 : ⊥", Sort::Int);

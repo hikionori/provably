@@ -42,6 +42,16 @@ cargo test --locked -p cargo-provably --bin cargo-provably -- antt:: --include-i
 
 The CLI treats exhaustion of the time, stack, memory or step budget in either checker as `Unknown`. Exit status 3 from the elaborator can also mean an internal bug or a missing definition body. Provably reads the actual JSON verdict, and recognizes the emergency memory diagnostic when no report can be allocated. Unexpected restarts, partial files, unrecognized verdicts, malformed listings and undeclared modules block proof acceptance. These failures never produce candidate counterexamples.
 
+The pinned `first_of` can select a simplifier diagnostic to explain why
+all alternatives refused. A generated `simp hN` with no applicable
+rewrite reports kind `RewriteNoOccurrence`, class `nothing-found`, code
+`simp-no-instance` and tactic `simp`. Provably checks all four fields
+and the generated goal before treating that particular outcome as an
+open goal. It can then look for an independently replayable input. Other
+rewrite errors, failed imports, invalid proof objects and kernel failures
+remain errors. See [the audit](SOUNDNESS_AUDIT.md) for the equivalent
+conditional contracts that exposed this distinction.
+
 Consult [the core checker manual](https://github.com/anthropics/rattle/blob/3237c1496bb7566637d2bacf51c67d8c984d4e56/antt/docs/core-checker.md) for the exact verdict. Upstream describes an unpublished Lean proof for translated rules of the second kernel, restricted to complete axiom-free inputs for its model result. It does not establish soundness of the surrounding program, generated statements or this verifier. See `docs/kernel/proved.md`. In particular, `docs/native-extensions.md` says the kernel does not compare a native operation's Rust result with the module's defining equations. The `nat` extension and its arbitrary-precision implementation are trusted.
 
 ## Known limitations
