@@ -3,7 +3,7 @@
 //! The caller must regenerate and validate all obligations, check dependencies,
 //! and only call store after the entire Z3 run succeeds, including feasibility.
 //! No part of the checkout or its target directory is a trusted cache location.
-use crate::ir::Problem;
+use crate::{ir::Problem, runtime::Verified};
 use anyhow::{Context, Result, ensure};
 use sha2::{Digest, Sha256};
 use std::{
@@ -138,7 +138,10 @@ fn private_file(_: &Metadata) -> bool {
     false
 }
 
-fn executable(path: &Path) -> Result<[u8; 32]> {
+fn executable(path: &Path, verified: &Verified) -> Result<[u8; 32]> {
+    if let Some(digest) = verified.digest(path) {
+        return Ok(digest);
+    }
     ensure!(
         path.is_absolute() && path.is_file(),
         "expected absolute executable path"
@@ -154,21 +157,22 @@ pub struct Cache {
 }
 
 impl Cache {
-    pub fn new(workspace: &Path, z3: &Path) -> Result<Self> {
+    pub fn new(workspace: &Path, z3: &Path, verified: &Verified) -> Result<Self> {
         Self::open(
             Location::new(user_base()?, workspace)?,
             &env::current_exe()?,
             z3,
+            verified,
         )
     }
 
-    fn open(location: Location, verifier: &Path, z3: &Path) -> Result<Self> {
+    fn open(location: Location, verifier: &Path, z3: &Path, verified: &Verified) -> Result<Self> {
         location.check(true)?;
         let mut seed = Sha256::new();
         seed.update(VERSION);
         seed.update(location.namespace.as_os_str().as_encoded_bytes());
-        seed.update(executable(verifier)?);
-        seed.update(executable(z3)?);
+        seed.update(executable(verifier, verified)?);
+        seed.update(executable(z3, verified)?);
         Ok(Self { location, seed })
     }
 

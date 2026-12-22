@@ -18,6 +18,12 @@ expect_refusal() {
     grep -F -- "$2" "$tmp/conflict.log"
 }
 
+if RUSTUP_HOME="$tmp/no-toolchain" PROVABLY_OFFLINE=1 bash scripts/bootstrap-driver.sh >"$tmp/compiler.log" 2>&1; then
+    echo 'unexpected offline success with no Rust toolchain' >&2
+    exit 1
+fi
+grep -Fq 'Offline bootstrap needs' "$tmp/compiler.log"
+
 mkdir -p "$tmp/occupied/bin" "$tmp/unmanaged/libexec/provably"
 printf 'keep this file\n' >"$tmp/occupied/bin/cargo-provably"
 expect_refusal "$tmp/occupied" 'refusing to overwrite'
@@ -57,6 +63,27 @@ grep -Fq -- "$installed/tools/z3/bin/z3" "$tmp/doctor.log"
 grep -Fq -- "$installed/bin/provably-driver" "$tmp/doctor.log"
 cargo +nightly-2026-08-15 provably
 cargo +nightly-2026-08-15 provably check --locked --backend z3 --no-cache
+# Damage a relevant file in the temporary prefix. An unrelated solver
+# check still validates its own tools without reading the AnTT library.
+module="$installed/tools/antt/lib/reals/src/Rational.antt"
+cp "$module" "$tmp/saved.antt"
+printf '\n' >> "$module"
+if cargo +nightly-2026-08-15 provably >"$tmp/changed.log" 2>&1; then
+    echo 'unexpected success with a modified AnTT module' >&2
+    exit 1
+fi
+grep -Fq 'installed file changed' "$tmp/changed.log"
+cargo +nightly-2026-08-15 provably check --backend z3 --no-cache
+cp "$tmp/saved.antt" "$module"
+
+mv "$installed/INSTALL.sha256" "$tmp/manifest"
+if cargo +nightly-2026-08-15 provably check --backend z3 >"$tmp/missing.log" 2>&1; then
+    echo 'unexpected success with a missing manifest' >&2
+    exit 1
+fi
+grep -Fq 'invalid Provably installation' "$tmp/missing.log"
+mv "$tmp/manifest" "$installed/INSTALL.sha256"
+
 sed -i 's/balance - amount/0/' src/lib.rs
 if cargo +nightly-2026-08-15 provably check --backend z3 --format json > "$tmp/failure.json"; then
     echo 'unexpected success on mutated Rust' >&2

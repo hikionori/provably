@@ -35,7 +35,7 @@ prefix=$(realpath -m -- "$prefix")
 cd "$(dirname "$0")/.."
 store="$prefix/libexec/provably"
 marker=provably-checkout-install-v1
-toolchain=nightly-2026-08-15
+source scripts/compiler-pins
 
 # A user-owned prefix is required. Never follow a link inside the prefix
 # when creating a directory, and never replace unrelated executable names.
@@ -94,6 +94,7 @@ install -m 700 target/release/cargo-provably driver/target/release/provably-driv
 install -m 700 target/tools/antt/target/release/{antt,antt-core} "$bundle/tools/antt/target/release/"
 install -m 700 target/tools/z3/bin/z3 "$bundle/tools/z3/bin/"
 cp scripts/Z3-LICENSE.txt "$bundle/tools/z3/LICENSE.txt"
+cp scripts/compiler-pins "$bundle/compiler-pins"
 cp target/tools/provably-tools.sha256 "$bundle/BOOTSTRAP.sha256"
 cp target/tools/antt/{Cargo.lock,LICENSE,NOTICE.md} "$bundle/tools/antt/"
 # The standard library contains relative links into third_party. Preserve
@@ -120,12 +121,15 @@ cargo +"$toolchain" check --offline --locked --manifest-path "$bundle/provably/C
     cd "$bundle"
     find . -type f ! -name INSTALL.sha256 -print0 | LC_ALL=C sort -z | xargs -0 sha256sum > INSTALL.sha256
 )
+digest=$(sha256sum < "$bundle/INSTALL.sha256")
+digest=${digest%% *}
+mv -T -- "$bundle" "$work/$digest"
+bundle="$work/$digest"
 if ! result=$(env -u PROVABLY_DRIVER -u Z3 -u ANTT "$bundle/bin/cargo-provably" doctor 2>&1); then
     fail_install "staged bundle failed its proof smoke test: $result"
 fi
 (cd "$bundle" && sha256sum --check --strict --quiet INSTALL.sha256)
-digest=$(sha256sum < "$bundle/INSTALL.sha256")
-version="versions/${digest%% *}"
+version="versions/$digest"
 if [[ -e $store/$version || -L $store/$version ]]; then
     [[ -d $store/$version && ! -L $store/$version ]] ||
         fail_install "refusing to replace $store/$version"

@@ -57,6 +57,7 @@ impl Fixture {
             Location::new(self.base.clone(), &self.workspace)?,
             &self.verifier,
             &self.z3,
+            &Verified::default(),
         )
     }
 }

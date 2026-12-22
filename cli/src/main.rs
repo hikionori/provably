@@ -12,6 +12,7 @@ mod mir_data;
 mod process;
 mod project;
 mod replay;
+mod runtime;
 mod smt;
 mod source;
 mod spec;
@@ -129,6 +130,7 @@ fn z3() -> Result<PathBuf> {
 }
 
 fn doctor() -> Result<()> {
+    let verified = runtime::doctor()?;
     println!(
         "compiler {}\nadapter {}",
         driver::TOOLCHAIN,
@@ -153,7 +155,7 @@ fn doctor() -> Result<()> {
     let file = dir.path().join("doctor.rs");
     std::fs::write(&file, "#[ensures(result==x)] fn identity(x:u8)->u8{x}")?;
     let args = Args::try_parse_from([std::ffi::OsStr::new("provably"), file.as_os_str()])?;
-    let rows = check(&args)?.reports;
+    let rows = check_verified(&args, &verified, Instant::now())?.reports;
     ensure!(
         rows.len() == 1 && rows[0].status == Status::Proven,
         "proof smoke test failed: {rows:?}"
@@ -187,6 +189,13 @@ fn matches_function(filter: &str, prefix: &str, name: &str) -> bool {
 
 fn check(args: &Args) -> Result<Run> {
     let started = Instant::now();
+    let verified = runtime::check(runtime::Components::Verify {
+        antt: args.backend == "antt",
+    })?;
+    check_verified(args, &verified, started)
+}
+
+fn check_verified(args: &Args, verified: &runtime::Verified, started: Instant) -> Result<Run> {
     let mut root = None;
     let mut source = None;
     let mut targets = vec![];
@@ -247,7 +256,7 @@ fn check(args: &Args) -> Result<Run> {
         && args.backend == "z3"
         && !args.no_cache
     {
-        cache::Cache::new(&root, &solver)
+        cache::Cache::new(&root, &solver, verified)
             .map_err(|e| eprintln!("cache disabled: {e:#}"))
             .ok()
     } else {
@@ -405,6 +414,7 @@ fn run() -> Result<ExitCode> {
             }
             let args = Recheck::parse_from(argv);
             ensure!(args.timeout_ms > 0, "require a positive timeout");
+            runtime::check(runtime::Components::Recheck)?;
             antt::recheck(&tool("ANTT", "antt"), &args.directory, args.timeout_ms)?;
             println!(
                 "Rechecked saved formulas and proof artifacts. Source freshness was not checked."
@@ -459,7 +469,10 @@ fn run() -> Result<ExitCode> {
             );
             let msg = format!("{e:#}");
             r.set(
-                if msg.contains("cannot locate") || msg.contains("missing compiler") {
+                if msg.contains("cannot locate")
+                    || msg.contains("missing compiler")
+                    || msg.contains("invalid Provably installation")
+                {
                     Status::Blocked
                 } else {
                     Status::Unsupported
