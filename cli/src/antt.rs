@@ -1,6 +1,7 @@
 //! Checked AnTT proofs. A tactic refusal is never a counterexample. A result
 //! is successful only after the second checker accepts every named declaration.
 mod artifact;
+mod batch;
 mod encoding;
 mod provenance;
 #[cfg(test)]
@@ -8,6 +9,7 @@ mod tests;
 
 use crate::{ir::Problem, process::run};
 use anyhow::{Context, Result, bail, ensure};
+pub use batch::batch;
 use serde_json::{Value, json};
 use std::{
     fs, iter,

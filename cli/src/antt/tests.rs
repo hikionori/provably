@@ -726,3 +726,134 @@ fn real_step_limits_never_pass_or_become_counterexamples() {
             .contains("limit exceeded")
     );
 }
+
+fn independent_problems() -> Vec<Problem> {
+    let mut p = Problem::default();
+    let x = p.fresh("x", Sort::Int);
+    let bounds = vec![Int(0).binary(Le, x.clone()), x.clone().binary(Eq, Int(3))];
+    p.goals
+        .push(goal(bounds.clone(), x.clone().binary(Lt, Int(4))));
+    p.goals
+        .push(goal(bounds, x.clone().binary(Mul, x).binary(Eq, Int(9))));
+
+    // Same variable name and index, different domain and hypotheses.
+    let mut q = Problem::default();
+    let x = q.fresh("x", Sort::Int);
+    q.goals.push(goal(
+        vec![x.clone().binary(Eq, Int(-2))],
+        x.binary(Lt, Int(0)),
+    ));
+
+    let mut r = Problem::default();
+    let x = r.fresh("x", Sort::Bool);
+    r.goals
+        .push(goal(vec![], x.clone().binary(Or, x.clone().negate())));
+    r.goals.push(goal(vec![x.clone()], x));
+    vec![p, q, r]
+}
+
+#[test]
+fn batch_assigns_every_goal_once_and_preserves_scopes_and_statements() {
+    let plan = Plan::default();
+    let problems = independent_problems();
+    let refs = problems.iter().collect::<Vec<_>>();
+    let combined = encoding::encode(&refs, &plan).unwrap();
+    assert_eq!(combined.owners, [(0, 0), (0, 1), (1, 0), (2, 0), (2, 1)]);
+    for (i, &(owner, local)) in combined.owners.iter().enumerate() {
+        let single = encoding::module(refs[owner], &plan).unwrap();
+        let name = format!("goal{local} ");
+        for line in single.lines().filter(|line| line.starts_with(&name)) {
+            assert!(
+                combined
+                    .source
+                    .contains(&line.replacen(&name, &format!("goal{i} "), 1))
+            );
+        }
+    }
+    assert!(encoding::encode(&[], &plan).is_err());
+    assert!(encoding::encode(&[refs[0], &Problem::default()], &plan).is_err());
+    let invalid = task(vec![goal(vec![Var(0)], Bool(true))]);
+    assert!(encoding::encode(&[refs[2], &invalid], &plan).is_err());
+    let reflection = Plan {
+        tactic: Some(Reflection::Ring),
+        goals: vec![1],
+    };
+    assert!(encoding::encode(&refs, &reflection).is_err());
+}
+
+#[test]
+#[ignore = "requires built AnTT"]
+fn kernel_statement_hashes_match_in_batches_and_isolated_checks() {
+    let antt = tools();
+    let problems = independent_problems();
+    let refs = problems.iter().collect::<Vec<_>>();
+    let hashes = |group: &[&Problem]| {
+        let plan = Plan::default();
+        let encoding::Encoded { source, owners } = encoding::encode(group, &plan).unwrap();
+        let script = Script { source, plan };
+        let dir = tempfile::tempdir().unwrap();
+        let count = owners.len();
+        assert!(
+            check(&antt, dir.path(), &script, count, LIMIT)
+                .unwrap()
+                .is_empty()
+        );
+        let checked = core(&antt, &dir.path().join("core"), &script, count, LIMIT).unwrap();
+        let result = checked
+            .lines()
+            .filter(|line| line.starts_with("-- content hash of the statement of "))
+            .map(|line| line.split_once(": ").unwrap().1.to_string())
+            .collect::<Vec<_>>();
+        assert_eq!(result.len(), count);
+        result
+    };
+    let individual = refs.iter().flat_map(|p| hashes(&[*p])).collect::<Vec<_>>();
+    assert_eq!(hashes(&refs), individual);
+}
+
+#[test]
+#[ignore = "requires built AnTT"]
+fn partial_batches_keep_failures_local_and_recheck_the_rest() {
+    let antt = tools();
+    let problems = independent_problems();
+    let mut wrong_sign = problems[1].clone();
+    wrong_sign.goals[0].claim = Int(0).binary(Le, Var(0));
+    let mut mistakes = problems[0].clone();
+    mistakes.goals.push(goal(vec![], Int(0).binary(Le, Var(0))));
+    mistakes.goals.push(goal(vec![], Int(0).binary(Lt, Int(1))));
+    mistakes.goals.push(goal(vec![], Bool(false)));
+    let group = [
+        &problems[0],
+        &wrong_sign,
+        &problems[1],
+        &mistakes,
+        &problems[2],
+    ];
+    let expected = vec![vec![], vec![0], vec![], vec![2, 4], vec![]];
+    assert_eq!(batch(&group, &antt, LIMIT).unwrap(), expected);
+    assert_eq!(
+        batch(&[&mistakes, &wrong_sign], &antt, LIMIT).unwrap(),
+        [vec![2, 4], vec![0]]
+    );
+    assert!(batch(&[&problems[0], &Problem::default()], &antt, LIMIT).is_err());
+}
+
+#[test]
+#[cfg(unix)]
+#[ignore = "requires built AnTT"]
+fn a_partial_refusal_cannot_bypass_the_other_functions_core_check() {
+    use std::os::unix::fs::symlink;
+    let antt = tools();
+    let missing = tempfile::tempdir().unwrap();
+    let bin = missing.path().join("target/release");
+    fs::create_dir_all(&bin).unwrap();
+    symlink(antt.join("target/release/antt"), bin.join("antt")).unwrap();
+    symlink(antt.join("lib"), missing.path().join("lib")).unwrap();
+    // The real elaborator is present. Deliberately omit the second checker.
+    let good = task(vec![goal(vec![], Bool(true))]);
+    let bad = task(vec![goal(vec![], Bool(false))]);
+    for group in [vec![&good], vec![&good, &bad], vec![&bad, &good]] {
+        let error = batch(&group, missing.path(), LIMIT).unwrap_err();
+        assert!(error.to_string().contains("antt-core"), "{error}");
+    }
+}

@@ -426,10 +426,20 @@ pub(super) fn fallback(goal: &Goal) -> Option<Reflection> {
 }
 
 pub(super) fn module(problem: &Problem, plan: &Plan) -> Result<String> {
-    problem.validate()?;
+    Ok(encode(&[problem], plan)?.source)
+}
+
+pub(super) struct Encoded {
+    pub source: String,
+    // Every generated theorem has exactly one original (problem, goal) pair.
+    pub owners: Vec<(usize, usize)>,
+}
+
+pub(super) fn encode(problems: &[&Problem], plan: &Plan) -> Result<Encoded> {
+    ensure!(!problems.is_empty(), "missing AnTT problems");
     ensure!(
-        problem.vars.len() <= 1024 && problem.goals.len() <= 4096,
-        "unsupported: AnTT problem size limit"
+        problems.len() == 1 || plan.tactic.is_none(),
+        "reflection must be scoped to an individual problem"
     );
     let mut src="from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌, ◌*◌, ◌/◌, ◌%◌, ◌<◌, ◌≤◌, min\nfrom std.Path use ◌≡◌\n".to_owned();
     if plan.ordered() {
@@ -442,8 +452,21 @@ pub(super) fn module(problem: &Problem, plan: &Plan) -> Result<String> {
     } else if plan.tactic == Some(Reflection::Ring) {
         src.push_str("from solver.Records use ℕ_setting\nfrom solver.Ring use atoms, ring\n");
     }
-    for (i, g) in problem.goals.iter().enumerate() {
-        declaration(&mut src, &problem.vars, i, g, plan.for_goal(i))?;
+    let mut owners = Vec::new();
+    for (id, problem) in problems.iter().enumerate() {
+        problem.validate()?;
+        ensure!(
+            problem.vars.len() <= 1024 && problem.goals.len() <= 4096 - owners.len(),
+            "unsupported: AnTT problem size limit"
+        );
+        for (local, g) in problem.goals.iter().enumerate() {
+            let i = owners.len();
+            declaration(&mut src, &problem.vars, i, g, plan.for_goal(i))?;
+            owners.push((id, local));
+        }
     }
-    Ok(src)
+    Ok(Encoded {
+        source: src,
+        owners,
+    })
 }

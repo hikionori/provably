@@ -18,6 +18,21 @@ The AnTT binaries are a stand-alone build of `antt` and `antt-core` with the ups
 
 The external process boundary also avoids imposing AnTT's workspace profiles on clients that depend on the marker crate. Direct embedding requires the host workspace to replicate those profiles.
 
+### Sharing a fresh session across ready functions
+
+The scheduler can submit up to 48 independent functions in one project after their dependencies pass and each function's entry conditions are checked. It skips batching for export and `--against`. Each closed theorem keeps its own variable table and hypotheses. The encoder assigns consecutive names and records a pair of function index and local goal index for each declaration.
+
+* An accepted project requires a whole-module recheck with `--show` for **every** declaration.
+* A rejected project supplies only refusal locations. No declaration in it counts as verified. The verifier rebuilds all functions with no refusals in a fresh project and runs both kernel checks. Functions eligible for a polynomial retry get separate, fresh checks.
+* On a tool error, timeout, malformed report or inconsistent retry the scheduler discards all batch results and runs isolated checks. No cache is reused between projects. Tests compare statement hashes across grouped and isolated checks and remove the second checker to ensure a partial failure cannot conceal its absence.
+
+This uses one AnTT elaboration session for several closed declarations. A separate benchmark of 42 saved verification problems from the example corpus found identical hashes for all 158 statements when grouping one, eight or 42 problems per session. The median isolated `antt report` took 280 ms including 263 ms reported inside the tool. That small difference limits the benefit of replacing only the process boundary. The 126-case compiled-oracle test used seven fresh elaboration processes after grouping, down from 126. Wall time varied with concurrent work, at 45.7 seconds grouped and 78.5–92.2 seconds isolated. These development measurements are specific to this checkout and environment.
+
+```sh
+cargo test --locked -p cargo-provably --test corpus -- antt_agrees_with_compiled_oracle --include-ignored
+cargo test --locked -p cargo-provably --bin cargo-provably -- antt:: --include-ignored
+```
+
 ## What a check means
 
 1. Generate a closed collection of declarations under controlled names with explicit imports. A fresh absolute `ANTT_CACHE_DIR` and private project isolate every run. Check the **directory**. A file check need not leave an artifact for the file itself.
