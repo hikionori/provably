@@ -31,7 +31,21 @@ Use an explicit path such as `crate::next(x)` inside a contract to reference a v
 
 The referenced function must be `#[pure]` and have an equality postcondition defining `result` by a scalar expression over its inputs. A boolean predicate can use `#[ensures(result == (x >= 128))]`. The dependency graph verifies the complete function and its ordinary callees. Its assumptions, preconditions and machine ranges become obligations at each logical application. Its defining expression is evaluated under its own parameter names and signedness. A failed proof blocks users of that definition. The JSON specification includes the complete logical definition and its signature so a baseline can detect changes.
 
-Arguments can themselves be other logical applications. Recursive logical definitions, calls from type invariants, and a definition that itself requires another logical definition are rejected. An ordinary recursive Rust implementation still follows the separate induction rule. Conditional formulas such as `if d == 0 { 0 } else { n / d }` validate both branch sorts and require definedness on the selected branch.
+Arguments and definitions can themselves use verified functions. In the
+[fee example](../samples/charges.rs), the settlement contract references a
+reserve predicate that depends on two applications of a debit rule. Each
+level gets fresh local parameter bindings and independently checked domain
+conditions. The report embeds the complete specifications of the referenced
+definitions. Changing the debit rule changes the record reviewed for settlement.
+
+Logical references must be acyclic. A path can have up to four definition
+edges and the expanded contract can contain up to 32 referenced definitions,
+counting shared definitions once per occurrence in the tree. Evaluation
+has a separate work and depth limit to contain repeated substitution.
+Calls from type invariants are unsupported. Ordinary recursive Rust
+implementations follow the separate [induction rule](INDUCTION.md).
+Conditional formulas such as `if d == 0 { 0 } else { n / d }` validate both
+branch sorts and require definedness on the selected branch.
 
 ## Finite quantifiers
 

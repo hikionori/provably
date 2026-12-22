@@ -114,3 +114,129 @@ fn missing_side_conditions_and_invalid_pure_summaries_never_prove() {
         }
     }
 }
+
+#[path = "../../samples/charges.rs"]
+mod charges;
+
+const CHARGES: &str = include_str!("../../samples/charges.rs");
+
+#[test]
+fn compare_charges_with_integer_accounting_for_all_byte_inputs() {
+    for balance in 0..=u8::MAX {
+        for amount in 0..=balance {
+            let available = i16::from(balance) - i16::from(amount);
+            assert_eq!(i16::from(charges::debit(balance, amount)), available);
+            if amount != balance {
+                assert_eq!(
+                    i16::from(charges::after_fee(balance, amount)),
+                    available - 1
+                );
+                assert_eq!(charges::keeps_reserve(balance, amount), available >= 11);
+                if available >= 11 {
+                    assert_eq!(i16::from(charges::settle(balance, amount)), available - 1);
+                }
+            }
+        }
+    }
+}
+
+#[test]
+#[ignore = "requires compiler adapter, Z3 and AnTT"]
+fn composed_contracts_bind_every_definition_and_block_on_failed_leaves() {
+    for backend in ["z3", "antt"] {
+        let rows = run(backend, CHARGES, Some("settle"));
+        assert_eq!(rows.len(), 4);
+        assert!(rows.iter().all(|r| r["status"] == "Proven"), "{rows:?}");
+        assert_eq!(
+            rows[3]["dependencies"],
+            serde_json::json!(["after_fee", "keeps_reserve"])
+        );
+        let nested = &rows[3]["specification"]["definitions"]["keeps_reserve"]["spec"];
+        assert_eq!(*nested, rows[2]["specification"]);
+        let inner = &nested["definitions"]["after_fee"]["spec"];
+        assert_eq!(*inner, rows[1]["specification"]);
+        assert_eq!(
+            inner["definitions"]["debit"]["spec"],
+            rows[0]["specification"]
+        );
+
+        let mutant = CHARGES.replacen("    balance - amount\n", "    balance\n", 1);
+        assert_ne!(mutant, CHARGES);
+        let rows = run(backend, &mutant, Some("settle"));
+        assert_eq!(rows[0]["status"], "Disproven");
+        for row in &rows[1..] {
+            assert_eq!(row["status"], "Blocked", "{row}");
+        }
+
+        let wrong = CHARGES.replace("    balance - amount - 1", "    balance - amount");
+        let rows = run(backend, &wrong, Some("settle"));
+        assert_eq!(rows[3]["status"], "Disproven", "{rows:?}");
+        assert!(rows[3]["replay"]["z3_unique_result"].is_string());
+    }
+}
+
+#[test]
+#[ignore = "requires compiler adapter and Z3"]
+fn nested_requirements_do_not_leak_through_partial_inputs_or_cycles() {
+    let missing = CHARGES.replace(
+        "#[requires(amount < balance)]\n#[requires(crate::keeps_reserve",
+        "#[requires(crate::keeps_reserve",
+    );
+    assert_ne!(missing, CHARGES);
+    let rows = run("z3", &missing, Some("settle"));
+    assert_eq!(rows[3]["status"], "Unknown", "{rows:?}");
+    assert!(
+        rows[3]["message"]
+            .as_str()
+            .unwrap()
+            .contains("definedness: requires")
+    );
+
+    let cyclic = r#"
+        #[pure] #[ensures(result == crate::second(x))] fn first(x:u8) -> u8 {x}
+        #[pure] #[ensures(result == crate::first(x))] fn second(x:u8) -> u8 {x}
+        #[ensures(result == crate::first(x))] fn root(x:u8) -> u8 {x}
+    "#;
+    for row in run("z3", cyclic, Some("root")) {
+        assert_eq!(row["status"], "Unsupported", "{row}");
+        assert!(row["message"].as_str().unwrap().contains("cyclic logical"));
+    }
+}
+
+#[test]
+#[ignore = "requires compiler adapter and Z3"]
+fn logical_limits_reject_deep_definition_chains_and_expanding_substitution() {
+    let mut source = String::from("#[pure] #[ensures(result==x)] fn f0(x:u8)->u8{x}\n");
+    for n in 1..=5 {
+        source.push_str(&format!(
+            "#[pure] #[ensures(result==crate::f{}(x))] fn f{n}(x:u8)->u8{{x}}\n",
+            n - 1
+        ));
+    }
+    let rows = run("z3", &source, Some("f5"));
+    assert!(rows[..5].iter().all(|r| r["status"] == "Proven"));
+    assert_ne!(rows[5]["status"], "Proven");
+    assert!(
+        rows[5]["message"]
+            .as_str()
+            .unwrap()
+            .contains("definition limit exceeded")
+    );
+    // Each application duplicates its argument. The definition graph has one
+    // edge, so a limit on distinct dependency identities alone is insufficient.
+    let nested = (0..30).fold("x".to_string(), |s, _| format!("crate::twice({s})"));
+    let expanding = format!(
+        r#"
+        #[pure] #[requires(x < 128)] #[ensures(result == x+x)] fn twice(x:u8)->u8{{x+x}}
+        #[requires(x==0)] #[ensures(result == {nested})] fn root(x:u8)->u8{{x}}
+    "#
+    );
+    let rows = run("z3", &expanding, Some("root"));
+    assert_eq!(rows[1]["status"], "Unknown");
+    assert!(
+        rows[1]["message"]
+            .as_str()
+            .unwrap()
+            .contains("expansion limit exceeded")
+    );
+}

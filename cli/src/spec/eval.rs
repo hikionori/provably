@@ -8,8 +8,47 @@ use crate::{
 };
 use anyhow::{Context, Result, bail, ensure};
 use quote::ToTokens;
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use syn::{BinOp, Expr as E, UnOp, ext::IdentExt};
+
+/// Acyclic definitions may still duplicate their arguments exponentially.
+/// Count syntax evaluation, copied scalar trees and outstanding guards across
+/// logical calls, including the preconditions and ghosts of each expansion.
+#[derive(Default)]
+pub(super) struct Budget {
+    work: Cell<usize>,
+    depth: Cell<usize>,
+}
+
+impl Budget {
+    fn tick(&self) -> Result<()> {
+        ensure!(
+            self.work.get() < 262_144,
+            "contract expansion limit exceeded"
+        );
+        self.work.set(self.work.get() + 1);
+        Ok(())
+    }
+
+    fn tree(&self, e: &Expr, depth: usize) -> Result<()> {
+        ensure!(depth < 160, "contract expression limit exceeded");
+        self.tick()?;
+        match e {
+            Expr::Var(_) | Expr::Int(_) | Expr::Bool(_) => (),
+            Expr::Not(x) => self.tree(x, depth + 1)?,
+            Expr::Binary(_, x, y) => {
+                self.tree(x, depth + 1)?;
+                self.tree(y, depth + 1)?;
+            }
+            Expr::Ite(c, x, y) => {
+                self.tree(c, depth + 1)?;
+                self.tree(x, depth + 1)?;
+                self.tree(y, depth + 1)?;
+            }
+        }
+        Ok(())
+    }
+}
 
 /// Lexical bindings for finite quantifiers. An inner body sees the enclosing
 /// indices, including inside old(...), without changing the memory snapshot.
@@ -23,6 +62,7 @@ struct Index<'a> {
 #[derive(Clone, Copy)]
 struct View<'a> {
     guards: &'a RefCell<Vec<Expr>>,
+    budget: &'a Budget,
     signed: bool,
     old: bool,
     induction: bool,
@@ -32,10 +72,11 @@ struct View<'a> {
 }
 
 impl<'a> View<'a> {
-    fn new(signed: bool, guards: &'a RefCell<Vec<Expr>>) -> Self {
+    fn new(signed: bool, guards: &'a RefCell<Vec<Expr>>, budget: &'a Budget) -> Self {
         Self {
             signed,
             guards,
+            budget,
             old: false,
             induction: false,
             ghost: false,
@@ -46,6 +87,7 @@ impl<'a> View<'a> {
 
     fn require(self, claim: Expr) -> Result<()> {
         if claim != Expr::Bool(true) {
+            self.budget.tree(&claim, 0)?;
             let mut guards = self.guards.borrow_mut();
             ensure!(guards.len() < 512, "contract definedness limit exceeded");
             guards.push(claim);
@@ -127,11 +169,17 @@ fn binary(op: &BinOp, lhs: Value, rhs: Value, signed: bool) -> Result<Value> {
 }
 
 impl Scope<'_> {
-    fn ghost(&self, name: &str, clause: &str, guards: &RefCell<Vec<Expr>>) -> Result<Value> {
+    fn ghost(
+        &self,
+        name: &str,
+        clause: &str,
+        guards: &RefCell<Vec<Expr>>,
+        budget: &Budget,
+    ) -> Result<Value> {
         let view = View {
             old: true,
             ghost: true,
-            ..View::new(self.spec.signed, guards)
+            ..View::new(self.spec.signed, guards, budget)
         };
         let value = self
             .eval(&parse(clause)?, view)
@@ -141,11 +189,11 @@ impl Scope<'_> {
         Ok(value)
     }
 
-    pub(super) fn ghost_conditions(&self) -> Result<Vec<(String, Checked)>> {
+    pub(super) fn ghost_conditions(&self, budget: &Budget) -> Result<Vec<(String, Checked)>> {
         let mut out = vec![];
         for (name, definition) in &self.spec.ghosts {
             let checks = RefCell::default();
-            self.ghost(name, definition, &checks)?;
+            self.ghost(name, definition, &checks, budget)?;
             let guards = checks.into_inner();
             if !guards.is_empty() {
                 out.push((
@@ -161,8 +209,12 @@ impl Scope<'_> {
     }
 
     pub fn predicate(&self, s: &str) -> Result<Checked> {
+        self.predicate_in(s, &Budget::default())
+    }
+
+    pub(super) fn predicate_in(&self, s: &str, budget: &Budget) -> Result<Checked> {
         let guards = RefCell::default();
-        let view = View::new(self.spec.signed, &guards);
+        let view = View::new(self.spec.signed, &guards, budget);
         let value = expect(self.eval(&parse(s)?, view)?, Sort::Bool)
             .with_context(|| format!("invalid predicate {s}"))?;
         Ok(Checked {
@@ -174,9 +226,10 @@ impl Scope<'_> {
     /// The caller checks descent at each recursive application.
     pub fn measure(&self, s: &str) -> Result<Checked> {
         let guards = RefCell::default();
+        let budget = Budget::default();
         let view = View {
             old: true,
-            ..View::new(self.spec.signed, &guards)
+            ..View::new(self.spec.signed, &guards, &budget)
         };
         let value = expect(self.eval(&parse(s)?, view)?, Sort::Int)
             .with_context(|| format!("invalid recursion measure {s}"))?;
@@ -189,9 +242,10 @@ impl Scope<'_> {
     /// Loop locals cannot appear within old because they did not exist at entry.
     pub fn loop_expr(&self, s: &str) -> Result<Checked> {
         let guards = RefCell::default();
+        let budget = Budget::default();
         let view = View {
             induction: true,
-            ..View::new(self.spec.signed, &guards)
+            ..View::new(self.spec.signed, &guards, &budget)
         };
         let value = self.eval(&parse(s)?, view)?.expr()?;
         Ok(Checked {
@@ -202,9 +256,10 @@ impl Scope<'_> {
 
     pub(super) fn type_predicate(&self, s: &str, subject: &Value, signed: bool) -> Result<Checked> {
         let guards = RefCell::default();
+        let budget = Budget::default();
         let view = View {
             subject: Some(subject),
-            ..View::new(signed, &guards)
+            ..View::new(signed, &guards, &budget)
         };
         let value = expect(self.eval(&parse(s)?, view)?, Sort::Bool)?;
         Ok(Checked {
@@ -264,12 +319,15 @@ impl Scope<'_> {
             now: self.now,
             result: None,
         };
-        for (_, requirement) in scope.entry()? {
-            view.require(requirement)?;
+        for (_, clause) in scope.entry_clauses_in(view.budget)? {
+            for guard in clause.guards {
+                view.require(guard)?;
+            }
+            view.require(clause.value)?;
         }
         let value = scope.eval(
             &parse(&def.expression)?,
-            View::new(def.spec.signed, view.guards),
+            View::new(def.spec.signed, view.guards, view.budget),
         )?;
         let ty = &body.locals[0];
         let e = expect(value, sort(ty)?)?;
@@ -300,7 +358,7 @@ impl Scope<'_> {
         }
         if let Some(clause) = self.spec.ghosts.get(name) {
             ensure!(!view.ghost, "nested ghost reference {name}");
-            return self.ghost(name, clause, view.guards);
+            return self.ghost(name, clause, view.guards, view.budget);
         }
         if view.induction && !view.old {
             let mut matches = self
@@ -327,13 +385,24 @@ impl Scope<'_> {
             .iter()
             .position(|a| a == name)
             .with_context(|| format!("unknown contract variable {name}"))?;
-        self.args
-            .get(i)
-            .cloned()
-            .context("missing contract argument")
+        let value = self.args.get(i).context("missing contract argument")?;
+        if let Value::Scalar(e, _) = value {
+            view.budget.tree(e, 0)?;
+        }
+        Ok(value.clone())
     }
 
     fn eval(&self, e: &E, view: View<'_>) -> Result<Value> {
+        view.budget.tick()?;
+        let depth = view.budget.depth.get();
+        ensure!(depth < 96, "contract evaluation depth limit exceeded");
+        view.budget.depth.set(depth + 1);
+        let result = self.eval_expr(e, view);
+        view.budget.depth.set(depth);
+        result
+    }
+
+    fn eval_expr(&self, e: &E, view: View<'_>) -> Result<Value> {
         let mem = if view.old { self.old } else { self.now };
         let value = |x: &E| self.eval(x, view);
         let number = |x: &E| expect(value(x)?, Sort::Int);

@@ -91,10 +91,6 @@ impl Definition {
                 .all(|t| matches!(t, Ty::Int(_) | Ty::Bool)),
             "logical calls currently require scalar parameters and return"
         );
-        ensure!(
-            dependencies(body).is_empty(),
-            "nested or cyclic logical definitions are unsupported"
-        );
         let mut definition = None;
         for text in &spec.ensures {
             let e = parse(text)?;
@@ -138,8 +134,30 @@ impl Definition {
 
 impl Specification {
     pub(super) fn bind_logical(&mut self, c: &Crate, b: &Body) -> Result<()> {
+        let mut active = BTreeSet::from([b.name.clone()]);
+        self.expand_logical(c, b, &mut active, &mut 32)
+    }
+
+    /// Every embedded contract must be the one used when checking its own
+    /// body. Keep the active path separate from the size limit so diamonds
+    /// are legal but cycles and exponential serialized trees fail closed.
+    fn expand_logical(
+        &mut self,
+        c: &Crate,
+        b: &Body,
+        active: &mut BTreeSet<String>,
+        remaining: &mut usize,
+    ) -> Result<()> {
         for name in dependencies(b) {
-            ensure!(name != b.name, "self-reference in a logical contract");
+            ensure!(
+                active.insert(name.clone()),
+                "cyclic logical reference to crate::{name}"
+            );
+            ensure!(
+                active.len() <= 5 && *remaining > 0,
+                "logical definition limit exceeded"
+            );
+            *remaining -= 1;
             let mut matches = c.bodies.iter().filter(|body| body.name == name);
             let callee = matches
                 .next()
@@ -148,8 +166,12 @@ impl Specification {
                 matches.next().is_none(),
                 "ambiguous logical function crate::{name}"
             );
-            let def = Definition::extract(c, callee)
+            let mut def = Definition::extract(c, callee)
                 .with_context(|| format!("invalid logical function crate::{name}"))?;
+            def.spec
+                .expand_logical(c, callee, active, remaining)
+                .with_context(|| format!("logical dependencies of crate::{name}"))?;
+            active.remove(&name);
             self.definitions.insert(name, def);
         }
         Ok(())

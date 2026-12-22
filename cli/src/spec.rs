@@ -289,14 +289,21 @@ impl Scope<'_> {
     }
 
     pub fn entry_clauses(&self) -> Result<Vec<(String, Checked)>> {
+        self.entry_clauses_in(&eval::Budget::default())
+    }
+
+    fn entry_clauses_in(&self, budget: &eval::Budget) -> Result<Vec<(String, Checked)>> {
         let mut out = self.invariants(false)?;
-        out.extend(self.ghost_conditions()?);
+        out.extend(self.ghost_conditions(budget)?);
         for (kind, clauses) in [
             ("requires", &self.spec.requires),
             ("assumes", &self.spec.assumes),
         ] {
             for (i, s) in clauses.iter().enumerate() {
-                out.push((format!("{kind} #{} ({s})", i + 1), self.predicate(s)?));
+                out.push((
+                    format!("{kind} #{} ({s})", i + 1),
+                    self.predicate_in(s, budget)?,
+                ));
             }
         }
         Ok(out)

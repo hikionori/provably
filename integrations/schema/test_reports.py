@@ -78,7 +78,7 @@ class Reports(unittest.TestCase):
                 {row["status"] for report in reports for row in report["results"]},
                 {"Proven", "Unknown", "Disproven", "Blocked", "Unsupported", "InternalError"},
             )
-            for program in ("proofs.rs", "generics.rs", "storage.rs"):
+            for program in ("proofs.rs", "generics.rs", "storage.rs", "charges.rs", "quantifiers.rs"):
                 self.run_cli(SAMPLES / program, status=0)
 
     def test_mutated_reports_are_rejected(self):

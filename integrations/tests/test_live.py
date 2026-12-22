@@ -342,6 +342,24 @@ impl Storage {
         self.assertEqual(drift["guard"]["status"], "Changed")
         self.assertIn("frames", drift["guard"]["diff"])
 
+    def test_lock_follows_a_shared_definition_through_multiple_pure_calls(self):
+        program = (BRIDGE.parents[1] / "samples/charges.rs").read_text()
+        self.source.write_text(program)
+        self.bridge("snapshot", *self.options)
+        baseline = json.loads((self.root / "reviewed.json").read_text())
+        specs = {entry["function"]: entry["specification"] for entry in baseline["declarations"]}
+        keeps = specs["settle"]["definitions"]["keeps_reserve"]["spec"]
+        after = keeps["definitions"]["after_fee"]["spec"]
+        self.assertEqual(after, specs["settle"]["definitions"]["after_fee"]["spec"])
+        self.assertEqual(after["definitions"]["debit"]["spec"], specs["debit"])
+        self.assertTrue(json.loads(self.bridge("guard", *self.options))["accepted"])
+        changed = program.replace("result == balance - amount", "result == nat_sub(balance, amount)")
+        self.assertNotEqual(changed, program)
+        self.source.write_text(changed)
+        drift = json.loads(self.bridge("guard", *self.options, expected=1))
+        self.assertEqual(drift["guard"]["status"], "Changed")
+        self.assertEqual({r["status"] for r in drift["verification"]["results"]}, {"Proven"})
+
     def test_lock_captures_the_definition_and_full_contract_of_logical_calls(self):
         program = (BRIDGE.parents[1] / "samples/pure.rs").read_text()
         self.source.write_text(program)
