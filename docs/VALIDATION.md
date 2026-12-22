@@ -17,6 +17,7 @@ cargo test --locked -p cargo-provably --test corpus
 cargo test --locked -p cargo-provably --test corpus -- --include-ignored
 cargo test --locked -p cargo-provably --test adversarial -- --include-ignored
 cargo build --locked --release -p cargo-provably
+python3 -I scripts/test-samples.py --binary "$PWD/target/release/cargo-provably"
 python3 scripts/bench.py --backend z3 --runs 15
 python3 scripts/bench.py --backend antt --runs 15
 ```
@@ -30,6 +31,24 @@ To explore a group, run the verifier on a source file, for example
 `cargo provably check samples/corpus/signed.rs --backend z3`.
 
 ## What the tests count
+
+The [sample runner](../scripts/test-samples.py) checks **every** Rust file
+under `samples/` against a [reviewable list of functions](../samples/expected.json).
+New files and changed instance names require a deliberate manifest edit.
+Each run checks the complete selected names, coverage, status, backend,
+absence of cached verdicts, signatures, assumptions, dependencies and
+obligation counts. It compares both backend reports without requiring
+identical solver witnesses. The two negative functions in
+[invalid.rs](../samples/invalid.rs) must reproduce a panic and a wrong return
+respectively. Keep their specifications unchanged when working on failures.
+
+On the integrated branch, 34 files yielded **214 proved functions and two
+replayed violations**, with 958 obligations per backend. These totals include
+the 42 originals below, several concrete generic instances and the two
+negative demonstrations. They exclude the generated mutations, ledger
+workspace, test-only Rust sources and verifier unit tests. Function counts,
+demonstration scenarios and independently checked input values measure
+different things.
 
 | Demonstrations | Functions | Questions exercised |
 | --- | ---: | --- |
