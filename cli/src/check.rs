@@ -8,10 +8,9 @@ use crate::{
     mir_data::{Body, Crate, Term},
     replay,
     smt::{Answer, Solver},
-    spec::Specification,
 };
-use anyhow::{Result, ensure};
-use rayon::prelude::*;
+use anyhow::Result;
+mod workspace;
 use std::{
     collections::{BTreeMap, BTreeSet},
     path::Path,
@@ -60,7 +59,7 @@ impl Settings<'_> {
         reg: &Registry<'_>,
         name: &str,
         r: &mut Report,
-        export: bool,
+        selected: bool,
     ) -> Result<()> {
         let (body, s) = &reg[name];
         let (p, inputs) = match execute::generate(c, reg, name, self.max_steps) {
@@ -105,20 +104,20 @@ impl Settings<'_> {
             }
             Answer::Sat => {}
         }
-        let failures = if let Some(dir) = self.against.filter(|_| export) {
+        let failures = if let Some(dir) = self.against.filter(|_| selected) {
             let expected = binding::metadata(c, r, self.source)?;
             if let Err(e) = binding::check(dir, &expected, &p) {
                 r.set(Status::Blocked, format!("proof binding mismatch: {e:#}"));
                 return Ok(());
             }
-            antt::recheck(self.antt, dir, self.solver.timeout_ms)?;
+            antt::recheck_against(self.antt, dir, self.solver.timeout_ms, &p)?;
             r.artifact = Some(dir.display().to_string());
             vec![]
         } else if self.backend == "antt" {
             antt::prove(
                 &p,
                 self.antt,
-                self.export.filter(|_| export),
+                self.export.filter(|_| selected),
                 self.solver.timeout_ms,
             )?
         } else {
@@ -129,7 +128,7 @@ impl Settings<'_> {
                 .collect::<Vec<_>>()
         };
         if failures.is_empty() {
-            if let Some(dir) = self.export.filter(|_| export) {
+            if let Some(dir) = self.export.filter(|_| selected) {
                 binding::write(dir, &binding::metadata(c, r, self.source)?)?;
                 r.artifact = Some(dir.display().to_string());
             }
@@ -164,6 +163,7 @@ impl Settings<'_> {
                 }
                 r.span = goal.span.clone();
                 if let Some(src) = self.replay
+                    && (selected || matches!(src, replay::Subject::Standalone(_)))
                     && !goal.kind.starts_with("recursive measure")
                     && !goal.kind.starts_with("loop decreases")
                     && !goal.kind.starts_with("loop measure")
@@ -187,113 +187,5 @@ impl Settings<'_> {
         }
         r.set(status, reasons.join(" · "));
         Ok(())
-    }
-
-    pub fn verify(&self, c: &Crate, prefix: &str, selection: Option<&str>) -> Result<Vec<Report>> {
-        let mut bodies = BTreeMap::new();
-        for b in &c.bodies {
-            ensure!(
-                bodies.insert(b.name.as_str(), b).is_none(),
-                "duplicate function identity {}",
-                b.name
-            );
-        }
-        let mut wanted: BTreeSet<_> = bodies
-            .iter()
-            .filter(|(name, b)| match selection {
-                Some(s) => **name == s,
-                None => b.docs.iter().any(|d| d.starts_with("provably:")),
-            })
-            .map(|(name, _)| name.to_string())
-            .collect();
-        let mut queue = wanted.iter().cloned().collect::<Vec<_>>();
-        while let Some(name) = queue.pop() {
-            for d in dependencies(bodies[name.as_str()]) {
-                if bodies.contains_key(d.as_str()) && wanted.insert(d.clone()) {
-                    queue.push(d)
-                }
-            }
-        }
-        ensure!(
-            !wanted.is_empty(),
-            "no annotated functions in selected target {prefix}"
-        );
-        let mut registry = Registry::new();
-        let mut reports = BTreeMap::new();
-        let mut pending = BTreeMap::new();
-        for name in wanted {
-            let b = bodies[name.as_str()];
-            let mut r = Report::new(format!("{prefix}{name}"), b.span.clone(), self.backend);
-            let mut deps = dependencies(b);
-            r.dependencies = deps.iter().map(|d| format!("{prefix}{d}")).collect();
-            match Specification::extract(c, b) {
-                Err(e) => {
-                    r.set(Status::Unsupported, format!("{e:#}"));
-                    reports.insert(name, r);
-                }
-                Ok(s) => {
-                    if s.decreases.len() == 1 {
-                        deps.remove(&name);
-                    }
-                    r.assumptions = s.requires.iter().chain(&s.assumes).cloned().collect();
-                    r.specification = s.clone();
-                    registry.insert(name.clone(), (b, s));
-                    pending.insert(name, (deps, r));
-                }
-            }
-        }
-        while !pending.is_empty() {
-            let mut ready = vec![];
-            for (name, (deps, _)) in &pending {
-                if deps.iter().all(|d| !pending.contains_key(d)) {
-                    ready.push(name.clone())
-                }
-            }
-            if ready.is_empty() {
-                for (name, (_, mut r)) in pending {
-                    r.set(
-                        Status::Blocked,
-                        "recursive dependency cycle or dependency on a cycle",
-                    );
-                    reports.insert(name, r);
-                }
-                break;
-            }
-            let batch = ready
-                .into_iter()
-                .map(|n| {
-                    let (deps, r) = pending.remove(&n).unwrap();
-                    (n, deps, r)
-                })
-                .collect::<Vec<_>>();
-            let finished = batch
-                .into_par_iter()
-                .map(|(name, deps, mut r)| {
-                    if let Some(dep) = deps
-                        .iter()
-                        .find(|d| reports.get(*d).is_none_or(|r| r.status != Status::Proven))
-                    {
-                        r.set(
-                            Status::Blocked,
-                            format!("unsupported or unverified callee {dep}"),
-                        );
-                    } else if let Err(e) = self.prove(
-                        c,
-                        &registry,
-                        &name,
-                        &mut r,
-                        selection.is_none_or(|s| s == name),
-                    ) {
-                        tool_error(&mut r, e);
-                    }
-                    (name, r)
-                })
-                .collect::<Vec<_>>();
-            reports.extend(finished);
-        }
-        Ok(c.bodies
-            .iter()
-            .filter_map(|b| reports.remove(&b.name))
-            .collect())
     }
 }

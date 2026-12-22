@@ -168,6 +168,23 @@ struct Run {
     coverage: Vec<diagnostics::Coverage>,
 }
 
+/// Match a concrete instance or a generic stem, but never a trailing type
+/// argument by itself. Ambiguity is resolved only by an explicit selector.
+fn matches_function(filter: &str, prefix: &str, name: &str) -> bool {
+    let stem = name
+        .strip_suffix('>')
+        .and_then(|_| name.rsplit_once("::<"))
+        .map_or(name, |(f, _)| f);
+    let leaf = stem.rsplit("::").next().unwrap_or(stem);
+    let suffix = &name[stem.len()..];
+    filter == name
+        || filter == stem
+        || filter == leaf
+        || filter == format!("{prefix}{name}")
+        || filter == format!("{prefix}{stem}")
+        || filter == format!("{leaf}{suffix}")
+}
+
 fn check(args: &Args) -> Result<Run> {
     let started = Instant::now();
     let mut root = None;
@@ -257,10 +274,7 @@ fn check(args: &Args) -> Result<Run> {
     if let Some(filter) = &args.function {
         for (i, (prefix, c)) in targets.iter().enumerate() {
             for b in &c.bodies {
-                if filter == &format!("{prefix}{}", b.name)
-                    || filter == &b.name
-                    || Some(filter.as_str()) == b.name.rsplit("::").next()
-                {
+                if matches_function(filter, prefix, &b.name) {
                     selected.push((i, Some(b.name.as_str())));
                 }
             }
@@ -290,7 +304,11 @@ fn check(args: &Args) -> Result<Run> {
     }
     let mut rows = vec![];
     let mut coverage = vec![];
-    for (i, filter) in selected {
+    let results = pool.install(|| settings.verify(&targets, &selected))?;
+    for (i, mut reports) in results.into_iter().enumerate() {
+        if reports.is_empty() && !selected.iter().any(|(index, _)| *index == i) {
+            continue;
+        }
         let (prefix, c) = &targets[i];
         let target = if prefix.is_empty() {
             c.source.clone()
@@ -302,7 +320,7 @@ fn check(args: &Args) -> Result<Run> {
             .iter()
             .filter(|b| b.docs.iter().any(|d| d.starts_with("provably:")))
             .count();
-        let mut reports = if annotated == 0 && filter.is_none() {
+        if reports.is_empty() {
             let span = Span {
                 file: c.source.clone(),
                 line: 1,
@@ -315,10 +333,8 @@ fn check(args: &Args) -> Result<Run> {
                 Status::Unsupported,
                 format!("no annotated functions in selected target {target}"),
             );
-            vec![r]
-        } else {
-            pool.install(|| settings.verify(c, prefix, filter))?
-        };
+            reports.push(r);
+        }
         let checked = reports
             .iter()
             .map(|r| r.function.as_str())
@@ -457,5 +473,28 @@ fn main() -> ExitCode {
             eprintln!("ERROR {e:#}");
             ExitCode::from(2)
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::matches_function;
+
+    #[test]
+    fn match_concrete_and_generic_paths_without_matching_type_arguments() {
+        let check = |s| matches_function(s, "p::lib::p::", "math::min::<u8>");
+        for input in [
+            "min",
+            "min::<u8>",
+            "math::min",
+            "math::min::<u8>",
+            "p::lib::p::math::min::<u8>",
+        ] {
+            assert!(check(input), "{input}");
+        }
+        for input in ["<u8>", "min::<u16>", "math", "min::", "p::lib::p::min"] {
+            assert!(!check(input), "{input}");
+        }
+        assert!(matches_function("len", "", "<Buffer as Read>::len"));
     }
 }
