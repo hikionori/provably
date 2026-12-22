@@ -1,0 +1,279 @@
+use super::*;
+use crate::{
+    ir::{
+        Expr::{self, Bool, Int, Var},
+        Goal,
+        Op::*,
+        Sort,
+    },
+    mir_data::Span,
+};
+use std::path::PathBuf;
+
+const LIMIT: u64 = 30_000;
+
+fn tools() -> PathBuf {
+    std::env::var_os("ANTT")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| Path::new(env!("CARGO_MANIFEST_DIR")).join("../target/tools/antt"))
+        .canonicalize()
+        .expect("run scripts/bootstrap.sh or set ANTT")
+}
+
+fn goal(facts: Vec<Expr>, claim: Expr) -> Goal {
+    Goal {
+        kind: "test".into(),
+        facts,
+        claim,
+        span: Span {
+            file: "sample.rs".into(),
+            line: 1,
+            column: 1,
+            end_line: 1,
+            end_column: 2,
+        },
+    }
+}
+
+fn task(goals: Vec<Goal>) -> Problem {
+    Problem {
+        goals,
+        ..Default::default()
+    }
+}
+
+#[test]
+fn typed_closed_goals_and_generated_binders_only() {
+    let mut p = Problem::default();
+    let x = p.fresh("bogus\ngoal999 : ⊥", Sort::Int);
+    let literal = Expr::Binary(Eq, Box::new(Int(1)), Box::new(Int(1)));
+    p.goals
+        .push(goal(vec![x.binary(Eq, Int(i128::MIN))], literal));
+    let text = encoding::module(&p).unwrap();
+    assert!(text.contains("◌≡◌ {A = ℕ} 1 1"));
+    assert!(text.contains(&i128::MIN.unsigned_abs().to_string()));
+    assert!(!text.contains("bogus") && !text.contains("goal999"));
+}
+
+#[test]
+fn malformed_and_unsupported_conditions_fail_before_spawn() {
+    for p in [
+        task(vec![]),
+        task(vec![goal(vec![], Int(5))]),
+        task(vec![goal(vec![Var(1)], Bool(true))]),
+        task(vec![goal(vec![], Bool(true).binary(Le, Bool(false)))]),
+    ] {
+        assert!(encoding::module(&p).is_err());
+    }
+    let mut p = Problem::default();
+    let x = p.fresh("x", Sort::Int);
+    let product = (0..21).fold(x.clone(), |v, _| v.binary(Mul, x.clone()));
+    p.goals.push(goal(vec![], product.binary(Eq, x)));
+    assert!(
+        encoding::module(&p)
+            .unwrap_err()
+            .to_string()
+            .contains("unsupported")
+    );
+}
+
+#[test]
+fn reject_missing_goals_stale_cache_and_admissions_even_on_exit_zero() {
+    let valid = json!({
+        "exit_status":0,"caught":[],"cache_write_failure":null,"verdict":"accepted",
+        "trust":{"native_extensions":["nat"],"assumed":[],"native_warnings":[],
+            "on_trust_by_module":[],"cached_with_natives":[]},
+        "declared":{"provably":["goal0"]},
+        "modules":[{"name":"std.Path","kernel_checked":true},
+            {"name":"provably","kernel_checked":true,"counts":{"admitted_by_signature":0,"axioms":0,
+                "errors_outside":0,"undetermined":0,"with_holes":0,"admitted":1,"rejected":0}}]
+    });
+    let response = |v: &Value| Output {
+        status: Default::default(),
+        stdout: serde_json::to_vec(v).unwrap(),
+        stderr: vec![],
+    };
+    assert!(report(&response(&valid), 1).unwrap().is_empty());
+    assert!(report(&response(&valid), 2).is_err());
+    for (location, value) in [
+        ("/trust/assumed", json!(["admit"])),
+        ("/declared/provably", json!([])),
+        ("/trust/cached_with_natives", json!(["std.Path"])),
+        ("/modules/1/counts/admitted_by_signature", json!(1)),
+        ("/modules/0/kernel_checked", json!(false)),
+        ("/modules/1/kernel_checked", json!(false)),
+        ("/modules/1/counts/admitted", json!(0)),
+        ("/trust/native_extensions", json!(["nat", "char"])),
+        ("/cache_write_failure", json!("failed")),
+        ("/caught", json!([{}])),
+    ] {
+        let mut v = valid.clone();
+        *v.pointer_mut(location).unwrap() = value;
+        assert!(report(&response(&v), 1).is_err(), "{location}");
+    }
+}
+
+#[test]
+#[ignore = "requires built AnTT"]
+fn signed_quotients_remainders_and_truncation_against_rust() {
+    let mut p = Problem::default();
+    for (a, b) in [
+        (-7i128, 3i128),
+        (-7, -3),
+        (7, -3),
+        (0, -1),
+        (127, -128),
+        (-128, 127),
+        (i64::MIN as i128, -1),
+        (i64::MAX as i128, 11),
+        (-3, 0),
+    ] {
+        for (op, result) in [
+            (Div, a.checked_div(b).unwrap_or(0)),
+            (Rem, a.checked_rem(b).unwrap_or(a)),
+            (NatSub, (a - b).max(0)),
+            (Sub, a - b),
+            (Mul, a * b),
+        ] {
+            p.goals.push(goal(
+                vec![],
+                Int(a).binary(op, Int(b)).binary(Eq, Int(result)),
+            ));
+        }
+    }
+    let refused = prove(&p, &tools(), None, LIMIT).unwrap();
+    assert!(refused.is_empty(), "{refused:?}");
+}
+
+#[test]
+#[ignore = "requires built AnTT"]
+fn symbolic_signed_bounds_booleans_and_native_order() {
+    let mut p = Problem::default();
+    let x = p.fresh("x", Sort::Int);
+    let y = p.fresh("y", Sort::Int);
+    let flag = p.fresh("flag", Sort::Bool);
+    p.goals.push(goal(
+        vec![
+            Int(-128).binary(Le, x.clone()),
+            x.clone().binary(Lt, Int(127)),
+        ],
+        x.clone().binary(Add, Int(1)).binary(Le, Int(127)),
+    ));
+    p.goals.push(goal(
+        vec![],
+        x.clone()
+            .binary(Sub, y.clone())
+            .binary(Add, y.clone())
+            .binary(Eq, x.clone()),
+    ));
+    p.goals.push(goal(
+        vec![x.clone().binary(Eq, Int(-2))],
+        x.clone().binary(Mul, x.clone()).binary(Eq, Int(4)),
+    ));
+    p.goals.push(goal(
+        vec![flag.clone()],
+        flag.clone().ite(Int(-8), Int(17)).binary(Eq, Int(-8)),
+    ));
+    p.goals.push(goal(
+        vec![],
+        flag.clone()
+            .ite(Bool(false), Bool(true))
+            .binary(Eq, flag.clone().negate()),
+    ));
+    p.goals
+        .push(goal(vec![], flag.clone().binary(Or, flag.negate())));
+    let unsigned = |v: Expr| {
+        Int(0)
+            .binary(Le, v.clone())
+            .binary(And, v.binary(Le, Int(255)))
+    };
+    let ranges = vec![unsigned(x.clone()), unsigned(y.clone())];
+    p.goals.push(goal(
+        ranges.clone(),
+        x.clone().binary(Mul, y.clone()).binary(Le, Int(65535)),
+    ));
+    let mut nonzero = ranges;
+    nonzero.push(Int(0).binary(Lt, y.clone()));
+    p.goals.push(goal(
+        nonzero.clone(),
+        x.clone().binary(Rem, y.clone()).binary(Lt, y.clone()),
+    ));
+    p.goals
+        .push(goal(nonzero, x.clone().binary(Div, y).binary(Le, x)));
+    let refused = prove(&p, &tools(), None, LIMIT).unwrap();
+    assert!(refused.is_empty(), "{refused:?}");
+}
+
+#[test]
+#[ignore = "requires built AnTT"]
+fn refusals_keep_their_indices_and_never_export_a_partial_problem() {
+    let mut p = Problem::default();
+    let x = p.fresh("x", Sort::Int);
+    let bound = Int(0).binary(Le, x.clone());
+    p.goals.push(goal(vec![bound.clone()], bound.clone()));
+    // The same variable may be signed on a different path.
+    p.goals.push(goal(vec![], bound));
+    p.goals.push(goal(
+        vec![],
+        Int(-7).binary(Div, Int(3)).binary(Eq, Int(-3)),
+    ));
+    p.goals
+        .push(goal(vec![], Int(-7).binary(Rem, Int(3)).binary(Eq, Int(2))));
+    p.goals
+        .push(goal(vec![], Int(2).binary(Sub, Int(3)).binary(Eq, Int(0))));
+    p.goals.push(goal(
+        vec![],
+        Int(2).binary(NatSub, Int(3)).binary(Eq, Int(0)),
+    ));
+    let dest = tempfile::tempdir().unwrap();
+    let refused = prove(&p, &tools(), Some(dest.path()), LIMIT).unwrap();
+    assert_eq!(refused, vec![1, 2, 3, 4]);
+    assert!(fs::read_dir(dest.path()).unwrap().next().is_none());
+}
+
+#[test]
+#[ignore = "requires built AnTT"]
+fn artifact_recheck_binds_theorem_even_after_checksum_replacement() {
+    use sha2::{Digest, Sha256};
+    let dest = tempfile::tempdir().unwrap();
+    let first = dest.path().join("one");
+    let second = dest.path().join("two");
+    let antt = tools();
+    let save = |dir: &Path, n| {
+        let p = task(vec![goal(
+            vec![],
+            Int(n).binary(Add, Int(1)).binary(Eq, Int(n + 1)),
+        )]);
+        assert!(prove(&p, &antt, Some(dir), LIMIT).unwrap().is_empty());
+    };
+    fs::create_dir(&first).unwrap();
+    save(&first, 1);
+    save(&second, 9);
+    recheck(&antt, &first, LIMIT).unwrap();
+    let file = "core/provably.oantt";
+    let other = fs::read(second.join(file)).unwrap();
+    fs::write(first.join(file), &other).unwrap();
+    assert!(
+        recheck(&antt, &first, LIMIT)
+            .unwrap_err()
+            .to_string()
+            .contains("checksums")
+    );
+    let path = first.join("manifest.json");
+    let mut manifest: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    manifest["sha256"][file] = json!(format!("{:x}", Sha256::digest(other)));
+    fs::write(path, serde_json::to_vec_pretty(&manifest).unwrap()).unwrap();
+    assert!(
+        recheck(&antt, &first, LIMIT)
+            .unwrap_err()
+            .to_string()
+            .contains("differ")
+    );
+    let p = task(vec![goal(vec![], Bool(true))]);
+    assert!(
+        prove(&p, &antt, Some(&first), LIMIT)
+            .unwrap_err()
+            .to_string()
+            .contains("overwrite")
+    );
+}
