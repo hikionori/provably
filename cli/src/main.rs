@@ -74,6 +74,9 @@ struct Args {
     no_cache: bool,
     #[arg(long)]
     timings: bool,
+    /// Include captured MIR, return paths and verification conditions in JSON.
+    #[arg(long)]
+    trace: bool,
     /// Show selected and omitted compiler bodies for each Cargo target.
     #[arg(long)]
     coverage: bool,
@@ -188,6 +191,10 @@ fn matches_function(filter: &str, prefix: &str, name: &str) -> bool {
 }
 
 fn check(args: &Args) -> Result<Run> {
+    ensure!(
+        !args.trace || matches!(args.format, Format::Json),
+        "--trace requires --format json"
+    );
     let started = Instant::now();
     let verified = runtime::check(runtime::Components::Verify {
         antt: args.backend == "antt",
@@ -263,6 +270,7 @@ fn check_verified(args: &Args, verified: &runtime::Verified, started: Instant) -
         None
     };
     let settings = check::Settings {
+        trace: args.trace,
         backend: &args.backend,
         solver: smt::Solver {
             executable: &solver,

@@ -14,6 +14,51 @@ use std::collections::BTreeMap;
 pub const PANIC: &str = "::<builtin>::panic";
 pub type Registry<'a> = BTreeMap<String, (&'a Body, Specification)>;
 
+/// Observations for offline translation validation. The proof does not consume
+/// these paths. Goals before entry into bb0 have an empty path.
+#[derive(Default, Debug, serde::Serialize)]
+pub struct Flow {
+    pub paths: Vec<Vec<usize>>,
+    pub returns: Vec<Return>,
+}
+
+#[derive(Debug, serde::Serialize)]
+pub struct Return {
+    path: Vec<usize>,
+    result: Option<Expr>,
+    poststate: Vec<(String, Expr)>,
+    first_goal: usize,
+    goal_count: usize,
+}
+
+/// Pair each observable scalar with its original input slot, even if
+/// the argument local has been moved, reborrowed or rebound since entry.
+/// Variant payloads without a fixed shape are deliberately omitted.
+fn trace_state(entry: &Memory, now: &Memory, problem: &Problem) -> Vec<(String, Expr)> {
+    fn slots(old: &Value, new: &Value, problem: &Problem, out: &mut Vec<(String, Expr)>) {
+        match (old, new) {
+            (Value::Scalar(Expr::Var(i), _), Value::Scalar(expr, _)) => {
+                out.push((problem.vars[*i].0.clone(), expr.clone()));
+            }
+            (Value::Product(a, xs), Value::Product(b, ys)) if a == b && xs.len() == ys.len() => {
+                for (x, y) in xs.iter().zip(ys) {
+                    slots(x, y, problem, out);
+                }
+            }
+            _ => {}
+        }
+    }
+    let mut out = Vec::new();
+    for arg in entry.inputs() {
+        if matches!(arg, Value::Ref(_, true))
+            && let (Ok(before), Ok(after)) = (entry.deref(arg), now.deref(arg))
+        {
+            slots(&before, &after, problem, &mut out);
+        }
+    }
+    out
+}
+
 #[derive(Clone)]
 struct State {
     mem: Memory,
@@ -334,8 +379,16 @@ impl Function<'_> {
         st.mem.write(dest, result)
     }
 
-    fn execute(&self, p: &mut Problem, max_steps: usize) -> Result<()> {
+    fn execute(
+        &self,
+        p: &mut Problem,
+        max_steps: usize,
+        mut flow: Option<&mut Flow>,
+    ) -> Result<()> {
         let induction = induction::Loop::analyze(self)?;
+        if let Some(trace) = &mut flow {
+            trace.paths.resize(p.goals.len(), vec![]);
+        }
         let initial = State {
             iterations: BTreeMap::new(),
             mem: self.entry.clone(),
@@ -354,9 +407,17 @@ impl Function<'_> {
             );
             st.iterations
                 .retain(|h, _| induction[h].members.contains(&bb));
+            let path = flow.as_ref().map(|_| {
+                let mut path = st.seen.clone();
+                path.push(bb);
+                path
+            });
             if let Some(site) = induction.get(&bb) {
                 visited.insert(bb);
                 if site.cut(self, &mut st, p)? {
+                    if let (Some(trace), Some(path)) = (&mut flow, path) {
+                        trace.paths.resize(p.goals.len(), path);
+                    }
                     continue;
                 }
             }
@@ -385,6 +446,18 @@ impl Function<'_> {
                     };
                     let claims = scope.exit()?;
                     ensure!(!claims.is_empty(), "missing return obligations");
+                    if let Some(trace) = &mut flow {
+                        trace.returns.push(Return {
+                            path: st.seen.clone(),
+                            poststate: trace_state(&self.entry, &st.mem, p),
+                            result: match &result {
+                                Value::Scalar(e, _) => Some(e.clone()),
+                                _ => None,
+                            },
+                            first_goal: p.goals.len(),
+                            goal_count: claims.len(),
+                        });
+                    }
                     for (kind, claim) in claims {
                         st.goal(p, span, format!("bb{bb} {kind}"), claim)?;
                     }
@@ -442,6 +515,9 @@ impl Function<'_> {
                     work.push((*to, st));
                 }
             }
+            if let (Some(trace), Some(path)) = (&mut flow, path) {
+                trace.paths.resize(p.goals.len(), path);
+            }
         }
         ensure!(
             visited.len() == induction.len(),
@@ -457,6 +533,7 @@ pub fn generate(
     registry: &Registry<'_>,
     name: &str,
     max_steps: usize,
+    flow: Option<&mut Flow>,
 ) -> Result<(Problem, usize)> {
     let (b, s) = registry.get(name).context("missing selected function")?;
 
@@ -522,7 +599,7 @@ pub fn generate(
         registry,
         hypotheses,
     }
-    .execute(&mut p, max_steps)?;
+    .execute(&mut p, max_steps, flow)?;
     p.validate()?;
     Ok((p, inputs))
 }

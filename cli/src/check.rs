@@ -3,7 +3,7 @@
 use crate::{
     antt, binding,
     cache::Cache,
-    diagnostics::{OpenGoal, Report, Status},
+    diagnostics::{OpenGoal, Report, Status, Trace},
     execute::{self, Registry},
     ir::Problem,
     mir_data::{Body, Crate, Term},
@@ -19,6 +19,7 @@ use std::{
 };
 
 pub struct Settings<'a> {
+    pub trace: bool,
     pub backend: &'a str,
     pub solver: Solver<'a>,
     pub antt: &'a Path,
@@ -76,7 +77,8 @@ impl Settings<'_> {
         selected: bool,
     ) -> Result<Option<Query<'a>>> {
         let (body, spec) = &reg[name];
-        let (p, inputs) = match execute::generate(c, reg, name, self.max_steps) {
+        let mut flow = self.trace.then(execute::Flow::default);
+        let (p, inputs) = match execute::generate(c, reg, name, self.max_steps, flow.as_mut()) {
             Ok(p) => p,
             Err(e) => {
                 let reason = format!("{e:#}");
@@ -92,6 +94,18 @@ impl Settings<'_> {
             }
         };
         r.obligations = p.goals.len();
+        if let Some(flow) = flow {
+            ensure!(flow.paths.len() == p.goals.len(), "missing goal trace");
+            r.trace = Some(Box::new(Trace {
+                version: 1,
+                pointer_width: c.pointer_width,
+                body: (*body).clone(),
+                inputs,
+                problem: p.clone(),
+                normalized: p.clone(),
+                flow,
+            }));
+        }
         if let Some(cache) = &self.cache
             && cache.hit(&p).unwrap_or(false)
         {

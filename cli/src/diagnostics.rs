@@ -1,4 +1,10 @@
-use crate::{mir_data::Span, replay::Replay, spec::Specification};
+use crate::{
+    execute::Flow,
+    ir::Problem,
+    mir_data::{Body, Span},
+    replay::Replay,
+    spec::Specification,
+};
 use serde::Serialize;
 use serde_json::json;
 use std::{collections::BTreeMap, process::ExitCode};
@@ -52,6 +58,19 @@ pub struct OpenGoal {
     pub span: Span,
 }
 
+/// Optional inspection data, never an input to a proof or replay.
+#[derive(Debug, Serialize)]
+pub struct Trace {
+    pub version: u32,
+    pub pointer_width: u8,
+    pub body: Body,
+    pub inputs: usize,
+    pub problem: Problem,
+    pub normalized: Problem,
+    #[serde(flatten)]
+    pub flow: Flow,
+}
+
 #[derive(Debug, Serialize)]
 pub struct Report {
     pub function: String,
@@ -73,6 +92,8 @@ pub struct Report {
     pub artifact: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub evidence_level: Option<&'static str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub trace: Option<Box<Trace>>,
 }
 
 impl Report {
@@ -95,6 +116,7 @@ impl Report {
             level: None,
             artifact: None,
             evidence_level: None,
+            trace: None,
         }
     }
     pub fn set(&mut self, status: Status, message: impl Into<String>) {
@@ -197,11 +219,27 @@ pub fn output(
 ) -> ExitCode {
     match format {
         Format::Json => {
-            let mut doc = json!({"schema_version":1,"results":reports,"coverage":coverage});
-            if let Some((f, v)) = timing {
-                doc["timings"] = json!({"frontend_us":f,"verification_us":v});
+            // Stream directly. An IR literal may need all of i128, which the
+            // intermediate serde_json::Value number representation cannot hold.
+            #[derive(Serialize)]
+            struct Document<'a> {
+                schema_version: u32,
+                results: &'a [Report],
+                coverage: &'a [Coverage],
+                #[serde(skip_serializing_if = "Option::is_none")]
+                timings: Option<serde_json::Value>,
             }
-            println!("{doc}");
+            let doc = Document {
+                schema_version: 1,
+                results: reports,
+                coverage,
+                timings: timing.map(|(f, v)| json!({"frontend_us":f,"verification_us":v})),
+            };
+            if let Err(error) = serde_json::to_writer(std::io::stdout().lock(), &doc) {
+                eprintln!("Failed to write verification report: {error}");
+                return ExitCode::from(2);
+            }
+            println!();
         }
         Format::Sarif => println!("{}", sarif(reports, coverage)),
         Format::Human => {

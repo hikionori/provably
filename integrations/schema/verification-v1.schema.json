@@ -28,6 +28,36 @@
     "coordinate": {"type": "integer", "minimum": 1},
     "strings": {"type": "array", "items": {"type": "string"}},
     "bindings": {"type": "object", "additionalProperties": {"type": "string"}},
+    "trace": {
+      "description": "Opt-in translation evidence, not a proof input. Use a parser supporting i128 integer literals.",
+      "type": "object",
+      "required": ["version", "pointer_width", "body", "inputs", "problem", "normalized", "paths", "returns"],
+      "properties": {
+        "version": {"const": 1},
+        "pointer_width": {"enum": [16, 32, 64]},
+        "body": {"type": "object", "required": ["blocks", "locals", "arg_names", "name"]},
+        "inputs": {"$ref": "#/$defs/count"},
+        "problem": {"type": "object", "required": ["vars", "preconditions", "goals"]},
+        "normalized": {"type": "object", "required": ["vars", "preconditions", "goals"]},
+        "paths": {
+          "type": "array", "minItems": 1,
+          "items": {"type": "array", "items": {"$ref": "#/$defs/count"}}
+        },
+        "returns": {
+          "type": "array", "minItems": 1,
+          "items": {
+            "type": "object", "required": ["path", "result", "poststate", "first_goal", "goal_count"],
+            "properties": {
+              "path": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/count"}},
+              "result": {"type": ["object", "null"]},
+              "poststate": {"type": "array", "items": {"type": "array", "minItems": 2, "maxItems": 2}},
+              "first_goal": {"$ref": "#/$defs/count"},
+              "goal_count": {"type": "integer", "minimum": 1}
+            }
+          }
+        }
+      }
+    },
     "coverage": {
       "type": "object",
       "required": [
@@ -190,6 +220,7 @@
       ],
       "properties": {
         "function": {"type": "string"},
+        "trace": {"$ref": "#/$defs/trace"},
         "message": {"type": "string"},
         "span": {"$ref": "#/$defs/span"},
         "backend": {"enum": ["antt", "z3"]},

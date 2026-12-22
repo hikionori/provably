@@ -90,3 +90,36 @@ human output, [JSON](../integrations/schema/verification-v1.schema.json) and
 SARIF. [Editor and agent integrations](INTEGRATIONS.md) invoke the CLI and
 compare its reports with reviewed contracts. No protocol handler or model
 can grant a verification verdict.
+
+### Inspect a translation
+
+```sh
+cargo provably check samples/valid.rs --format json --trace --no-cache > trace.json
+```
+
+Tracing is opt-in and requires JSON. The CLI attaches versioned inspection
+data to each function that reaches obligation generation. A failed selection,
+dependency block or rejected translation can leave a row without a trace.
+The trace includes source positions, clauses, symbolic values and captured
+control flow. Treat it as source material. Parse numeric literals using a
+reader that preserves signed 128-bit integers.
+
+* `body` contains the compiler capture, with blocks and source ranges.
+  `inputs` counts the leading entry variables in `problem.vars`.
+* `problem` is the validated raw mathematical problem. `normalized` is the
+  problem used for checking. Goal numbers start at zero. The entry domain,
+  facts, conclusion, kind and span can be examined independently.
+* `paths[i]` is the sequence of MIR block indices visited up to goal `i`.
+  Entry obligations have no blocks. An induction cut ends at the loop
+  header. A path can have inconsistent facts. Only a valuation satisfying
+  the facts activates the corresponding implication.
+* Each `returns` record gives its path, scalar return expression when
+  available and the range of exit goals from `first_goal` for `goal_count`
+  entries. `poststate` pairs original mutable input names with raw scalar
+  expressions for slots of fixed product shape. Observe sequence or map
+  cells only within the modeled length or membership domain. Variable
+  payload shapes and non-scalar returns are outside this projection.
+
+The trace records what translation produced. It does not prove that all
+paths were captured. Independent validation must compare these observations
+with executable Rust, including paths which fail before reaching a return.
