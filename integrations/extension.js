@@ -8,6 +8,7 @@ const clients = new Map();
 async function activate(context) {
     if (!vscode.workspace.isTrusted) return;
 
+    const executable = vscode.workspace.getConfiguration("provably").get("executable", "");
     for (const folder of vscode.workspace.workspaceFolders ?? []) {
         if (folder.uri.scheme !== "file") continue;
         const settings = vscode.workspace.getConfiguration("provably", folder.uri);
@@ -16,6 +17,7 @@ async function activate(context) {
             "--backend", settings.get("backend", "z3"),
         ];
         if (settings.get("workspace", false)) args.push("--workspace");
+        if (executable) args.push("--verifier", executable);
         const client = new LanguageClient(
             "provably",
             "Provably",

@@ -15,7 +15,7 @@ cargo provably doctor
 python3 -I integrations/bridge guard --file samples/valid.rs --lock integrations/valid.contracts.json
 ```
 
-The bridge defaults to **Z3**. Pass `--backend antt` to request AnTT and the core recheck instead. The backend is part of the baseline. All bridge checks request `--no-cache`. The bridge rejects a successful result with missing obligations, an unexpected backend, cached status, an unknown schema or a conflicting exit status. The [trust model](TRUST_MODEL.md) applies to both.
+The bridge defaults to **Z3**. Pass `--backend antt` to request AnTT and the core recheck instead. The backend is part of the baseline. All bridge checks request `--no-cache`. The bridge rejects a successful result with missing obligations, inconsistent coverage, an unexpected backend, cached status, an unknown schema or a conflicting exit status. The [trust model](TRUST_MODEL.md) applies to both.
 
 ## 1. Establish the specification
 
@@ -27,7 +27,7 @@ python3 -I integrations/bridge snapshot --file samples/invalid.rs --lock candida
 
 A snapshot can contain declarations from a `Disproven` or `Unknown` run. Snapshot success means only that a complete specification record was collected. Unsupported or blocked declarations, empty selections, ambiguous identities, incomplete specifications and internal errors prevent snapshotting. Existing files are never overwritten.
 
-Inspect every declaration, including the exact input domain, preconditions, output guarantees, state invariants, termination clauses, explicit assumptions, reachable data layouts and signedness. Check that the intended code is actually selected. The [example record](../integrations/valid.contracts.json) covers four functions in [valid.rs](../samples/valid.rs). Submit any policy change for independent review. Protect the approved file, verifier, dependencies, build settings and CI rules from changes by the implementer.
+Inspect every declaration, including the exact input domain, preconditions, output guarantees, state invariants, termination clauses, explicit assumptions, reachable data layouts and signedness. A safety-only `#[verify]` declaration can be locked at L2. It supplies no functional postcondition. Check that the intended code is selected and inspect all entries in `verification.coverage`, including any omitted unannotated functions. The [example record](../integrations/valid.contracts.json) covers four functions in [valid.rs](../samples/valid.rs). Submit any policy change for independent review. Protect the approved file, verifier, dependencies, build settings and CI rules from changes by the implementer.
 
 For Cargo projects, use `--workspace --root /absolute/project` in place of `--file ...`. The bridge checks the workspace's default Cargo configuration. The pattern applies to snapshot, guard and MCP. Paths in `--file` resolve under the root, which defaults to the working directory. The lock path is relative to the command's working directory. Inputs must resolve inside the root. A change of target or backend requires a separately reviewed record.
 
@@ -53,7 +53,7 @@ python3 -I integrations/bridge regress --file samples/invalid.rs > regressions.r
 
 Inspect the Rust snippets before adding them as child tests of the original module in a Cargo project. Run with overflow checks, confirm the original failure, then check the repaired implementation and repeat the full guard. Keep standalone verifier inputs separate from test modules when the standalone frontend cannot parse the test harness.
 
-Only a `Disproven` result with a concrete compiled replay can generate a test. The emitter accepts simple ASCII free-function names and integer or boolean literals. It never inserts solver diagnostics as source text. A panic test requires normal execution. A wrong-value test excludes the specific observed bad output for that input. Other wrong outputs can still pass that test. Candidate-only models, aggregate replays, methods and workspace test generation are outside this interface.
+Only a `Disproven` result with a concrete compiled replay can generate a test. The emitter accepts simple ASCII free-function names and typed integer or boolean literals. It preserves full-width `i128` and `u128` values and rejects out-of-range input. It never inserts solver diagnostics as source text. A panic test requires normal execution. A wrong-value test excludes the specific observed bad output for that input. Other wrong outputs can still pass that test. Candidate-only models, aggregate replays, methods and workspace test generation are outside this interface.
 
 ## Editor support
 
@@ -74,7 +74,26 @@ npm ci --prefix integrations --ignore-scripts --no-audit --no-fund
 code --extensionDevelopmentPath="$PWD/integrations" "$PWD"
 ```
 
-Open a trusted local folder with Rust files. Save a document or run **Provably: Check Saved Rust File**, then inspect **Problems**. Configure `provably.workspace` for Cargo projects and `provably.backend` for the desired proof backend. Reload after configuration or workspace-folder changes. The extension does not run in untrusted workspaces. Editor feedback does not replace the guarded acceptance check.
+Open a trusted local folder with Rust files. Save a document or run **Provably: Check Saved Rust File**, then inspect **Problems**. Configure `provably.workspace` for Cargo projects and `provably.backend` for the desired proof backend. Reload after configuration or workspace-folder changes. If the editor launches with a different PATH, configure the machine-only setting `provably.executable` with the absolute path of the trusted `cargo-provably` binary. Other LSP clients can pass `--verifier /absolute/path/to/cargo-provably`. The extension does not run in untrusted workspaces. Use the guarded acceptance check for formal signoff.
+
+### Build a local VSIX
+
+Use Node 22 or newer, npm and Python 3.10+. The build tools have a separate lockfile. These commands install the packaging tools, produce a Linux x86-64 development archive and compare two independent clean builds.
+
+```sh
+npm ci --prefix integrations/packaging --ignore-scripts --no-audit --no-fund
+python3 -I integrations/packaging/build.py --check
+```
+
+The output is `target/provably-dev-0.1.0-linux-x64.vsix`. Use **Extensions → Install from VSIX** for local installation. The build uses esbuild and the official VS Code extension manager to package the JavaScript client, Python bridge and license notices. It excludes the Rust compiler, verification tools, test files and packaging dependencies. It performs no signing or publishing.
+
+The archive builder normalizes the timezone, permissions and modification time. Its default `SOURCE_DATE_EPOCH` is `1704067200`. Pin the same inputs, Node, npm and epoch for comparisons across machines. Two equal local builds only demonstrate repeatability in that environment.
+
+An optional extension-host test requires the unpacked Linux VS Code distribution, Xvfb, xauth and the same tool environment as the verifier. It installs the archive into an isolated profile and runs the extension in a private virtual display. Its temporary workspace contains only the supplied demonstration code. The test grants trust to this scratch workspace for that process. It verifies two replay diagnostics, edits the test file and checks the saved result.
+
+```sh
+python3 -I integrations/packaging/smoke.py /path/to/VSCode-linux-x64 target/provably-dev-0.1.0-linux-x64.vsix
+```
 
 ## MCP and agent skills
 
@@ -99,7 +118,7 @@ Install the [Codex skill](../integrations/skills/codex/provably/SKILL.md) in the
 
 ## Continuous integration
 
-[Verify Provably](../.github/workflows/verify.yml) runs on pull requests and manual dispatches. It uses a pinned checkout with read-only repository permission, no persisted credentials and no shared build or proof cache. It bootstraps the tools, checks the sample baseline, inspects SARIF and runs the workspace, compiler adapter and integration tests. Pull requests use the baseline from the base commit. The original repository commit predates the baseline, so first installation emits a warning and requires independent human review of the candidate. A manual dispatch uses the selected commit.
+[Verify Provably](../.github/workflows/verify.yml) runs when pull requests are ready for review and on manual dispatches. Draft updates skip the verification job. It uses a pinned checkout with read-only repository permission, no persisted credentials and no shared build or proof cache. It bootstraps the tools, checks the sample baseline, inspects SARIF, runs the workspace, compiler adapter and integration tests, and compares two local VSIX builds without uploading them. Pull requests use the baseline from the base commit. The original repository commit predates the baseline. For that commit alone, the workflow checks the candidate file against a pinned digest and emits a warning requiring independent human review. A manual dispatch uses the selected commit.
 
 Protect this workflow and baseline with required independent reviews. A legitimate change of policy needs a separate maintainer decision. For an existing project, replace the example file and lock with the reviewed target and use an independently pinned verifier. Never expose deployment credentials to untrusted builds.
 
