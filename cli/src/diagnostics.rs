@@ -59,6 +59,8 @@ pub struct Report {
     pub counterexample: Option<BTreeMap<String, String>>,
     pub replay: Option<Replay>,
     pub cached: bool,
+    pub level: Option<&'static str>,
+    pub artifact: Option<String>,
 }
 
 impl Report {
@@ -77,9 +79,26 @@ impl Report {
             counterexample: None,
             replay: None,
             cached: false,
+            level: None,
+            artifact: None,
         }
     }
     pub fn set(&mut self, status: Status, message: impl Into<String>) {
+        self.level = (status == Status::Proven).then_some(
+            if self.specification.ensures.is_empty()
+                && self.specification.frames.is_empty()
+                && self.specification.invariants.is_empty()
+            {
+                "L2"
+            } else if !self.dependencies.is_empty()
+                || !self.specification.invariants.is_empty()
+                || !self.specification.frames.is_empty()
+            {
+                "L4"
+            } else {
+                "L3"
+            },
+        );
         self.status = status;
         self.code = CODES[status as usize].0;
         self.message = message.into();
@@ -93,11 +112,39 @@ pub enum Format {
     Sarif,
 }
 
-fn sarif(reports: &[Report]) -> serde_json::Value {
+#[derive(Debug, Serialize)]
+pub struct Coverage {
+    pub target: String,
+    pub pointer_width: u8,
+    pub discovered: usize,
+    pub annotated: usize,
+    pub checked: usize,
+    pub proven: usize,
+    pub omitted: Vec<String>,
+}
+
+fn uri(file: &str) -> String {
+    use std::fmt::Write;
+    let mut result = if file.starts_with('/') {
+        "file://".to_owned()
+    } else {
+        String::new()
+    };
+    for byte in file.bytes() {
+        if byte.is_ascii_alphanumeric() || b"-._~/".contains(&byte) {
+            result.push(byte as char);
+        } else {
+            write!(result, "%{byte:02X}").unwrap();
+        }
+    }
+    result
+}
+
+fn sarif(reports: &[Report], coverage: &[Coverage]) -> serde_json::Value {
     let results=reports.iter().filter(|r|r.status!=Status::Proven).map(|r|json!({
         "ruleId":r.code,"level":"error",
         "message":{"text":format!("{}: {}",r.function,r.message)},
-        "locations":[{"physicalLocation":{"artifactLocation":{"uri":r.span.file},"region":{"startLine":r.span.line.max(1),"startColumn":r.span.column.max(1)}}}],
+        "locations":[{"physicalLocation":{"artifactLocation":{"uri":uri(&r.span.file)},"region":{"startLine":r.span.line.max(1),"startColumn":r.span.column.max(1)}}}],
         "properties":r
     })).collect::<Vec<_>>();
     let rules = CODES
@@ -106,29 +153,36 @@ fn sarif(reports: &[Report]) -> serde_json::Value {
         .collect::<Vec<_>>();
     json!({"version":"2.1.0","$schema":"https://json.schemastore.org/sarif-2.1.0.json","runs":[{
         "tool":{"driver":{"name":"Provably","version":env!("CARGO_PKG_VERSION"),"rules":rules}},
-        "results":results,"properties":{"checked":reports.len(),"proven":reports.iter().filter(|r|r.status==Status::Proven).count()}
+        "results":results,"columnKind":"unicodeCodePoints","properties":{"coverage":coverage,"checked":reports.len(),"proven":reports.iter().filter(|r|r.status==Status::Proven).count()}
     }]})
 }
 
-pub fn output(reports: &[Report], format: Format, timing: Option<(u128, u128)>) -> ExitCode {
+pub fn output(
+    reports: &[Report],
+    format: Format,
+    timing: Option<(u128, u128)>,
+    coverage: &[Coverage],
+    show_coverage: bool,
+) -> ExitCode {
     match format {
         Format::Json => {
-            let mut doc = json!({"schema_version":1,"results":reports});
+            let mut doc = json!({"schema_version":1,"results":reports,"coverage":coverage});
             if let Some((f, v)) = timing {
                 doc["timings"] = json!({"frontend_us":f,"verification_us":v});
             }
             println!("{doc}");
         }
-        Format::Sarif => println!("{}", sarif(reports)),
+        Format::Sarif => println!("{}", sarif(reports, coverage)),
         Format::Human => {
             for r in reports {
                 if r.status == Status::Proven {
                     println!(
-                        "PROVED {} · {} obligations · {}{}",
+                        "PROVED {} · {} obligations · {}{} · {}",
                         r.function,
                         r.obligations,
                         r.backend,
-                        if r.cached { " (cached)" } else { "" }
+                        if r.cached { " (cached)" } else { "" },
+                        r.level.unwrap_or("unchecked")
                     );
                 } else {
                     eprintln!(
@@ -152,11 +206,36 @@ pub fn output(reports: &[Report], format: Format, timing: Option<(u128, u128)>) 
                         )
                     }
                 }
+                if let Some(dir) = &r.artifact {
+                    println!("  L5 formula artifact {dir}");
+                }
+                if !r.specification.invariants.is_empty() {
+                    eprintln!(
+                        "  {} invariants: {}",
+                        r.function,
+                        r.specification.invariants.join(", ")
+                    );
+                }
                 if !r.assumptions.is_empty() {
-                    eprintln!("  assumptions: {}", r.assumptions.join(", "));
+                    eprintln!("  {} assumptions: {}", r.function, r.assumptions.join(", "));
                 }
                 if !r.dependencies.is_empty() {
-                    eprintln!("  dependencies: {}", r.dependencies.join(", "));
+                    eprintln!(
+                        "  {} dependencies: {}",
+                        r.function,
+                        r.dependencies.join(", ")
+                    );
+                }
+            }
+            for c in coverage {
+                if show_coverage || !c.omitted.is_empty() {
+                    eprintln!(
+                        "{} · {} proven of {} checked · {} annotated of {} functions",
+                        c.target, c.proven, c.checked, c.annotated, c.discovered
+                    );
+                    if show_coverage && !c.omitted.is_empty() {
+                        eprintln!("  outside selection: {}", c.omitted.join(", "));
+                    }
                 }
             }
             if let Some((f, v)) = timing {

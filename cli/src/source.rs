@@ -9,8 +9,14 @@ use quote::ToTokens;
 use std::{fs, path::Path};
 use syn::{Attribute, Item, spanned::Spanned, visit::Visit};
 
-struct SourceCheck(bool);
+struct SourceCheck(bool, usize);
 impl<'ast> Visit<'ast> for SourceCheck {
+    fn visit_stmt(&mut self, stmt: &'ast syn::Stmt) {
+        if matches!(stmt, syn::Stmt::Item(_)) {
+            self.0 = true;
+        }
+        syn::visit::visit_stmt(self, stmt);
+    }
     fn visit_macro(&mut self, m: &'ast syn::Macro) {
         if m.path.is_ident("assert")
             && let Ok(condition) = m.parse_body::<syn::Expr>()
@@ -21,14 +27,35 @@ impl<'ast> Visit<'ast> for SourceCheck {
         self.0 = true;
     }
     fn visit_attribute(&mut self, a: &'ast Attribute) {
-        if a.path().is_ident("cfg") || a.path().is_ident("cfg_attr") {
-            self.0 = true
+        // Every attribute must be consumed by prepare at a supported site.
+        // Do not rely on the spelling of cfg, which can use a raw identifier.
+        self.1 += 1;
+        if matches!(a.style, syn::AttrStyle::Inner(_)) {
+            self.0 = true;
         }
-        syn::visit::visit_attribute(self, a);
     }
 }
 
+fn type_markers(attrs: &[Attribute]) -> Result<()> {
+    let mut derive = false;
+    for attr in attrs {
+        if attr.path().is_ident("derive") {
+            ensure!(!derive, "duplicate Verify derive");
+            derive = true;
+        } else if attr.path().is_ident("invariant") {
+            ensure!(derive, "invariant requires a preceding #[derive(Verify)]");
+        } else {
+            ensure!(attr.path().is_ident("doc"), "unsupported type attribute");
+        }
+    }
+    Ok(())
+}
+
 fn marker(a: &Attribute) -> Result<String> {
+    ensure!(
+        a.path().leading_colon.is_none() && a.path().segments.iter().all(|s| s.arguments.is_none()),
+        "unsupported marker path"
+    );
     let path = a
         .path()
         .segments
@@ -91,7 +118,7 @@ pub fn prepare(src: &str) -> Result<String> {
         file.shebang.is_none() && file.attrs.is_empty() && !file.items.is_empty(),
         "expected a nonempty file without crate attributes"
     );
-    let mut check = SourceCheck(false);
+    let mut check = SourceCheck(false, 0);
     check.visit_file(&file);
     ensure!(
         !check.0,
@@ -129,12 +156,41 @@ pub fn prepare(src: &str) -> Result<String> {
                     }
                 }
             }
-            Item::Struct(s) => attrs.extend(&s.attrs),
-            Item::Enum(e) => attrs.extend(&e.attrs),
+            Item::Struct(s) => {
+                type_markers(&s.attrs)?;
+                attrs.extend(&s.attrs)
+            }
+            Item::Enum(e) => {
+                type_markers(&e.attrs)?;
+                attrs.extend(&e.attrs)
+            }
             _ => bail!("unsupported standalone item, use Cargo mode for modules and imports"),
         }
     }
+    ensure!(
+        check.1 == attrs.len(),
+        "unsupported nested attribute in standalone mode"
+    );
+    let types = file
+        .items
+        .iter()
+        .flat_map(|item| match item {
+            Item::Struct(s) => s.attrs.as_slice(),
+            Item::Enum(e) => e.attrs.as_slice(),
+            _ => &[],
+        })
+        .map(|a| a.span().byte_range().start)
+        .collect::<std::collections::BTreeSet<_>>();
     for a in attrs {
+        if !types.contains(&a.span().byte_range().start) {
+            ensure!(
+                !a.path()
+                    .segments
+                    .last()
+                    .is_some_and(|seg| seg.ident == "derive" || seg.ident == "invariant"),
+                "unsupported type marker on a function"
+            );
+        }
         changes.push((a.span().byte_range(), marker(a)?));
     }
     changes.sort_by_key(|(r, _)| r.start);

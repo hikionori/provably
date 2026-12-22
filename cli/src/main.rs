@@ -1,4 +1,5 @@
 mod antt;
+mod binding;
 mod cache;
 mod check;
 mod diagnostics;
@@ -65,6 +66,9 @@ struct Args {
     no_cache: bool,
     #[arg(long)]
     timings: bool,
+    /// Show selected and omitted compiler bodies for each Cargo target.
+    #[arg(long)]
+    coverage: bool,
     #[arg(long)]
     timeout_ms: Option<u64>,
     #[arg(long)]
@@ -74,6 +78,9 @@ struct Args {
     /// Save checked AnTT formulas and proof files for one selected function.
     #[arg(long)]
     export: Option<PathBuf>,
+    /// Require an exported AnTT proof to match this fresh compiler capture.
+    #[arg(long, conflicts_with = "export")]
+    against: Option<PathBuf>,
 }
 
 impl Args {
@@ -95,6 +102,9 @@ impl Args {
 
 fn tool(var: &str, relative: &str) -> PathBuf {
     env::var_os(var).map(PathBuf::from).unwrap_or_else(|| {
+        if let Some(root) = driver::bundle() {
+            return root.join("tools").join(relative);
+        }
         Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../target/tools")
             .join(relative)
@@ -102,7 +112,7 @@ fn tool(var: &str, relative: &str) -> PathBuf {
 }
 fn z3() -> Result<PathBuf> {
     let mut path = tool("Z3", "z3/bin/z3");
-    if !path.is_file() && env::var_os("Z3").is_none() {
+    if !path.is_file() && env::var_os("Z3").is_none() && driver::bundle().is_none() {
         path = env::split_paths(&env::var_os("PATH").unwrap_or_default())
             .map(|p| p.join("z3"))
             .find(|p| p.is_file())
@@ -136,7 +146,7 @@ fn doctor() -> Result<()> {
     let file = dir.path().join("doctor.rs");
     std::fs::write(&file, "#[ensures(result==x)] fn identity(x:u8)->u8{x}")?;
     let args = Args::try_parse_from([std::ffi::OsStr::new("provably"), file.as_os_str()])?;
-    let (rows, _) = check(&args)?;
+    let rows = check(&args)?.reports;
     ensure!(
         rows.len() == 1 && rows[0].status == Status::Proven,
         "proof smoke test failed: {rows:?}"
@@ -145,7 +155,13 @@ fn doctor() -> Result<()> {
     Ok(())
 }
 
-fn check(args: &Args) -> Result<(Vec<Report>, (u128, u128))> {
+struct Run {
+    reports: Vec<Report>,
+    timings: (u128, u128),
+    coverage: Vec<diagnostics::Coverage>,
+}
+
+fn check(args: &Args) -> Result<Run> {
     let started = Instant::now();
     let mut root = None;
     let mut source = None;
@@ -221,6 +237,7 @@ fn check(args: &Args) -> Result<(Vec<Report>, (u128, u128))> {
         source: source.as_deref(),
         cache,
         export: args.export.as_deref(),
+        against: args.against.as_deref(),
     };
     let mut selected = vec![];
     if let Some(filter) = &args.function {
@@ -242,7 +259,7 @@ fn check(args: &Args) -> Result<(Vec<Report>, (u128, u128))> {
     } else {
         selected.extend((0..targets.len()).map(|i| (i, None)));
     }
-    if args.export.is_some() {
+    if args.export.is_some() || args.against.is_some() {
         ensure!(
             args.backend == "antt"
                 && selected.len() == 1
@@ -254,16 +271,70 @@ fn check(args: &Args) -> Result<(Vec<Report>, (u128, u128))> {
                         .filter(|b| b.docs.iter().any(|s| s.starts_with("provably:")))
                         .count()
                         == 1),
-            "--export requires a single AnTT function, use --function NAME"
+            "proof export and comparison require a single AnTT function, use --function NAME"
         );
     }
     let mut rows = vec![];
+    let mut coverage = vec![];
     for (i, filter) in selected {
         let (prefix, c) = &targets[i];
-        rows.extend(pool.install(|| settings.verify(c, prefix, filter))?);
+        let target = if prefix.is_empty() {
+            c.source.clone()
+        } else {
+            prefix.trim_end_matches("::").to_string()
+        };
+        let annotated = c
+            .bodies
+            .iter()
+            .filter(|b| b.docs.iter().any(|d| d.starts_with("provably:")))
+            .count();
+        let mut reports = if annotated == 0 && filter.is_none() {
+            let span = Span {
+                file: c.source.clone(),
+                line: 1,
+                column: 1,
+                end_line: 1,
+                end_column: 1,
+            };
+            let mut r = Report::new(target.clone(), span, &args.backend);
+            r.set(
+                Status::Unsupported,
+                format!("no annotated functions in selected target {target}"),
+            );
+            vec![r]
+        } else {
+            pool.install(|| settings.verify(c, prefix, filter))?
+        };
+        let checked = reports
+            .iter()
+            .map(|r| r.function.as_str())
+            .collect::<std::collections::BTreeSet<_>>();
+        let omitted = c
+            .bodies
+            .iter()
+            .map(|b| format!("{prefix}{}", b.name))
+            .filter(|n| !checked.contains(n.as_str()))
+            .collect::<Vec<_>>();
+        coverage.push(diagnostics::Coverage {
+            target,
+            pointer_width: c.pointer_width,
+            discovered: c.bodies.len(),
+            annotated,
+            checked: c.bodies.len() - omitted.len(),
+            proven: reports
+                .iter()
+                .filter(|r| r.status == Status::Proven)
+                .count(),
+            omitted,
+        });
+        rows.append(&mut reports);
     }
     ensure!(!rows.is_empty(), "no verification results");
-    Ok((rows, (frontend, start.elapsed().as_micros())))
+    Ok(Run {
+        reports: rows,
+        timings: (frontend, start.elapsed().as_micros()),
+        coverage,
+    })
 }
 
 fn run() -> Result<ExitCode> {
@@ -318,7 +389,13 @@ fn run() -> Result<ExitCode> {
     argv.insert(0, "cargo provably".into());
     let args = Args::parse_from(argv);
     Ok(match check(&args) {
-        Ok((rows, t)) => diagnostics::output(&rows, args.format, args.timings.then_some(t)),
+        Ok(run) => diagnostics::output(
+            &run.reports,
+            args.format,
+            args.timings.then_some(run.timings),
+            &run.coverage,
+            args.coverage,
+        ),
         Err(e) => {
             let path = args
                 .file
@@ -347,7 +424,7 @@ fn run() -> Result<ExitCode> {
                 },
                 msg,
             );
-            diagnostics::output(&[r], args.format, None)
+            diagnostics::output(&[r], args.format, None, &[], false)
         }
     })
 }

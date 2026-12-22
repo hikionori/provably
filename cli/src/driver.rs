@@ -16,6 +16,13 @@ const INSTALL: &str =
     "run bash scripts/bootstrap-driver.sh and set PROVABLY_DRIVER to the resulting executable";
 const MAX_INPUT: u64 = 64 * 1024 * 1024;
 
+/// A portable install has its own tool manifest. A broken bundle must not
+/// pick up tools from the developer checkout used to build it.
+pub fn bundle() -> Option<PathBuf> {
+    let root = env::current_exe().ok()?.parent()?.parent()?.to_path_buf();
+    root.join("INSTALL.sha256").is_file().then_some(root)
+}
+
 /// Prefer explicit configuration. Never execute a tool discovered relative to
 /// the directory of a project being verified.
 pub fn locate() -> Result<PathBuf> {
@@ -23,7 +30,7 @@ pub fn locate() -> Result<PathBuf> {
         PathBuf::from(explicit)
     } else {
         let sibling = env::current_exe()?.with_file_name("provably-driver");
-        if sibling.is_file() {
+        if sibling.is_file() || bundle().is_some() {
             sibling
         } else {
             Path::new(env!("CARGO_MANIFEST_DIR")).join("../driver/target/release/provably-driver")

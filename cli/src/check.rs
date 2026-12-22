@@ -1,7 +1,7 @@
 //! Resolve calls before executing them. A summary is usable only after its
 //! defining body and every transitive dependency have succeeded in this run.
 use crate::{
-    antt,
+    antt, binding,
     cache::Cache,
     diagnostics::{Report, Status},
     execute::{self, Registry},
@@ -25,6 +25,7 @@ pub struct Settings<'a> {
     pub source: Option<&'a str>,
     pub cache: Option<Cache>,
     pub export: Option<&'a Path>,
+    pub against: Option<&'a Path>,
 }
 
 fn dependencies(body: &Body) -> BTreeSet<String> {
@@ -103,7 +104,16 @@ impl Settings<'_> {
             }
             Answer::Sat => {}
         }
-        let failures = if self.backend == "antt" {
+        let failures = if let Some(dir) = self.against.filter(|_| export) {
+            let expected = binding::metadata(c, r, self.source)?;
+            if let Err(e) = binding::check(dir, &expected, &p) {
+                r.set(Status::Blocked, format!("proof binding mismatch: {e:#}"));
+                return Ok(());
+            }
+            antt::recheck(self.antt, dir, self.solver.timeout_ms)?;
+            r.artifact = Some(dir.display().to_string());
+            vec![]
+        } else if self.backend == "antt" {
             antt::prove(
                 &p,
                 self.antt,
@@ -118,6 +128,10 @@ impl Settings<'_> {
                 .collect::<Vec<_>>()
         };
         if failures.is_empty() {
+            if let Some(dir) = self.export.filter(|_| export) {
+                binding::write(dir, &binding::metadata(c, r, self.source)?)?;
+                r.artifact = Some(dir.display().to_string());
+            }
             r.set(
                 Status::Proven,
                 if self.backend == "antt" {
