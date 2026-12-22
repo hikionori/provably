@@ -609,6 +609,41 @@ fn conditional_comparisons_cover_both_arms_in_both_operand_positions() {
 }
 
 #[test]
+fn nested_comparisons_split_repeated_tests_once_and_keep_large_choices_symbolic() {
+    let mut p = Problem::default();
+    let x = p.fresh("value", Sort::Int);
+    let cond = |k| x.clone().binary(Lt, Int(k));
+    let choice = |k| cond(k).ite(Int(10), Int(20));
+    let same = choice(5).binary(Add, Int(3)).binary(Le, choice(5));
+    let different = choice(5).binary(Le, choice(6));
+    let mut chain = Int(0);
+    for k in 1..=8 {
+        chain = cond(k).ite(chain, Int(k));
+    }
+    let large = chain.binary(Le, x.clone());
+    let make = |c| goal(vec![Int(0).binary(Le, x.clone())], c);
+    p.goals = vec![make(same), make(different), make(large)];
+    let src = encoding::module(&p, &Plan::default()).unwrap();
+    let products = |name: &str| {
+        src.lines()
+            .find(|l| l.starts_with(name))
+            .unwrap()
+            .matches('×')
+            .count()
+    };
+    assert_eq!(products("goal0 :"), 1);
+    assert_eq!(products("goal1 :"), 3);
+    assert_eq!(products("goal2 :"), 0);
+    let line = src.lines().find(|l| l.starts_with("goal2 :")).unwrap();
+    for k in 1..=8 {
+        assert!(
+            line.contains(&format!("({k} - ")) || line.contains(&format!("+ 1) - {k})")),
+            "{line}"
+        );
+    }
+}
+
+#[test]
 fn reflection_changes_only_the_selected_polynomial_proof_body() {
     let mut p = Problem::default();
     let x = p.fresh("x", Sort::Int);

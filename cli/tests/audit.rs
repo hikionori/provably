@@ -102,3 +102,93 @@ fn a_failed_mutable_contract_remains_an_unconfirmed_candidate() {
         }
     }
 }
+
+#[test]
+#[ignore = "requires driver, Z3, AnTT and compiled replay"]
+fn scalar_reductions_close_or_replay() {
+    for backend in ["antt", "z3"] {
+        for r in verify(include_str!("audit/scalars.rs"), backend, 5, 1) {
+            match r["function"].as_str().unwrap() {
+                "negative_to_unsigned_ok" | "roundtrip_ok" | "wrap_peak" => {
+                    assert_eq!(r["status"], "Proven", "{r}")
+                }
+                "roundtrip_bad" | "div_or_bad" => {
+                    assert_eq!(r["status"], "Disproven", "{r}");
+                    assert_eq!(r["replay"]["outcome"], "value");
+                }
+                _ => panic!("unexpected reduction"),
+            }
+        }
+    }
+}
+
+// The two original batches (840..880) from audit/differential. Check digests
+// of both generated texts against the immutable sources before verification.
+fn wrap_batch(batch: usize, mutant: bool) -> String {
+    use sha2::{Digest, Sha256};
+    let offsets = [
+        72, 100, 228, 44, 188, 168, 68, 112, 116, 84, 140, 152, 240, 224, 180, 24, 76, 232, 92, 20,
+        236, 132, 136, 164, 60, 220, 28, 200, 128, 32, 184, 156, 64, 88, 192, 108, 196, 148, 16,
+        96,
+    ];
+    let mut functions = Vec::new();
+    for (i, &p) in offsets.iter().enumerate().skip(batch * 20).take(20) {
+        let m = 256 - p;
+        let q = m - 1;
+        let prefix = if mutant { "bad" } else { "good" };
+        let ge = if mutant && i % 4 == 0 { "<=" } else { ">=" };
+        let mut subtract = format!("v - {m}");
+        let mut add = format!("v + {p}");
+        if mutant {
+            match i % 4 {
+                1 => subtract = format!("v - {q}"),
+                2 => add = "v".into(),
+                3 => subtract = "0".into(),
+                _ => {}
+            }
+        }
+        let id = 840 + i;
+        functions.push(format!(
+            "#[provably::ensures(result == (if x > y {{ if x <= {q} {{ x + {p} }} else {{ x - {m} }} }} else if y <= {q} {{ y + {p} }} else {{ y - {m} }}))]\n\
+pub fn {prefix}_{id:04}_wrap_peak(x: u8, y: u8) -> u8 {{\n    let v = if x {ge} y {{ x }} else {{ y }};\n    if v >= {m} {{ {subtract} }} else {{ {add} }}\n}}\n"
+        ));
+    }
+    let text = functions.join("\n");
+    let digests = [
+        [
+            "b88f30916229910bb4dfbc3790b7fb7c26554ce8744ba9039ce5ce34f528cddd",
+            "adbf8050a6c8824fd2d0be7216b40dc01b668248d5c2762d3fd9249bd2a6e9a3",
+        ],
+        [
+            "3d87200438afd47967087669ebb709d29f98b81288289e52eb27f276ddc788c9",
+            "a3f26f67b76ef8502b8243770f8728d0976281cd1ce8da501768288f67b2ade0",
+        ],
+    ];
+    assert_eq!(
+        format!("{:x}", Sha256::digest(text.as_bytes())),
+        digests[usize::from(mutant)][batch]
+    );
+    text
+}
+
+#[test]
+#[ignore = "requires driver, Z3, AnTT and compiled replay"]
+fn forty_nested_conditional_proofs_and_their_original_mutations() {
+    for batch in 0..2 {
+        for mutant in [false, true] {
+            let src = wrap_batch(batch, mutant);
+            let mut seen = std::collections::BTreeSet::new();
+            for row in verify(&src, "antt", 20, i32::from(mutant)) {
+                let name = row["function"].as_str().unwrap();
+                assert!(src.contains(&format!("fn {name}(")) && seen.insert(name.to_owned()));
+                if mutant {
+                    assert_eq!(row["status"], "Disproven", "{row}");
+                    assert_eq!(row["replay"]["outcome"], "value");
+                    assert_ne!(row["replay"]["z3_unique_result"], row["replay"]["value"]);
+                } else {
+                    assert_eq!(row["status"], "Proven", "{row}");
+                }
+            }
+        }
+    }
+}

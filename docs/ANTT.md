@@ -89,7 +89,21 @@ For a second index `j`, the encoder requires its own explicit bounds `0 ≤ j` a
 
 The kernel checks the bounds and every generated case. Provably still trusts the encoder to recognize the premises, enumerate **every** admitted index or pair once, perform capture-free substitution by variable ID and preserve the meaning of each specialized claim. The kernel does not prove this transformation. Tests mutate both endpoints of a one-dimensional range and each cell of a three-by-two grid. A range under a disjunction cannot enable the rule. No program loop is unrolled by this optimization.
 
-For a comparison with a single conditional as one operand, the encoder can also split the conclusion without an index bound. For instance, `x < if c { a } else { b }` becomes `(C → x < a) × (¬C → x < b)`. The two implications share the original premises and one goal ID. Both proofs are rechecked. The encoder is trusted to emit the exact logical complement of the guard and preserve operand order. Tests mutate the lower and upper endpoint of each half of a byte range with the conditional on each side. Nested conditionals use the finite selector rule where applicable or the ordinary symbolic translation.
+For comparisons, the encoder can also split the conclusion without an
+index bound. For instance, `x < if c { a } else { b }` becomes
+`(C → x < a) × (¬C → x < b)`. Both implications share the original
+premises and one goal ID. The kernel rechecks both proofs. A choice inside
+the guard is split first. Every occurrence of that same conditional test
+in a branch is replaced by its selected arm, including repeated residues
+under a cast. The encoder is trusted to use exact structural equality,
+emit complementary guards and preserve operand order.
+
+A single budget of seven binary splits per comparison permits at most
+eight leaves. If the plan will not fit, the whole comparison retains its
+original indicator encoding. No path is discarded. The selector rule has
+priority. Regression tests check both operand positions, nested choices,
+signed remainders, casts through 128 bits and the original 40 wraparound
+pairs, including their source digests.
 
 ### Checked polynomial identities
 

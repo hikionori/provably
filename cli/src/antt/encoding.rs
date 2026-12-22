@@ -275,37 +275,70 @@ fn specialize(e: &Expr, id: usize, value: i128) -> Expr {
     }
 }
 
-// Splitting a single conditional comparison avoids multiplying the value
-// by its symbolic branch indicator. Keep the whole conditional in the
-// original encoding for nested choices, so this cannot expand recursively.
-fn split_comparison(claim: &Expr) -> Option<(&Expr, Expr, Expr)> {
-    fn straight_line(e: &Expr) -> bool {
-        match e {
-            Expr::Ite(..) => false,
-            Expr::Not(x) => straight_line(x),
-            Expr::Binary(_, x, y) => straight_line(x) && straight_line(y),
-            _ => true,
-        }
+// A nested choice can otherwise turn linear arithmetic into nonlinear
+// products of selectors. Select the innermost test in a guard first, then
+// specialize all occurrences of that exact test (e.g. a cast's remainder).
+fn first_test(e: &Expr) -> Option<&Expr> {
+    match e {
+        Expr::Ite(c, ..) => Some(first_test(c).unwrap_or(c)),
+        Expr::Not(x) => first_test(x),
+        Expr::Binary(_, x, y) => first_test(x).or_else(|| first_test(y)),
+        _ => None,
     }
-    let Expr::Binary(op @ (Op::Eq | Op::Lt | Op::Le), a, b) = claim else {
-        return None;
-    };
-    let (cond, yes, no, other, first) = match (a.as_ref(), b.as_ref()) {
-        (Expr::Ite(c, t, f), other) => (c, t, f, other, true),
-        (other, Expr::Ite(c, t, f)) => (c, t, f, other, false),
-        _ => return None,
-    };
-    if ![cond, yes, no, other].into_iter().all(straight_line) {
-        return None;
+}
+
+fn decide(e: &Expr, test: &Expr, yes: bool) -> Expr {
+    let child = |e| decide(e, test, yes);
+    match e {
+        Expr::Ite(c, t, f) if c.as_ref() == test => child(if yes { t } else { f }),
+        Expr::Ite(c, t, f) => child(c).ite(child(t), child(f)),
+        Expr::Not(x) => child(x).negate(),
+        Expr::Binary(op, x, y) => child(x).binary(*op, child(y)),
+        _ => e.clone(),
     }
-    let branch = |value: &Expr| {
-        if first {
-            value.clone().binary(*op, other.clone())
-        } else {
-            other.clone().binary(*op, value.clone())
+}
+
+enum Cases {
+    Leaf(Expr),
+    Split(Expr, Box<Cases>, Box<Cases>),
+}
+
+impl Cases {
+    fn plan(e: Expr, splits: &mut u8) -> Option<Self> {
+        let Some(test) = first_test(&e) else {
+            return Some(Self::Leaf(e));
+        };
+        *splits = splits.checked_sub(1)?;
+        let yes = Self::plan(decide(&e, test, true), splits)?;
+        let no = Self::plan(decide(&e, test, false), splits)?;
+        Some(Self::Split(test.clone(), Box::new(yes), Box::new(no)))
+    }
+
+    fn render(&self, s: &mut String, env: &Encoding<'_>) -> Result<()> {
+        match self {
+            Self::Leaf(e) => s.push_str(&env.predicate(e)?.text()),
+            Self::Split(c, t, f) => {
+                let test = env.predicate(c)?;
+                let branch = |s: &mut String, guard: &str, v: &Self| -> Result<()> {
+                    write!(s, "({guard} → ").unwrap();
+                    if matches!(v, Self::Split(..)) {
+                        s.push('(');
+                        v.render(s, env)?;
+                        s.push(')');
+                    } else {
+                        v.render(s, env)?;
+                    }
+                    s.push(')');
+                    Ok(())
+                };
+                branch(s, &test.text(), t)?;
+                s.push_str(" × ");
+                branch(s, &test.negate()?.text(), f)?;
+            }
         }
-    };
-    Some((cond, branch(yes), branch(no)))
+        ensure!(s.len() <= MAX_MODULE, "unsupported: AnTT module size limit");
+        Ok(())
+    }
 }
 
 fn conclusion(s: &mut String, env: &Encoding<'_>, facts: &[&Expr], claim: &Expr) -> Result<()> {
@@ -347,17 +380,13 @@ fn conclusion(s: &mut String, env: &Encoding<'_>, facts: &[&Expr], claim: &Expr)
             ensure!(s.len() <= MAX_MODULE, "unsupported: AnTT module size limit");
         }
         s.push('\n');
-    } else if let Some((condition, yes, no)) = split_comparison(claim) {
-        let test = env.predicate(condition)?;
-        writeln!(
-            s,
-            "({} → {}) × ({} → {})",
-            test.text(),
-            env.predicate(&yes)?.text(),
-            test.negate()?.text(),
-            env.predicate(&no)?.text()
-        )
-        .unwrap();
+    } else if matches!(claim, Expr::Binary(Op::Eq | Op::Lt | Op::Le, ..))
+        && first_test(claim).is_some()
+        // Seven binary splits permit at most eight leaves in total.
+        && let Some(cases) = Cases::plan(claim.clone(), &mut 7)
+    {
+        cases.render(s, env)?;
+        s.push('\n');
     } else {
         writeln!(s, "{}", env.predicate(claim)?.text()).unwrap();
     }
