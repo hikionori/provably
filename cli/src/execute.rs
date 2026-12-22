@@ -1,5 +1,6 @@
 //! Symbolic execution of compiler-checked control flow. Every successor must
 //! reach a return, a checked failure edge, or an explicit induction boundary.
+mod bits;
 mod induction;
 use crate::{
     ir::{Expr, Goal, Op, Problem, bounds},
@@ -53,7 +54,14 @@ impl State {
         let value = match &a.value {
             Rvalue::Model(kind, operands) => {
                 let mut guards = vec![];
-                let v = crate::memory::model(c, &mut self.mem, kind, operands, &mut guards)?;
+                let v = crate::memory::model_typed(
+                    c,
+                    &mut self.mem,
+                    &dest,
+                    kind,
+                    operands,
+                    &mut guards,
+                )?;
                 for (reason, claim) in guards {
                     self.guard(p, &a.span, &reason, claim)?;
                 }
@@ -88,16 +96,7 @@ impl State {
                         if target.min <= source.min && source.max <= target.max {
                             x
                         } else {
-                            // Offset the target interval to [0,modulus), and
-                            // turn Rust's signed remainder into Euclidean mod.
-                            let modulus = target.modulus();
-                            let r = x
-                                .binary(Op::Sub, Expr::Int(target.min))
-                                .binary(Op::Rem, modulus.clone());
-                            r.clone()
-                                .binary(Op::Lt, Expr::Int(0))
-                                .ite(r.clone().binary(Op::Add, modulus), r)
-                                .binary(Op::Add, Expr::Int(target.min))
+                            bits::narrow(x, target)
                         }
                     }
                     _ => bail!("unsupported numeric conversion"),
@@ -108,6 +107,7 @@ impl State {
                 let (x, ty) = self.mem.operand(o)?.scalar()?;
                 match op.as_str() {
                     "Not" if ty == Ty::Bool => Value::Scalar(x.negate(), ty),
+                    "Not" => Value::Scalar(bits::not(&ty, x, c.pointer_width)?, ty),
                     "Neg" => {
                         let v = Expr::Int(0).binary(Op::Sub, x);
                         self.guard(
@@ -124,7 +124,10 @@ impl State {
             Rvalue::Binary(op, l, r) => {
                 let (x, ty) = self.mem.operand(l)?.scalar()?;
                 let (y, ty2) = self.mem.operand(r)?.scalar()?;
-                ensure!(ty == ty2, "unsupported {op} operands: {ty:?} and {ty2:?}");
+                ensure!(
+                    ty == ty2 || matches!(op.as_str(), "Shl" | "Shr"),
+                    "unsupported {op} operands: {ty:?} and {ty2:?}"
+                );
                 let boolean = |e| Value::Scalar(e, Ty::Bool);
                 match op.as_str() {
                     "Eq" => boolean(x.binary(Op::Eq, y)),
@@ -136,6 +139,14 @@ impl State {
                     "BitAnd" if ty == Ty::Bool => boolean(x.binary(Op::And, y)),
                     "BitOr" if ty == Ty::Bool => boolean(x.binary(Op::Or, y)),
                     "BitXor" if ty == Ty::Bool => boolean(x.binary(Op::Eq, y).negate()),
+                    "BitAnd" | "BitOr" | "BitXor" => {
+                        Value::Scalar(bits::mask(op, &ty, x, y, c.pointer_width)?, ty)
+                    }
+                    "Shl" | "Shr" => {
+                        let (result, safe) = bits::shift(op, &ty, &ty2, x, y, c.pointer_width)?;
+                        self.guard(p, &a.span, "arithmetic safety: shift count", safe)?;
+                        Value::Scalar(result, ty)
+                    }
                     "Div" | "Rem" => {
                         let Ty::Int(n) = &ty else {
                             bail!("expected integer division")
