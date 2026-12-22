@@ -102,6 +102,20 @@ On Unix the cache lives under `$XDG_CACHE_HOME/provably-z3-v1` or `$HOME/.cache/
 
 Use `--no-cache` to force fresh solver queries, including for independent checks in CI. AnTT never uses these entries. `cargo provably clean` removes only the current workspace's private Z3 entries. It leaves Cargo build products and user files untouched.
 
+## Benchmark an installed verifier
+
+After [installing the tools](INSTALL.md), run this command from the checkout. It measures the [ledger example](../examples/ledger) and its checked payment dependency.
+
+```sh
+python3 -I scripts/bench.py --binary "$(command -v cargo-provably)" \
+    --manifest-path examples/ledger/Cargo.toml --workspace --function settle \
+    --backend z3 --runs 10
+```
+
+Use `--backend antt` for rechecked proofs. To measure a separate consumer, supply its manifest and select a unique function. The script requires an existing Cargo.lock. It runs the verifier in the manifest's directory with `--locked --no-cache` and records the first invocation separately. This gives Cargo a chance to compile dependencies before the measured runs. Every selected function and its dependencies must have fresh successful proofs with at least one obligation each.
+
+The JSON includes samples, medians and the nearest-rank 95th percentile in microseconds. Wall time includes process startup and output. Frontend time includes installation checks, Cargo discovery and compilation. Verification time includes symbolic execution and proof work. The benchmark hashes the verifier, installed bundle manifest when present, requested and workspace manifests, lockfile and source files named by verified functions. This bookkeeping happens outside the timed calls. The script rejects drift in those inputs, proof dependencies, obligation counts, target triples, feature lists or pointer widths. These hashes identify the measured inputs without recording every file a build script or procedural macro could read.
+
 ## Reproduce the Cargo integration tests
 
 The full ignored suite uses the real compiler adapter, both proof backends and a 32-bit Rust standard library. On x86-64 Linux, run these commands from the checkout.

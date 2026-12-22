@@ -3,6 +3,7 @@
 # completed bootstrap and fetched the locked Rust dependencies.
 set -euo pipefail
 cd "$(dirname "$0")/.."
+checkout=$PWD
 tmp=$(mktemp -d)
 trap 'rm -rf -- "$tmp"' EXIT
 prefix="$tmp/private prefix"
@@ -74,6 +75,29 @@ for path, expected in zip(sys.argv[1:], (False, True)):
     with open(path, encoding="utf-8") as report:
         rows = json.load(report)["results"]
     assert len(rows) == 1 and rows[0]["cached"] is expected, rows
+PYTHON
+
+# Time an installed consumer while its successful cache entry is still present.
+python3 -I "$checkout/scripts/bench.py" --binary "$prefix/bin/cargo-provably" \
+    --manifest-path "$PWD/Cargo.toml" --runs 1 --backend z3 > "$tmp/benchmark.json"
+python3 -I - "$tmp/benchmark.json" "$installed" <<'PYTHON'
+import hashlib
+import json
+from pathlib import Path
+import sys
+
+report = json.loads(Path(sys.argv[1]).read_text())
+for key, path in [
+    ("cargo_lock_sha256", Path("Cargo.lock")),
+    ("bundle_sha256", Path(sys.argv[2]) / "INSTALL.sha256"),
+]:
+    assert report[key] == hashlib.sha256(path.read_bytes()).hexdigest()
+assert report["selected"] == "consumer::lib::consumer::withdraw"
+assert report["targets"][0]["target_triple"] == "x86_64-unknown-linux-gnu"
+assert len(report["samples"]) == 1
+for sample in [report["warmup"], report["samples"][0]]:
+    assert 0 < sample["verification_us"] <= sample["wall_us"]
+    assert 0 < sample["frontend_us"] <= sample["wall_us"]
 PYTHON
 
 # Damage a relevant file in the temporary prefix. An unrelated solver
