@@ -63,7 +63,7 @@ Do not add the ordinary test counts to the inclusive test counts.
 | Installer and tools | Offline staging and reinstall, refusal of collisions and tampering, external consumer, mutation and a real doctor proof passed. The clean Cargo home test reused an installed Rust nightly. |
 | Integration tools | 42 Python bridge tests, 3 live JSON Schema tests and 4 Node tests passed. Two local VSIX builds matched. An earlier local VS Code smoke used the same extension before structured replay was added. |
 | Target-bound evidence | Export, standalone core recheck and fresh comparison passed for ledger settlement. An independent i686 proof passed. Reusing the 64-bit bundle on i686 was blocked. |
-| Uncached performance | Over 21 installed checks, median wall time was 763 ms with AnTT and 243 ms with Z3. The installed AnTT p95 was 1,167 ms. See [raw samples](benchmarks). |
+| Uncached performance | With 21 checks per mode, installed withdrawal median wall times were 763 ms with AnTT and 243 ms with Z3. [Settlement across two packages](VALIDATION.md#settlement-across-two-packages) took 966 ms and 297 ms respectively. AnTT p95 exceeded one second in both Cargo benchmarks. See [raw samples](benchmarks). |
 
 The [validation guide](VALIDATION.md) documents case counting, measured timings
 and reproduction. The [Cargo measurements](CARGO.md#external-consumer-measurement)

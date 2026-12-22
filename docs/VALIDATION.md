@@ -204,3 +204,33 @@ done
 Review lockfile and source hashes before comparing measurements. The
 standalone source path in the raw data identifies the original checkout.
 Local paths and compiler-generated metadata can vary.
+
+### Settlement across two packages
+
+The same installed bundle checked [the ledger](../examples/ledger/README.md)
+with compiled dependencies available. Each sample proved four obligations
+for `payments::withdraw` and six for `Account::settle`. These include the
+call precondition, checked state updates and the account invariant. This
+selection exercises two of the six functions in the workspace. Its Rust
+sources and Cargo manifests are unchanged between `47500fa` and `aeed57a`.
+
+Times are milliseconds, median / p95, after one warm-up and 21 measured
+checks per backend. Each invocation required fresh proofs of both functions.
+
+| Installed backend and raw data | Frontend | Verification | Wall | Calls under one second |
+| --- | ---: | ---: | ---: | ---: |
+| [Z3](benchmarks/ledger-z3.json) | 243.7 / 276.0 | 39.4 / 76.3 | 296.8 / 354.8 | 21 of 21 |
+| [AnTT and core](benchmarks/ledger-antt.json) | 303.1 / 368.2 | 656.9 / 935.0 | 966.2 / 1261.5 | 13 of 21 |
+
+Eight AnTT calls exceeded one second. The verification phase accounts for
+most of the median latency here. The example changes the number of targets,
+contracts and obligations together, so the difference from the withdrawal
+benchmark cannot be attributed to dependency discovery alone.
+
+```sh
+for backend in z3 antt; do
+    CARGO_NET_OFFLINE=true python3 -I scripts/bench.py --binary "$installed" \
+        --manifest-path "$PWD/examples/ledger/Cargo.toml" --workspace \
+        --function Account::settle --backend "$backend" --runs 21
+done
+```
