@@ -304,6 +304,9 @@ pub(crate) fn index(mem: &Memory, receiver: &Value, key: &Value) -> Result<Obser
     if !seq.dynamic && matches!(i,Expr::Int(n) if (0..seq.elements.len() as i128).contains(&n)) {
         return Ok((vec![], mem.index(receiver, i)?));
     }
+    if !seq.dynamic && !seq.elements.is_empty() {
+        return Ok((vec![seq.valid(&i)], select(seq.elements, &i)?));
+    }
     Ok((vec![seq.valid(&i), seq.represented(&i)], seq.element(&i)?))
 }
 

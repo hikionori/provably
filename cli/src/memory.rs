@@ -11,6 +11,8 @@ use crate::{
 use anyhow::{Context, Result, bail, ensure};
 use std::{collections::BTreeSet, sync::Arc};
 
+mod arrays;
+use arrays::{select, update};
 pub(crate) mod models;
 pub use models::model_typed;
 
@@ -508,17 +510,18 @@ impl Memory {
     }
 
     fn load(&self, addr: &Address) -> Result<Value> {
-        let mut v = self.slots.get(addr.slot).context("invalid reference")?;
-        for (n, step) in addr.path.iter().enumerate() {
+        let v = self.slots.get(addr.slot).context("invalid reference")?;
+        Self::project(v, &addr.path)
+    }
+
+    fn project(mut v: &Value, path: &[Step]) -> Result<Value> {
+        for (n, step) in path.iter().enumerate() {
             v = match (step, v) {
                 (Step::BoxItem, Value::Product(Ty::Boxed(_), items)) => items.first(),
                 (Step::SequenceItem(i), Value::Product(Ty::Sequence(_, kind), cells))
                     if matches!(kind.as_str(), "slice" | "vec") =>
                 {
-                    ensure!(
-                        n + 1 == addr.path.len(),
-                        "unsupported nested sequence index"
-                    );
+                    ensure!(n + 1 == path.len(), "unsupported nested sequence index");
                     let (_, items) = cells.split_first().context("missing sequence length")?;
                     return select(items, i);
                 }
@@ -536,8 +539,8 @@ impl Memory {
                     fields.get(usize::try_from(*i)?)
                 }
                 (Step::Index(i), Value::Product(Ty::Array(..), fields)) => {
-                    ensure!(n + 1 == addr.path.len(), "unsupported nested dynamic index");
-                    return select(fields, i);
+                    let selected = select(fields, i)?;
+                    return Self::project(&selected, &path[n + 1..]);
                 }
                 _ => bail!("invalid projection or moved place"),
             }
@@ -587,7 +590,7 @@ impl Memory {
                         "unsupported nested sequence index"
                     );
                     let (_, items) = cells.split_first_mut().context("missing sequence length")?;
-                    update(items, i, new)?;
+                    update(items, i, &[], new)?;
                     self.slots[addr.slot].size()?;
                     return Ok(());
                 }
@@ -605,8 +608,7 @@ impl Memory {
                     fields.get_mut(usize::try_from(*i)?)
                 }
                 (Step::Index(i), Value::Product(Ty::Array(..), fields)) => {
-                    ensure!(n + 1 == addr.path.len(), "unsupported nested dynamic index");
-                    update(fields, i, new)?;
+                    update(fields, i, &addr.path[n + 1..], new)?;
                     self.slots[addr.slot].size()?;
                     return Ok(());
                 }
@@ -722,51 +724,6 @@ impl Memory {
             select(&values, &i)
         }
     }
-}
-
-/// Write exactly one selected scalar, preserving every other element.
-fn update(fields: &mut [Value], i: &Expr, new: Value) -> Result<()> {
-    ensure!(!fields.is_empty(), "index of empty product");
-    let (rhs, ty) = new.scalar()?;
-    let cost = size(&rhs, 1)? + size(i, 2)? + 3;
-    ensure!(
-        fields.len() * cost <= MAX_VALUE_NODES,
-        "symbolic update size limit"
-    );
-    for (j, old) in fields.iter_mut().enumerate() {
-        let (previous, t) = old.scalar()?;
-        ensure!(ty == t, "array element type mismatch");
-        let hit = i.clone().binary(Op::Eq, Expr::Int(j as i128));
-        *old = Value::Scalar(hit.ite(rhs.clone(), previous), t);
-    }
-    Ok(())
-}
-
-/// Balanced selection keeps expression depth logarithmic in the array size.
-/// Only used after a MIR bounds assertion, or an equivalent spec check.
-fn select(values: &[Value], index: &Expr) -> Result<Value> {
-    fn tree(values: &[Value], offset: usize, index: &Expr) -> Result<(Expr, Ty)> {
-        if let [value] = values {
-            return value.scalar();
-        }
-        let middle = values.len() / 2;
-        let (a, b) = values.split_at(middle);
-        let (left, ty) = tree(a, offset, index)?;
-        let (right, other) = tree(b, offset + middle, index)?;
-        ensure!(ty == other, "array element type mismatch");
-        let first = index
-            .clone()
-            .binary(Op::Lt, Expr::Int((offset + middle) as i128));
-        Ok((first.ite(left, right), ty))
-    }
-    ensure!(!values.is_empty(), "index of empty array");
-    ensure!(
-        values.len() * (3 + size(index, 0)?) <= MAX_VALUE_NODES,
-        "symbolic array read size limit"
-    );
-    let (e, ty) = tree(values, 0, index)?;
-    size(&e, 0)?;
-    Ok(Value::Scalar(e, ty))
 }
 
 #[cfg(test)]

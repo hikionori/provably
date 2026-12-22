@@ -4,6 +4,9 @@ The verification model supports a restricted set of Rust values and loans.
 [Storage](../samples/storage.rs) demonstrates checked constructors, fields,
 reborrowing, early returns and modular calls. [Telemetry](../samples/telemetry.rs)
 covers tuples, enum matches, symbolic array writes and moves out of fields.
+[Quotas](../samples/quotas.rs) demonstrates modular updates through a
+borrow of an account chosen by a symbolic index. It also covers whole
+account replacement and a two-dimensional array of tuples.
 [Collection models](COLLECTIONS.md) describe the supported standard types.
 See [implementation status](IMPLEMENTATION_STATUS.md) for project-wide limits.
 

@@ -852,3 +852,6 @@ mod logic;
 
 #[path = "state/update.rs"]
 mod update;
+
+#[path = "state/products.rs"]
+mod products;

@@ -12,17 +12,34 @@ cargo provably check samples/fallible.rs --backend z3
 cargo provably check samples/owners.rs --backend antt
 cargo provably check samples/logical.rs --backend antt
 cargo provably check samples/shrink.rs --backend z3
+cargo provably check samples/quotas.rs --backend z3
 ```
 
 ## Fixed arrays
 
 Arrays up to 256 elements are finite products. Aggregate layouts also have a
-budget of 1,024 nodes and depth 32. Symbolic indices select scalar elements by
-conditional expressions. A symbolic assignment replaces each element at index
-`j` with `if index == j { new } else { old }`. Rust's bounds check is a proof
-obligation. In specifications a scalar index can be symbolic. Prove that it
-is nonnegative and smaller than the array length. For a nonscalar element,
-such as a struct, use a statically in-bounds constant index.
+budget of 1,024 nodes and depth 32. Symbolic indices work for primitive
+scalars, plain structs, tuples and nested arrays. Each index must lie in the
+corresponding dimension, including in a contract. For example, the contract
+`#[ensures(audit[i][zone].0 == units)]` generates separate checks for
+`i` and `zone`. The executable body must also satisfy Rust's bounds checks.
+
+In the [account quota example](../samples/quotas.rs), each account must keep
+usage within its limit and suspended accounts must have zero usage. The
+verifier checks the invariants of **every** account after `reserve` passes
+`&mut accounts[slot]` to another verified function. The postconditions also
+prove that other accounts keep their prior usage and limits.
+
+A symbolic read selects each scalar leaf by a balanced tree of conditional
+expressions. Writes update only the relevant fields. At physical position
+`(r, c)` the new value of a selected field is
+`if i == r && zone == c { new } else { old }`. Borrowing an element captures
+the index expressions before later writes to the index variables. The
+verifier checks the size cost of expanding the conditions across all
+selected leaves before building the update. The aggregate expression limit
+is 32,768 nodes. Dynamic selection of an array element that contains an
+enum, partially moved value, loan or library owner remains unsupported.
+
 `forall(0, 4, |i| ...)` and `exists(0, 4, |i| ...)` expand over the half-open
 range from zero through three. The bounds must reduce to integer constants with a
 nonempty range of at most 64 values. Nested quantifiers are unsupported.

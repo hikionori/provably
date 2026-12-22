@@ -275,3 +275,39 @@ fn retirement_consumes_only_the_current_owner() -> Result<()> {
     assert!(setup(&krate(), 1, vec![Ty::Unit, Ty::Tuple(vec![boxed])]).is_err());
     Ok(())
 }
+
+#[test]
+fn product_selection_rejects_nonplain_or_moved_components() -> Result<()> {
+    let mut k = krate();
+    k.adts.push(choice());
+    let a = Ty::Array(Box::new(Ty::Tuple(vec![ty(), Ty::Adt("Choice".into())])), 3);
+    let (mut m, _) = setup(&k, 2, vec![Ty::Unit, a, Ty::Int("usize".into())])?;
+    let field = p(1, &[Proj::Index(2), Proj::Field(0)]);
+    assert!(m.read(&field).is_err());
+    assert!(m.write(&field, int(9)).is_err());
+    let partial = Value::Product(Ty::Tuple(vec![ty(), ty()]), vec![int(0), Value::Uninit]);
+    assert!(select(&[partial], &Expr::Var(0)).is_err());
+    Ok(())
+}
+
+#[test]
+fn product_width_limits_selector_replication_before_mutation() -> Result<()> {
+    let product = Ty::Tuple(vec![ty(); 8]);
+    let a = Ty::Array(Box::new(product.clone()), 16);
+    let index_ty = Ty::Int("usize".into());
+    let (mut m, _) = setup(&krate(), 2, vec![Ty::Unit, a, index_ty.clone()])?;
+    let mut index = m.read(&p(2, &[]))?.expr()?;
+    for _ in 0..8 {
+        index = index.clone().binary(Op::Add, index);
+    }
+    m.write(&p(2, &[]), Value::Scalar(index, index_ty))?;
+    let before = m.read(&p(1, &[]))?;
+    let item = p(1, &[Proj::Index(2)]);
+    assert!(m.read(&item).is_err());
+    assert!(
+        m.write(&item, Value::Product(product, vec![int(1); 8]))
+            .is_err()
+    );
+    assert_eq!(m.read(&p(1, &[]))?, before);
+    Ok(())
+}
