@@ -46,6 +46,11 @@ jobs:
           cmp "$file" "$RUNNER_TEMP/reviewed.json"
           echo "digest=$(sha256sum "$RUNNER_TEMP/reviewed.json" | cut -d ' ' -f 1)" >> "$GITHUB_OUTPUT"
 
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version: "24.22.3"
+          package-manager-cache: false
+
       - name: Install pinned compiler, Z3 and AnTT
         run: |
           bash scripts/bootstrap.sh
@@ -87,3 +92,8 @@ jobs:
           npm ci --prefix integrations --ignore-scripts --no-audit --no-fund
           node integrations/tests/extension.test.js
           node integrations/tests/lsp.test.js
+
+      - name: Compare two clean local extension packages
+        run: |
+          npm ci --prefix integrations/packaging --ignore-scripts --no-audit --no-fund
+          python3 -I integrations/packaging/build.py --check
