@@ -274,6 +274,7 @@ fn do_not_export_a_failed_compilation_or_overwrite_a_capture() {
     for src in [
         "fn duplicate() {} fn duplicate() {}",
         "fn wrong()->bool{5}",
+        "fn reserved()->usize { env!(\"PROVABLY_OUTPUT\").len() }",
         "fn alias(x:&mut u8){let a=&mut *x; let b=&mut *x; *a+=*b;}",
         "#[doc=\"provably:ensures(true)\"] mod misplaced {}",
     ] {

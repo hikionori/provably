@@ -26,23 +26,38 @@ use std::{
 struct Capture(Option<Result<mir_data::Crate, String>>);
 
 impl Callbacks for Capture {
+    fn after_expansion<'tcx>(&mut self, _: &Compiler, tcx: TyCtxt<'tcx>) -> Compilation {
+        use rustc_span::Symbol;
+        // Keep the unit's artifact name stable, while forcing the next
+        // verification run (with a fresh output directory) through rustc.
+        if let Ok(path) = env::var("PROVABLY_OUTPUT") {
+            let key = Symbol::intern("PROVABLY_OUTPUT");
+            let mut deps = tcx.sess.env_depinfo.borrow_mut();
+            if deps.iter().any(|(name, _)| *name == key) {
+                self.0 = Some(Err(
+                    "PROVABLY_OUTPUT is reserved for verifier captures".into()
+                ));
+            }
+            deps.insert((key, Some(Symbol::intern(&path))));
+        }
+        Compilation::Continue
+    }
+
     fn after_analysis<'tcx>(&mut self, _: &Compiler, tcx: TyCtxt<'tcx>) -> Compilation {
-        self.0 = Some(extract::krate(tcx));
+        self.0.get_or_insert_with(|| extract::krate(tcx));
         Compilation::Continue
     }
 }
 
 fn target_output(output: &Path, args: &[String]) -> Result<Option<PathBuf>, String> {
-    // This argument affects no program semantics. Cargo uses it to force
-    // a fresh compilation of precisely the selected workspace targets.
-    let nonce = format!("-Zdump-mir-dir={}.mir", output.display());
-    if !args.contains(&nonce) {
-        return Ok(None);
-    }
     if !output.is_dir() {
-        return Ok(Some(output.to_owned()));
+        let nonce = format!("-Zdump-mir-dir={}.mir", output.display());
+        return Ok(args.contains(&nonce).then(|| output.to_owned()));
     }
-    if env::var("CARGO_PRIMARY_PACKAGE").as_deref() != Ok("1") {
+    if env::var("CARGO_PRIMARY_PACKAGE").as_deref() != Ok("1")
+        || !args.iter().any(|a| a == "-Zmir-opt-level=0")
+        || !args.iter().any(|a| a == "-Coverflow-checks=yes")
+    {
         return Ok(None);
     }
     let mut is_bin = false;

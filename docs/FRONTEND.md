@@ -47,9 +47,12 @@ matching compiler libraries. Rebuild the adapter when updating a checkout.
 ## Boundaries
 
 The adapter runs on a standalone crate with markers prepared by the CLI or as
-Cargo's workspace wrapper. A fresh output path doubles as a dump directory
-argument, forcing the selected check units through the wrapper without a
-verification-specific cfg. The adapter passes unrelated compiler invocations
+Cargo's workspace wrapper. Cargo check units record the fresh output directory
+as a `PROVABLY_OUTPUT` environment dependency. This forces the next check
+through rustc without changing the unit's artifact name or adding a cfg.
+The variable is reserved for the adapter. As with any Cargo wrapper, build
+scripts and macros must be trusted not to change program behavior based on
+verifier-specific environment variables. The adapter passes unrelated invocations
 through, excludes host link units and checks effective overflow and MIR
 optimization settings. It uses `TyCtxt::optimized_mir` at MIR optimization
 level zero. Mandatory compiler transformations and dead code removal can still

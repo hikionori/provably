@@ -55,8 +55,8 @@ fn rustc() -> Result<PathBuf> {
     Ok(path)
 }
 
-/// Configure both Cargo and direct invocations. The absolute destination is
-/// paired with a fresh -Zdump-mir-dir=<destination>.mir argument on each root.
+/// Configure both Cargo and direct invocations. The adapter records the fresh
+/// destination in Cargo dependency information for each selected check unit.
 pub fn configure(cmd: &mut Command, output: &Path) -> Result<()> {
     ensure!(
         output.is_absolute(),
