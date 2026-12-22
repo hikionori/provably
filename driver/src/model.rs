@@ -165,6 +165,20 @@ pub fn call<'tcx>(
             _ => None,
         });
     }
+    if args.len() == 2
+        && let ty::Ref(_, owner, from) = *arg(0).kind()
+        && from.is_mut()
+        && let Some((item, "vec")) = sequence(tcx, owner)
+        && (item.is_bool() || item.is_integral())
+        && name.as_str() == "index_mut"
+        && tcx
+            .trait_of_assoc(id)
+            .is_some_and(|tr| tcx.is_lang_item(tr, LangItem::IndexMut))
+        && arg(1) == tcx.types.usize
+        && matches!(*output.kind(), ty::Ref(_,t,m) if m.is_mut() && t==item)
+    {
+        return Ok(Some("index_mut"));
+    }
     let (recv, shared) = match *arg(0).kind() {
         ty::Ref(_, t, m) if !m.is_mut() => (t, true),
         _ => (arg(0), false),

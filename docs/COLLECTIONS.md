@@ -6,6 +6,7 @@ Try the examples with a compatible compiler adapter, Z3 and AnTT installed.
 cargo provably check samples/telemetry.rs --backend antt
 cargo provably check samples/collections.rs --backend z3
 cargo provably check samples/maps.rs --backend z3
+cargo provably check samples/vector.rs --backend antt
 ```
 
 ## Fixed arrays
@@ -43,6 +44,21 @@ index below 16. It returns the default for padded positions past the actual
 length, so a property cannot observe those arbitrary symbolic cells.
 `&str` and `&String` expose `len()` in UTF-8 bytes and `is_empty()`. Character
 count, slicing and byte reads on text remain unsupported.
+
+### Mutable vectors
+
+For `&mut Vec<T>`, a checked mutable index creates an exclusive loan of the
+selected scalar. It captures the index at borrow time, just like a fixed
+array loan. Each write through it updates the lender without changing the
+length. Check [the vector examples](../samples/vector.rs) for a replacement
+function that returns the previous value, proves exactly which modeled cells
+can change and enables a caller to preserve another cell.
+
+At a modular call the verifier gives the vector a fresh poststate. If the
+caller depends on unchanged length or contents, include corresponding
+postconditions in the callee's contract. A frame over the first 16 elements
+says nothing about later elements. Growing, truncating, changing capacity,
+consuming a vector and inspecting its allocation remain unsupported.
 
 ## Option, Result and borrowed Box
 

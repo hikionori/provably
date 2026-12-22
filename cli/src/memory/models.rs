@@ -131,7 +131,7 @@ pub fn model(
         address.path.push(super::Step::BoxItem);
         return Ok(Value::Ref(address, *mutable));
     }
-    if matches!(kind, "index" | "index_ref") {
+    if matches!(kind, "index" | "index_ref" | "index_mut") {
         let Value::Product(Ty::Sequence(_, seq), values) = receiver else {
             bail!("expected sequence receiver")
         };
@@ -140,9 +140,13 @@ pub fn model(
             "expected slice or vector"
         );
         let (len, items) = values.split_first().context("missing sequence length")?;
-        let [Value::Ref(_, false), index] = args.as_slice() else {
-            bail!("expected shared receiver and index")
+        let [Value::Ref(addr, mutable), index] = args.as_slice() else {
+            bail!("expected borrowed receiver and index")
         };
+        ensure!(
+            *mutable == (kind == "index_mut") && (!mutable || seq == "vec"),
+            "invalid sequence loan"
+        );
         let (i, t) = index.scalar()?;
         ensure!(t == Ty::Int("usize".into()), "expected usize index");
         guards.push((
@@ -153,22 +157,14 @@ pub fn model(
             "index outside modeled sequence prefix".into(),
             i.clone().binary(Op::Lt, Expr::Int(items.len() as i128)),
         ));
-        let value = if let Expr::Int(n) = i
-            && let Ok(idx) = usize::try_from(n)
-            && let Some(v) = items.get(idx)
-        {
-            v.clone()
-        } else {
-            select(items, &i)?
-        };
-        if kind == "index_ref" {
-            // Only shared collections are admitted, so a snapshot remains
-            // equal to the element for the full lifetime of this reference.
-            let slot = mem.slots.len();
-            mem.slots.push(value);
-            return Ok(Value::Ref(super::Address { slot, path: vec![] }, false));
+        if kind == "index" {
+            return select(items, &i);
         }
-        return Ok(value);
+        // Capture the index at borrow time. Subsequent writes through this
+        // reference affect the lender, even if the index variable changes.
+        let mut address = addr.clone();
+        address.path.push(super::Step::SequenceItem(i));
+        return Ok(Value::Ref(address, *mutable));
     }
     method(c, &receiver, kind, &args[1..])
 }

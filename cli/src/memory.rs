@@ -64,6 +64,8 @@ pub struct Address {
 #[derive(Clone, Debug, PartialEq)]
 enum Step {
     BoxItem,
+    /// Created only by an index model that emits length and prefix guards.
+    SequenceItem(Expr),
     Field(usize),
     Variant(usize, usize),
     Index(Expr),
@@ -147,7 +149,7 @@ fn validate(krate: &Crate, ty: &Ty, depth: usize, budget: &mut usize) -> Result<
         }
         Ty::Ref(..) => bail!("unsupported escaping or nested reference"),
         Ty::BoolMap(..) => bail!("map and set require a shared reference argument"),
-        Ty::Sequence(..) => bail!("sequences require a shared reference argument"),
+        Ty::Sequence(..) => bail!("sequences require a supported reference argument"),
         Ty::Boxed(..) => bail!("unsupported owned Box or embedded destructor"),
         Ty::Unsupported(reason) => bail!("unsupported type: {reason}"),
     }
@@ -190,6 +192,11 @@ pub fn fresh_referent(
     fresh: &mut impl FnMut(&str, Sort) -> Expr,
     facts: &mut Vec<Expr>,
 ) -> Result<Value> {
+    if matches!(ty,Ty::Sequence(_,kind) if kind=="vec") {
+        // At a call boundary only explicit postconditions recover facts
+        // about the former length, prefix or unchanged elements.
+        return models::sequence(krate, ty, name, fresh, facts);
+    }
     if let Ty::Boxed(inner) = ty {
         ensure!(
             matches!(inner.as_ref(), Ty::Int(_) | Ty::Bool),
@@ -383,8 +390,8 @@ impl Memory {
             let ty = &body.locals[i + 1];
             slots[i + 1] = if let Ty::Ref(t, mutable) = ty {
                 let slot = slots.len();
-                let v = if matches!(t.as_ref(), Ty::Sequence(..)) {
-                    ensure!(!mutable, "unsupported mutable sequence");
+                let v = if let Ty::Sequence(_, kind) = t.as_ref() {
+                    ensure!(!mutable || kind == "vec", "unsupported mutable sequence");
                     models::sequence(krate, t, name, fresh, facts)?
                 } else if matches!(t.as_ref(), Ty::BoolMap(..)) {
                     ensure!(!mutable, "unsupported mutable map or set");
@@ -483,6 +490,16 @@ impl Memory {
         for (n, step) in addr.path.iter().enumerate() {
             v = match (step, v) {
                 (Step::BoxItem, Value::Product(Ty::Boxed(_), items)) => items.first(),
+                (Step::SequenceItem(i), Value::Product(Ty::Sequence(_, kind), cells))
+                    if matches!(kind.as_str(), "slice" | "vec") =>
+                {
+                    ensure!(
+                        n + 1 == addr.path.len(),
+                        "unsupported nested sequence index"
+                    );
+                    let (_, items) = cells.split_first().context("missing sequence length")?;
+                    return select(items, i);
+                }
                 (Step::Field(i), Value::Product(Ty::Tuple(_) | Ty::Adt(_), values)) => {
                     values.get(*i)
                 }
@@ -540,6 +557,15 @@ impl Memory {
         for (n, step) in addr.path.iter().enumerate() {
             v = match (step, v) {
                 (Step::BoxItem, Value::Product(Ty::Boxed(_), items)) => items.first_mut(),
+                (Step::SequenceItem(i), Value::Product(Ty::Sequence(_, kind), cells))
+                    if kind == "vec" =>
+                {
+                    ensure!(n + 1 == addr.path.len(), "unsupported nested vector index");
+                    let (_, items) = cells.split_first_mut().context("missing sequence length")?;
+                    update(items, i, new)?;
+                    self.slots[addr.slot].size()?;
+                    return Ok(());
+                }
                 (Step::Field(i), Value::Product(Ty::Tuple(_) | Ty::Adt(_), fields)) => {
                     fields.get_mut(*i)
                 }
@@ -555,19 +581,7 @@ impl Memory {
                 }
                 (Step::Index(i), Value::Product(Ty::Array(..), fields)) => {
                     ensure!(n + 1 == addr.path.len(), "unsupported nested dynamic index");
-                    ensure!(!fields.is_empty(), "index of empty array");
-                    let (rhs, ty) = new.scalar()?;
-                    let cost = size(&rhs, 1)? + size(i, 2)? + 3;
-                    ensure!(
-                        fields.len() * cost <= MAX_VALUE_NODES,
-                        "symbolic array update size limit"
-                    );
-                    for (j, old) in fields.iter_mut().enumerate() {
-                        let (previous, t) = old.scalar()?;
-                        ensure!(ty == t, "array element type mismatch");
-                        let hit = i.clone().binary(Op::Eq, Expr::Int(j as i128));
-                        *old = Value::Scalar(hit.ite(rhs.clone(), previous), t);
-                    }
+                    update(fields, i, new)?;
                     self.slots[addr.slot].size()?;
                     return Ok(());
                 }
@@ -669,6 +683,24 @@ impl Memory {
             select(&values, &i)
         }
     }
+}
+
+/// Write exactly one selected scalar, preserving every other element.
+fn update(fields: &mut [Value], i: &Expr, new: Value) -> Result<()> {
+    ensure!(!fields.is_empty(), "index of empty product");
+    let (rhs, ty) = new.scalar()?;
+    let cost = size(&rhs, 1)? + size(i, 2)? + 3;
+    ensure!(
+        fields.len() * cost <= MAX_VALUE_NODES,
+        "symbolic update size limit"
+    );
+    for (j, old) in fields.iter_mut().enumerate() {
+        let (previous, t) = old.scalar()?;
+        ensure!(ty == t, "array element type mismatch");
+        let hit = i.clone().binary(Op::Eq, Expr::Int(j as i128));
+        *old = Value::Scalar(hit.ite(rhs.clone(), previous), t);
+    }
+    Ok(())
 }
 
 /// Balanced selection keeps expression depth logarithmic in the array size.

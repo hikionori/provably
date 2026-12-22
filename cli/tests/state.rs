@@ -535,3 +535,78 @@ fn map_model_rejects_custom_hashers_other_keys_and_mutation() {
         assert_ne!(row(&r, name)["status"], "Proven", "{name}");
     }
 }
+
+#[allow(clippy::ptr_arg)]
+#[path = "../../samples/vector.rs"]
+mod vector;
+const VECTOR: &str = include_str!("../../samples/vector.rs");
+
+#[test]
+fn vector_updates_preserve_the_unmodeled_tail_in_rust() {
+    for n in [2, 15, 16, 17, 255] {
+        for i in 0..n.min(16) {
+            let mut data: Vec<_> = (0..n as u8).collect();
+            let mut expected = data.clone();
+            let old = vector::replace(&mut data, i, 255);
+            assert_eq!(old, expected[i]);
+            expected[i] = 255;
+            assert_eq!(data, expected);
+            assert_eq!(vector::clear_head(&mut data), expected[0]);
+            assert_eq!(vector::write_second(&mut data, 42), 0);
+            assert_eq!(data[1], 42);
+            assert_eq!(&data[2..], &expected[2..]);
+        }
+    }
+}
+
+#[test]
+#[ignore = "requires the compiler adapter, Z3 and AnTT"]
+fn vector_loans_and_modular_frames() {
+    for backend in ["z3", "antt"] {
+        let r = verify(VECTOR, backend, true);
+        assert_eq!(r["results"].as_array().unwrap().len(), 3);
+    }
+    let r = verify(
+        &VECTOR
+            .replace("*slot = value;", "*slot = previous;")
+            .replace("*selected = byte;", "*selected = 0;"),
+        "z3",
+        false,
+    );
+    check_failure(&r, "replace", "ensures");
+    check_failure(&r, "write_second", "ensures");
+    assert_eq!(row(&r, "clear_head")["status"], "Blocked");
+}
+
+#[test]
+#[ignore = "requires the compiler adapter and Z3"]
+fn vector_writes_check_length_and_representation_and_require_explicit_frames() {
+    let r = verify(
+        r#"
+    #[ensures(data.len() == old(data.len()))]
+    fn empty(data:&mut Vec<bool>) { data[0]=true; }
+
+    #[requires(i < data.len())]
+    #[ensures(data.len() == old(data.len()))]
+    fn unrepresented(data:&mut Vec<bool>,i:usize) { data[i]=true; }
+
+    #[requires(data.len() > 0)]
+    #[ensures(data.get(0).unwrap_or(false))]
+    fn brief(data:&mut Vec<bool>) { data[0]=true; }
+
+    #[requires(data.len() > 0)]
+    #[ensures(data.len() == old(data.len()))]
+    fn undocumented(data:&mut Vec<bool>) { brief(data); }
+
+    #[ensures(data.len()==old(data.len())+1)]
+    fn resize(data:&mut Vec<u8>,x:u8){ data.push(x); }
+    "#,
+        "z3",
+        false,
+    );
+    check_failure(&r, "empty", "index out of bounds");
+    check_failure(&r, "unrepresented", "modeled sequence prefix");
+    assert_eq!(row(&r, "brief")["status"], "Proven");
+    check_failure(&r, "undocumented", "ensures");
+    assert_ne!(row(&r, "resize")["status"], "Proven");
+}
