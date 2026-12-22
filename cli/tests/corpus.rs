@@ -10,6 +10,9 @@ use std::{
 };
 use syn::{Expr, FnArg, Item, ItemFn, Pat, ReturnType};
 
+#[path = "corpus/properties.rs"]
+mod properties;
+
 const DEMOS: [&str; 5] = [
     include_str!("../../samples/corpus/unsigned.rs"),
     include_str!("../../samples/corpus/signed.rs"),
@@ -435,20 +438,42 @@ fn exhaustive_compiled_oracle() {
 }
 
 fn verify(source: &str) -> Output {
+    verify_with("z3", source)
+}
+
+fn verify_with(backend: &str, source: &str) -> Output {
     let dir = tempfile::tempdir().unwrap();
     let file = dir.path().join("case.rs");
     fs::write(&file, source).unwrap();
     Command::new(env!("CARGO_BIN_EXE_cargo-provably"))
         .arg("check")
         .arg(file)
-        .args(["--backend", "z3", "--format", "json", "--no-cache"])
+        .args([
+            "--backend",
+            backend,
+            "--format",
+            "json",
+            "--no-cache",
+            "--jobs",
+            "2",
+        ])
         .output()
         .unwrap()
 }
 
 #[test]
 #[ignore = "requires the compiler adapter and Z3"]
-fn symbolic_results_agree_with_compiled_oracle() {
+fn z3_agrees_with_compiled_oracle() {
+    compare_backend("z3");
+}
+
+#[test]
+#[ignore = "requires the compiler adapter, AnTT and Z3"]
+fn antt_agrees_with_compiled_oracle() {
+    compare_backend("antt");
+}
+
+fn compare_backend(backend: &str) {
     let cases = cases();
     // No reliance on test execution order or another test having run.
     run_oracle(&cases, None);
@@ -457,7 +482,7 @@ fn symbolic_results_agree_with_compiled_oracle() {
         .map(|c| c.item.to_token_stream().to_string())
         .collect::<Vec<_>>()
         .join("\n");
-    let out = verify(&source);
+    let out = verify_with(backend, &source);
     let report: Value =
         serde_json::from_slice(&out.stdout).unwrap_or_else(|e| panic!("{e}: {}", output(&out)));
     assert_eq!(report["schema_version"], 1);
@@ -478,13 +503,22 @@ fn symbolic_results_agree_with_compiled_oracle() {
         let valid = !name.starts_with("bad_");
         let status = row["status"].as_str().unwrap();
         let pass = if valid {
-            status == "Proven" && row["code"] == "PV0000"
+            status == "Proven"
+                && row["code"] == "PV0000"
+                && row["backend"]
+                    .as_str()
+                    .is_some_and(|b| b.to_lowercase().contains(backend))
+                && row["obligations"].as_u64().is_some_and(|v| v > 0)
+                && row["cached"] == false
         } else {
             let model = &row["counterexample"];
             if model.is_object() {
                 witnesses.insert(name.to_owned(), model.clone());
             }
-            matches!(status, "Disproven" | "Unknown") && model.is_object()
+            model.is_object()
+                && status == "Disproven"
+                && row["code"] == "PV0001"
+                && matches!(row["replay"]["outcome"].as_str(), Some("panic" | "value"))
         };
         if !pass {
             errors.push(format!("{name}: {status} {}", row["message"]));
@@ -492,7 +526,7 @@ fn symbolic_results_agree_with_compiled_oracle() {
     }
     assert!(expected.is_empty(), "missing results: {expected:?}");
     assert!(errors.is_empty(), "{}", errors.join("\n"));
-    assert!(!out.status.success(), "failing batch must exit nonzero");
+    assert_eq!(out.status.code(), Some(1), "failing batch must exit 1");
     assert_eq!(witnesses.len(), 2 * MUTATIONS.len());
     run_oracle(&cases, Some(&witnesses));
 }
@@ -522,6 +556,18 @@ fn adversarial_inputs_fail_closed() {
         (
             "invalid boolean under simplification",
             "#[ensures(true || 17)] fn f(x: u8) -> u8 { x }",
+        ),
+        (
+            "double negation of an integer",
+            "#[ensures(!!1 == 1)] fn f(x: u8) -> u8 { x }",
+        ),
+        (
+            "hand-written assumption hidden in documentation",
+            r#"#[doc="provably:requires(x == 0)"] #[ensures(result == x)] fn f(x: u8) -> u8 { 0 }"#,
+        ),
+        (
+            "column-sensitive expansion after attribute rewriting",
+            "#[provably::ensures(result == 72)] pub fn column_probe(y:u8)->u32{column!()}",
         ),
         (
             "hidden unsafe block",

@@ -16,8 +16,8 @@ repository README. The solver test expects Z3 on PATH or at the path in
 cargo test --locked -p cargo-provably --test corpus
 cargo test --locked -p cargo-provably --test corpus -- --include-ignored
 cargo build --locked --release -p cargo-provably
-python3 scripts/bench.py --backend z3
-python3 scripts/bench.py --backend antt
+python3 scripts/bench.py --backend z3 --runs 15
+python3 scripts/bench.py --backend antt --runs 15
 ```
 
 The first test needs rustc, without any proof backend. The ignored tests
@@ -56,11 +56,18 @@ technique does not generalize to arbitrary mathematical contracts.
 For each original the oracle enumerates all inputs of the declared types
 (bool, u8, i8 and one u16), filters by the preconditions, requires a nonempty
 domain and checks every admitted execution. For the mutants it stops at the
-first panic or violation. The solver test also requires exactly one result for
-each name. Every original must be proven and every mutant must have a model
-that a second compilation reproduces. An unknown result with a candidate
-remains unknown in the verifier. The test harness checks that witness
-separately.
+first panic or violation. The backend tests require exactly one result for
+each name. Every original must be proven and every mutant must have both a
+confirmed replay by the CLI and a witness that the independent test program
+reproduces. Both real backend runs produced 42 proofs and 84 confirmed
+violations, split into 39 panics and 45 incorrect returns.
+
+The [property test](../cli/tests/corpus/properties.rs) generates a further
+24 programs from a fixed seed. Each selects one of two sequences of three
+signed operations. For every i8 input the test computes the outcome using
+Rust's checked arithmetic, builds a bound on normal outputs, and checks
+the static verdict. Any reported witness must lie in the computed set of
+panicking inputs. The set of normal outputs can be empty.
 
 ## Review targets
 
@@ -87,3 +94,14 @@ compiler work and reporting. Frontend and verification intervals come from
 the CLI's timing instrumentation. The executable and input digests identify
 the measured artifacts. Always report the host, tool versions and selected
 backend alongside timings. No timing forms a correctness guarantee.
+
+Measured on x86-64 Linux with four virtual cores, nightly-2026-08-15, Z3
+4.15.4 and AnTT at `3237c1496bb7`. These single-function runs used one warm-up
+and 15 measured checks each on `samples/valid.rs` selecting `withdraw`.
+The release executable digest began `fbec99126e55`. Values in milliseconds
+are median / p95. With a small sample the nearest-rank p95 is the maximum.
+
+| Backend | Frontend | Verification | Wall |
+| --- | ---: | ---: | ---: |
+| Z3 | 26.29 / 31.65 | 13.04 / 16.24 | 41.29 / 46.61 |
+| AnTT with feasibility and core recheck | 26.40 / 41.66 | 335.20 / 623.42 | 364.06 / 652.27 |
