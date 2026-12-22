@@ -1,5 +1,6 @@
 [workspace]
-members = ["cli"]
+members = ["cli", "macros"]
+exclude = ["driver"]
 resolver = "3"
 
 [package]
@@ -9,5 +10,8 @@ edition = "2024"
 license = "Apache-2.0"
 publish = false
 
-[lib]
-proc-macro = true
+[dependencies]
+provably-macros = { path = "macros" }
+
+[profile.release]
+overflow-checks = true

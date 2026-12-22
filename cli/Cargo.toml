@@ -6,6 +6,12 @@ license = "Apache-2.0"
 publish = false
 
 [dependencies]
+serde = { version = "1", features = ["derive"] }
+rustix = { version = "1", features = ["process"] }
+sha2 = "0.10"
+clap = { version = "4", features = ["derive"] }
+proc-macro2 = { version = "1", features = ["span-locations"] }
+rayon = "1"
 anyhow = "1"
 syn = { version = "2", features = ["full", "visit"] }
 quote = "1"

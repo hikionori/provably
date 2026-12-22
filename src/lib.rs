@@ -1,15 +1,7 @@
-//! Contract markers for cargo-provably. The verifier reads the original source.
-//! Compiling the annotated function alone performs no checks.
-use proc_macro::TokenStream;
+//! Rust-native specifications for cargo-provably.
+//! Verification is an explicit build step. Static markers have no runtime checks.
+pub use provably_macros::*;
 
-/// Assume a comparison over the unsigned input parameters during verification.
-#[proc_macro_attribute]
-pub fn requires(_: TokenStream, item: TokenStream) -> TokenStream {
-    item
-}
-
-/// Prove a comparison over the inputs and `result` at each return.
-#[proc_macro_attribute]
-pub fn ensures(_: TokenStream, item: TokenStream) -> TokenStream {
-    item
+pub mod prelude {
+    pub use provably_macros::*;
 }
