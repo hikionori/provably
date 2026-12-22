@@ -64,7 +64,7 @@ source-only approaches. The previous text interpreter remains a
    generated declarations in a private project. Accepted proofs require a
    second check. Explicit Z3 mode asks for unsatisfiability of each negated
    implication. See [verification model](VERIFICATION_MODEL.md).
-6. [Replay](../cli/src/replay.rs) can compile a scalar candidate and check
+6. [Replay](REPLAY.md) can compile a supported concrete candidate and check
    the actual result against the entry and exit clauses. [Cargo replay](../cli/src/cargo_replay.rs)
    additionally compares a fresh code-generation capture. The original
    abstract path facts are never evidence of a concrete violation.

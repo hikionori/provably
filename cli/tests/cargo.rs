@@ -685,3 +685,33 @@ fn workspace_memory_calls_preserve_value_shape_and_reference_effects() {
     assert_eq!(report(&failed, "::bump")["status"], "Blocked");
     assert_eq!(report(&failed, "::bump")["cached"], false);
 }
+
+#[test]
+#[ignore = "requires the pinned driver, Z3 and native Rust linking"]
+fn replay_links_the_checked_library_for_shared_fixed_products() {
+    let ws = Workspace::new();
+    let bank = ws.root.join("ledger/src/bank.rs");
+    let source = r#"
+#[provably::requires(xs[0].0 == 255 && xs[1].1 && extra.0 == 0)]
+#[provably::ensures(result == old(xs[0].0))]
+pub fn peek(xs: &[(u8, bool); 2], extra: (u8,)) -> u8 { extra.0 }
+"#;
+    fs::write(&bank, source).unwrap();
+    let candidate = ws.check(&["--function", "peek"], false);
+    assert_eq!(candidate[0]["status"], "Unknown");
+    assert!(candidate[0]["replay"].is_null());
+    let confirmed = ws.check(&["--function", "peek", "--replay"], false);
+    let row = &confirmed[0];
+    assert_eq!(row["status"], "Disproven", "{row}");
+    let replay = &row["replay"];
+    let array = &replay["arguments"][0]["shared"]["array"];
+    assert_eq!(array[0]["tuple"][0], "255u8");
+    assert_eq!(array[1]["tuple"][1], "true");
+    assert_eq!(replay["arguments"][1]["tuple"], serde_json::json!(["0u8"]));
+    assert_eq!(replay["value"], "0u8");
+    assert_eq!(replay["z3_unique_result"], "255u8");
+    fs::write(&bank, source.replace("{ extra.0 }", "{ xs[0].0 }")).unwrap();
+    let repaired = ws.check(&["--function", "peek", "--replay"], true);
+    assert_eq!(repaired[0]["status"], "Proven");
+    assert!(repaired[0]["replay"].is_null());
+}

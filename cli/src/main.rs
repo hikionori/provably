@@ -64,7 +64,7 @@ struct Args {
     target: Option<String>,
     #[arg(long)]
     locked: bool,
-    /// Confirm a candidate by building and executing the selected Cargo library.
+    /// Execute candidates in a Cargo library or include standalone product inputs.
     #[arg(long, conflicts_with = "no_replay")]
     replay: bool,
     /// Disable execution of standalone counterexamples.
@@ -274,7 +274,10 @@ fn check_verified(args: &Args, verified: &runtime::Verified, started: Instant) -
         replay: if args.no_replay {
             None
         } else if let Some(src) = source.as_deref() {
-            Some(replay::Subject::Standalone(src))
+            Some(replay::Subject::Standalone {
+                source: src,
+                products: args.replay,
+            })
         } else {
             args.replay.then_some(replay::Subject::Cargo(&opts))
         },

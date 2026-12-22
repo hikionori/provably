@@ -242,7 +242,7 @@ impl Settings<'_> {
                 }
                 r.span = goal.span.clone();
                 if let Some(src) = self.replay
-                    && (selected || matches!(src, replay::Subject::Standalone(_)))
+                    && (selected || matches!(src, replay::Subject::Standalone { .. }))
                     && !goal.kind.starts_with("recursive measure")
                     && !goal.kind.starts_with("loop decreases")
                     && !goal.kind.starts_with("loop measure")

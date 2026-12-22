@@ -1,21 +1,23 @@
-//! Replay a concrete scalar witness against newly compiled checked Rust.
+//! Replay a concrete witness against newly compiled checked Rust.
 //! A modular model alone is not evidence of a failing Rust execution.
+mod arguments;
 use crate::{
     driver,
     ir::{Expr, Goal, Op, Problem, Sort, bounds},
-    memory::{Memory, Value, range},
+    memory::{Value, range},
     mir_data::{Body, Crate, Ty},
     process,
     smt::{Answer, Solver},
     spec::{Scope, Specification},
 };
-use anyhow::{Context, Result, bail, ensure};
+use anyhow::{Result, bail, ensure};
+use arguments::Argument;
 use serde::Serialize;
 use std::{collections::BTreeMap, fs, process::Command};
 
 #[derive(Debug, Serialize)]
 pub struct Replay {
-    pub arguments: Vec<String>,
+    pub arguments: Vec<Argument>,
     pub outcome: &'static str,
     pub value: Option<String>,
     /// An optional regression oracle for these concrete arguments only.
@@ -28,7 +30,7 @@ fn literal(ty: &Ty, s: &str, width: u8) -> Result<(Expr, String)> {
     Ok(match ty {
         Ty::Bool => (Expr::Bool(s.parse()?), s.to_string()),
         Ty::Int(n) => (bounds(n, width)?.literal(s)?, format!("{s}{n}")),
-        _ => bail!("replay requires scalar arguments and return"),
+        _ => bail!("expected a scalar replay literal"),
     })
 }
 
@@ -79,7 +81,7 @@ fn unique_result(scope: &Scope<'_>, entry: &[Expr], solver: &Solver<'_>) -> Resu
 
 #[derive(Clone, Copy)]
 pub enum Subject<'a> {
-    Standalone(&'a str),
+    Standalone { source: &'a str, products: bool },
     Cargo(&'a crate::project::Options),
 }
 
@@ -95,22 +97,15 @@ pub fn run(
         matches!(b.locals[0], Ty::Bool | Ty::Int(_)),
         "replay requires a scalar free function"
     );
-    let mut arguments = vec![];
-    let mut values = BTreeMap::new();
-    for (i, name) in b.arg_names.iter().enumerate() {
-        ensure!(
-            matches!(b.locals[i + 1], Ty::Int(_) | Ty::Bool),
-            "replay requires scalar inputs, {name} has type {:?}",
-            b.locals[i + 1]
-        );
-        let (e, lit) = literal(
-            &b.locals[i + 1],
-            model.get(name).context("missing argument")?,
-            c.pointer_width,
-        )?;
-        arguments.push(lit);
-        values.insert(name.to_owned(), e);
-    }
+    let mut p = Problem::default();
+    let products = !matches!(
+        subject,
+        Subject::Standalone {
+            products: false,
+            ..
+        }
+    );
+    let (arguments, mem) = arguments::reconstruct(c, b, model, products, &mut p.preconditions)?;
     let tmp = tempfile::tempdir()?;
     let mut rustc = Command::new("rustup");
     rustc.current_dir(tmp.path()).args([
@@ -121,7 +116,7 @@ pub fn run(
         "-Coverflow-checks=yes",
     ]);
     let (src, callable) = match subject {
-        Subject::Standalone(src) => {
+        Subject::Standalone { source: src, .. } => {
             ensure!(
                 !b.name.contains("::") && b.name != "main",
                 "standalone replay requires a root free function"
@@ -144,7 +139,11 @@ fn main() {{
     }}
 }}"#,
         callable,
-        arguments.join(", ")
+        arguments
+            .iter()
+            .map(Argument::rust)
+            .collect::<Vec<_>>()
+            .join(", ")
     );
     fs::write(tmp.path().join("replay.rs"), format!("{src}\n{main}"))?;
     let build = process::run(rustc.args(["replay.rs", "-o", "replay"]), solver.timeout_ms)?;
@@ -162,13 +161,6 @@ fn main() {{
         "Rust replay did not terminate normally"
     );
     let text = std::str::from_utf8(&out.stdout)?.trim();
-    let mut p = Problem::default();
-    let mem = Memory::new(
-        c,
-        b,
-        &mut |name, _| values[name].clone(),
-        &mut p.preconditions,
-    )?;
     let scope = Scope {
         krate: c,
         body: b,
