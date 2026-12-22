@@ -18,7 +18,7 @@ struct State {
     mem: Memory,
     facts: Vec<Expr>,
     seen: Vec<usize>,
-    measure: Option<Expr>,
+    measures: BTreeMap<usize, Expr>,
 }
 
 fn local(index: usize) -> Place {
@@ -307,7 +307,7 @@ impl Function<'_> {
     fn execute(&self, p: &mut Problem, max_steps: usize) -> Result<()> {
         let induction = induction::Loop::analyze(self)?;
         let initial = State {
-            measure: None,
+            measures: BTreeMap::new(),
             mem: self.entry.clone(),
             facts: self.hypotheses.clone(),
             seen: vec![],
@@ -315,17 +315,20 @@ impl Function<'_> {
         let mut work = vec![(0usize, initial)];
         let mut steps = 0;
         let mut returns = 0;
+        let mut visited = std::collections::BTreeSet::new();
         while let Some((bb, mut st)) = work.pop() {
             steps += 1;
             ensure!(
                 steps <= max_steps && work.len() <= max_steps,
                 "path limit exceeded"
             );
-            if let Some(loop_) = &induction
-                && bb == loop_.header
-                && loop_.cut(self, &mut st, p)?
-            {
-                continue;
+            st.measures
+                .retain(|h, _| induction[h].members.contains(&bb));
+            if let Some(site) = induction.get(&bb) {
+                visited.insert(bb);
+                if site.cut(self, &mut st, p)? {
+                    continue;
+                }
             }
             ensure!(
                 !st.seen.contains(&bb),
@@ -410,6 +413,10 @@ impl Function<'_> {
                 }
             }
         }
+        ensure!(
+            visited.len() == induction.len(),
+            "unvisited loop annotations"
+        );
         ensure!(returns > 0, "missing reachable return obligations");
         Ok(())
     }

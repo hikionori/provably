@@ -509,8 +509,10 @@ fn reject_unmodeled_loop_effects_and_invalid_termination_markers() {
     "#,
         10_000,
     );
+    // The loop writes directly through a stable mutable input. Its complete
+    // referent is now arbitrary at the inductive header.
+    r.expect("through_ref", "Proven");
     for name in [
-        "through_ref",
         "multiple_loops",
         "ambiguous_measure",
         "unused_measure",

@@ -1,32 +1,24 @@
-//! Cut one natural loop at its header. Prove initiation in every entry state,
+//! Cut each natural loop at its header. Prove initiation in every entry state,
 //! forget the modified values and prove one *arbitrary* iteration. Each back
 //! edge must re-establish all invariants and descend in the natural numbers.
 use super::{Function, State, local};
 use crate::{
     ir::{Expr, Op, Problem, Sort},
-    memory::fresh_value,
+    memory::{fresh_referent, fresh_value},
     mir_data::{Body, Op as Operand, Proj, Rvalue, Term, Ty},
     spec::{Checked, Scope},
 };
 use anyhow::{Context, Result, bail, ensure};
+use quote::ToTokens;
 use std::collections::{BTreeMap, BTreeSet};
 
 pub(super) struct Loop {
     pub header: usize,
+    pub members: BTreeSet<usize>,
     modified: BTreeSet<usize>,
+    mutated_inputs: BTreeSet<usize>,
     invariants: Vec<String>,
     decreases: String,
-}
-
-fn reach(graph: &[Vec<usize>], start: usize) -> BTreeSet<usize> {
-    let mut stack = vec![start];
-    let mut seen = BTreeSet::new();
-    while let Some(v) = stack.pop() {
-        if seen.insert(v) {
-            stack.extend_from_slice(&graph[v]);
-        }
-    }
-    seen
 }
 
 fn graph(b: &Body) -> Result<Vec<Vec<usize>>> {
@@ -49,33 +41,98 @@ fn graph(b: &Body) -> Result<Vec<Vec<usize>>> {
     Ok(edges)
 }
 
-fn header(edges: &[Vec<usize>]) -> Result<Option<usize>> {
+/// Iterative DFS records each edge to an active ancestor. Reconstruct
+/// natural loops by closing the back-edge sources under predecessors up
+/// to the header. Reaching entry on that reverse walk without encountering
+/// the header witnesses a path around the proposed induction cut.
+fn loops(b: &Body) -> Result<Vec<(usize, BTreeSet<usize>)>> {
+    let edges = graph(b)?;
     ensure!(!edges.is_empty(), "missing control flow");
     let mut color = vec![0; edges.len()];
-    let mut found = None;
-    let mut stack = vec![(0, false)];
-    while let Some((v, exit)) = stack.pop() {
-        if exit {
+    let mut latches = BTreeMap::<usize, Vec<usize>>::new();
+    let mut stack = vec![(0, 0)];
+    color[0] = 1;
+    while let Some((v, index)) = stack.pop() {
+        let Some(&next) = edges[v].get(index) else {
             color[v] = 2;
             continue;
-        }
-        match color[v] {
+        };
+        stack.push((v, index + 1));
+        match color[next] {
             0 => {
-                color[v] = 1;
-                stack.push((v, true));
-                stack.extend(edges[v].iter().map(|n| (*n, false)));
+                color[next] = 1;
+                stack.push((next, 0));
             }
             1 => {
-                ensure!(
-                    found.is_none_or(|h| h == v),
-                    "unsupported multiple loop headers"
-                );
-                found = Some(v);
+                latches.entry(next).or_default().push(v);
+                ensure!(latches.len() <= 32, "loop header limit exceeded");
             }
             _ => {}
         }
     }
-    Ok(found)
+    let mut predecessors = vec![vec![]; edges.len()];
+    for (i, next) in edges.iter().enumerate().filter(|(i, _)| color[*i] != 0) {
+        for &n in next {
+            predecessors[n].push(i)
+        }
+    }
+    let mut result = Vec::<(usize, BTreeSet<usize>)>::new();
+    for (h, mut stack) in latches {
+        let mut members = BTreeSet::from([h]);
+        while let Some(i) = stack.pop() {
+            if members.insert(i) {
+                ensure!(i != 0, "unsupported loop with multiple entries");
+                stack.extend_from_slice(&predecessors[i]);
+            }
+        }
+        for (_, other) in &result {
+            ensure!(
+                members.is_disjoint(other)
+                    || (members != *other
+                        && (members.is_subset(other) || other.is_subset(&members))),
+                "unsupported overlapping loops"
+            );
+        }
+        result.push((h, members));
+    }
+    result.sort_by_key(|(h, _)| {
+        let span = &b.blocks[*h].span;
+        (span.line, span.column, *h)
+    });
+    Ok(result)
+}
+
+/// Multiple loop sites must be explicit. A typo in a selector must never
+/// discard an annotation. Single-loop functions keep the original syntax.
+fn distribute(clauses: &[String], count: usize) -> Result<Vec<Vec<String>>> {
+    let mut result = vec![vec![]; count];
+    for clause in clauses {
+        if let syn::Expr::Call(call) = syn::parse_str(clause)?
+            && matches!(&*call.func,syn::Expr::Path(p) if p.qself.is_none() && p.path.is_ident("at_loop"))
+        {
+            ensure!(call.args.len() == 2, "expected at_loop(index, expression)");
+            let syn::Expr::Lit(syn::ExprLit {
+                lit: syn::Lit::Int(n),
+                ..
+            }) = &call.args[0]
+            else {
+                bail!("expected an unsigned loop index")
+            };
+            ensure!(n.suffix().is_empty(), "expected an unsuffixed loop index");
+            let id: usize = n.base10_parse()?;
+            result
+                .get_mut(id)
+                .with_context(|| format!("unknown loop index {id}, found {count} loops"))?
+                .push(call.args[1].to_token_stream().to_string());
+        } else {
+            ensure!(
+                count == 1,
+                "multiple loops require at_loop(index, expression) annotations"
+            );
+            result[0].push(clause.clone())
+        }
+    }
+    Ok(result)
 }
 
 // Candidates are hints only. Initiation, preservation and strict descent are
@@ -117,14 +174,14 @@ fn infer(b: &Body, h: usize) -> Option<(String, String)> {
 }
 
 impl Loop {
-    pub fn analyze(f: &Function<'_>) -> Result<Option<Self>> {
+    pub fn analyze(f: &Function<'_>) -> Result<BTreeMap<usize, Self>> {
         let b = f.b;
         let recursive = b
             .blocks
             .iter()
             .any(|bb| matches!(&bb.term,Term::Call(n,..) if n==&b.name));
-        let edges = graph(b)?;
-        let Some(h) = header(&edges)? else {
+        let sites = loops(b)?;
+        if sites.is_empty() {
             ensure!(
                 f.s.loop_invariants.is_empty(),
                 "loop invariant without a loop"
@@ -140,52 +197,79 @@ impl Loop {
                     "decreases without recursion or a loop"
                 );
             }
-            return Ok(None);
-        };
+            return Ok(BTreeMap::new());
+        }
         ensure!(
             !recursive,
             "unsupported recursion and loops in one function"
         );
-        let mut rev = vec![vec![]; edges.len()];
-        for (i, next) in edges.iter().enumerate() {
-            for n in next {
-                rev[*n].push(i)
-            }
+        let clauses = distribute(&f.s.loop_invariants, sites.len())?;
+        let measures = distribute(&f.s.decreases, sites.len())?;
+        let mut result = BTreeMap::new();
+        for (((h, members), invariants), measures) in sites.into_iter().zip(clauses).zip(measures) {
+            result.insert(h, Self::site(f, h, members, invariants, measures)?);
         }
-        let members = reach(&edges, h)
-            .intersection(&reach(&rev, h))
-            .copied()
-            .collect::<BTreeSet<_>>();
+        Ok(result)
+    }
+
+    fn site(
+        f: &Function<'_>,
+        h: usize,
+        members: BTreeSet<usize>,
+        mut invariants: Vec<String>,
+        measures: Vec<String>,
+    ) -> Result<Self> {
+        let b = f.b;
         let mut modified = BTreeSet::new();
+        let mut mutated_inputs = BTreeSet::new();
+        let mut write = |dest: &crate::mir_data::Place| -> Result<()> {
+            if dest.projection.contains(&Proj::Deref) {
+                ensure!(
+                    dest.local > 0
+                        && dest.local <= b.args
+                        && matches!(b.locals[dest.local], Ty::Ref(_, true))
+                        && matches!(&dest.projection[..], [Proj::Deref, rest @ ..] if !rest.contains(&Proj::Deref)),
+                    "unsupported loop mutation through a temporary or nested loan"
+                );
+                mutated_inputs.insert(dest.local);
+            } else {
+                modified.insert(dest.local);
+            }
+            Ok(())
+        };
         for &i in &members {
-            ensure!(
-                i == h || (i != 0 && rev[i].iter().all(|n| members.contains(n))),
-                "unsupported loop with multiple entries"
-            );
             let bb = &b.blocks[i];
-            ensure!(
-                !matches!(&bb.term, Term::Call(..) | Term::Drop(..)),
-                "unsupported call or drop in a loop"
-            );
+            match &bb.term {
+                Term::Call(name, _, dest, Some(_)) => {
+                    let (callee, _) = f.registry.get(name).context("unresolved loop call")?;
+                    ensure!(
+                        callee.locals[..=callee.args]
+                            .iter()
+                            .all(|t| matches!(t, Ty::Int(_) | Ty::Bool | Ty::Unit)),
+                        "unsupported non-scalar call in loop"
+                    );
+                    write(dest)?;
+                }
+                Term::Drop(..) | Term::Call(..) => {
+                    bail!("unsupported drop or diverging call in loop")
+                }
+                _ => {}
+            }
             for a in &bb.assigns {
                 ensure!(
                     !matches!(&a.value, Rvalue::Model(kind, _) if kind == "mem_drop"),
                     "unsupported explicit drop in a loop"
                 );
-                ensure!(
-                    !a.dest.projection.contains(&Proj::Deref),
-                    "unsupported write through a loan in loop"
-                );
-                modified.insert(a.dest.local);
+                write(&a.dest)?;
             }
         }
         ensure!(
-            f.s.decreases.len() <= 1,
-            "expected one loop termination measure"
+            modified.is_disjoint(&mutated_inputs),
+            "unsupported rebinding of a loop loan"
         );
-        let mut invariants = f.s.loop_invariants.clone();
-        let decreases = if let Some(measure) = f.s.decreases.first() {
-            measure.clone()
+        ensure!(measures.len() <= 1, "expected one loop termination measure");
+        let decreases = if let Some(measure) = measures.into_iter().next() {
+            measure
         } else if let Some((inv, m)) = infer(b, h) {
             if invariants.is_empty() {
                 invariants.push(inv)
@@ -194,12 +278,14 @@ impl Loop {
         } else {
             bail!("unsupported loop: provide #[decreases(...)] and #[loop_invariant(...)]")
         };
-        Ok(Some(Self {
+        Ok(Self {
             header: h,
+            members,
             modified,
+            mutated_inputs,
             invariants,
             decreases,
-        }))
+        })
     }
 
     fn evaluate(
@@ -240,7 +326,7 @@ impl Loop {
     pub fn cut(&self, f: &Function<'_>, st: &mut State, p: &mut Problem) -> Result<bool> {
         let span = &f.b.blocks[self.header].span;
         let (inv, after) = self.evaluate(f, st, p)?;
-        let phase = if st.measure.is_some() {
+        let phase = if st.measures.contains_key(&self.header) {
             "preservation"
         } else {
             "initiation"
@@ -253,7 +339,7 @@ impl Loop {
         for g in after.guards {
             st.goal(p, span, format!("definedness: loop measure {phase}"), g)?;
         }
-        if let Some(before) = &st.measure {
+        if let Some(before) = st.measures.get(&self.header) {
             st.goal(
                 p,
                 span,
@@ -286,6 +372,24 @@ impl Loop {
             )?;
             st.mem.write(&local(i), v)?;
         }
+        for &i in &self.mutated_inputs {
+            let reference = st.mem.read(&local(i))?;
+            ensure!(
+                reference == f.entry.inputs()[i - 1],
+                "unsupported rebound loop reference"
+            );
+            let Ty::Ref(ty, true) = &f.b.locals[i] else {
+                bail!("expected mutable loop input")
+            };
+            let value = fresh_referent(
+                f.c,
+                ty,
+                &format!("loop.*_{i}"),
+                &mut |n, t| p.fresh(n, t),
+                &mut st.facts,
+            )?;
+            st.mem.write_ref(&reference, value)?;
+        }
         let (assumed, measure) = self.evaluate(f, st, p)?;
         // Both the invariant and its definedness are established initially
         // and on every back edge. The same holds for the measure's domain.
@@ -294,7 +398,7 @@ impl Loop {
             st.facts.push(clause.value);
         }
         st.facts.extend(measure.guards);
-        st.measure = Some(measure.value);
+        st.measures.insert(self.header, measure.value);
         Ok(false)
     }
 }
