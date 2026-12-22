@@ -10,6 +10,7 @@ cargo provably check samples/vector.rs --backend antt
 cargo provably check samples/slices.rs --backend z3
 cargo provably check samples/fallible.rs --backend z3
 cargo provably check samples/owners.rs --backend antt
+cargo provably check samples/logical.rs --backend antt
 ```
 
 ## Fixed arrays
@@ -18,7 +19,9 @@ Arrays up to 256 elements are finite products. Aggregate layouts also have a
 budget of 1,024 nodes and depth 32. Symbolic indices select scalar elements by
 conditional expressions. A symbolic assignment replaces each element at index
 `j` with `if index == j { new } else { old }`. Rust's bounds check is a proof
-obligation. Specification indexing requires a statically in-bounds index.
+obligation. In specifications a scalar index can be symbolic. Prove that it
+is nonnegative and smaller than the array length. For a nonscalar element,
+such as a struct, use a statically in-bounds constant index.
 `forall(0, 4, |i| ...)` and `exists(0, 4, |i| ...)` expand over the half-open
 range from zero through three. The bounds must reduce to integer constants with a
 nonempty range of at most 64 values. Nested quantifiers are unsupported.
@@ -42,11 +45,37 @@ No result on that restricted domain establishes correctness for larger indices.
 
 In a contract, `data.get(i).is_some()` and `data.get(i).is_none()` observe
 membership at a mathematical integer index. Negative indices are absent.
-`data.get(i).unwrap_or(default)` requires a supported literal or quantifier
-index below 16. It returns the default for padded positions past the actual
-length, so a property cannot observe those arbitrary symbolic cells.
+`data[i]` and `data.get(i).unwrap()` require proof that the index is
+nonnegative, in bounds and below 16. The total observation
+`data.get(i).unwrap_or(default)` returns the default when the index is absent.
+An index of 20 is therefore allowed when the sequence has length 20 or
+less. If index 20 might be present, the verifier cannot establish the
+obligation to stay within the represented prefix.
 `&str` and `&String` expose `len()` in UTF-8 bytes and `is_empty()`. Character
 count, slicing and byte reads on text remain unsupported.
+
+### Logical sequence operations
+
+The [logical examples](../samples/logical.rs) use these observations in
+contracts. They introduce no executable methods or runtime dispatch.
+
+| Expression | Meaning |
+|---|---|
+| `a.contains(x)` | At least one element equals the scalar `x` |
+| `a.sum()` | Mathematical integer sum over all elements, with zero for the empty sequence |
+| `a.ext_eq(b)` | Equal lengths and equal scalar elements at every index |
+| `a.prefix_eq(b, n)` | The first `n` scalar elements agree, with both lengths at least `n` |
+
+The first three observations require the complete collection. For every
+slice or vector involved the verifier emits a separate obligation that its
+length is at most 16. Arrays are represented in full. A prefix comparison
+requires `n` to be nonnegative and within both represented ranges. Either
+underlying sequence may be longer than 16. For example,
+`data.prefix_eq(old(data), i)` checks that a write leaves every earlier
+element unchanged. Equality operations require matching element types and
+can compare different collection forms, such as a slice and an array.
+Only integer elements support summation. Arithmetic in the body must still
+be safe for its chosen Rust result type.
 
 ### Mutable slices and vectors
 
@@ -132,7 +161,16 @@ Use logical, unborrowed keys in contracts. For example,
 `prices.get(premium).unwrap_or(default)` denotes the price when the entry
 exists and the fallback otherwise. The executable body can use an explicit
 `contains_key` branch before indexing. A contract can also observe
-`get(key).is_some()` or `get(key).is_none()`.
+`get(key).is_some()` or `get(key).is_none()`. The expressions `prices[key]`
+and `prices.get(key).unwrap()` require key membership.
+
+The logical operation `a.ext_eq(b)` compares two sets by membership or two
+maps by membership and equality of all **present** values of the same type.
+`a.same_keys(b)` permits comparing maps of different value types. A map also
+supports `contains_value(x)` and, for integer values, the mathematical
+`sum_values()`. Empty maps have sum zero, regardless of their symbolic
+padding. The set relations `is_subset`, `is_superset` and `is_disjoint`
+quantify over both boolean keys. No size assumption is needed.
 
 The model requires the standard library definitions, default random state
 and global allocator, resolved by the compiler. Custom hashers could panic

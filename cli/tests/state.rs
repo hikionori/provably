@@ -843,3 +843,6 @@ fn reject_custom_destructors_and_nested_owners() {
         assert_ne!(row(&r, name)["status"], "Proven", "{name}");
     }
 }
+
+#[path = "state/logic.rs"]
+mod logic;
