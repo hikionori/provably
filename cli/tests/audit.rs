@@ -44,6 +44,29 @@ fn verify(text: &str, backend: &str, count: usize, exit: i32) -> Vec<Value> {
 
 #[test]
 #[ignore = "requires driver, AnTT, Z3 and compiled replay"]
+fn nested_loop_off_by_one_is_a_reflected_refusal_with_a_concrete_witness() {
+    let control = include_str!("audit/area_nested.rs");
+    let edit = control.replace("total += 1;", "if i != 0 || j != 0 { total += 1; }");
+    for backend in ["antt", "z3"] {
+        assert_eq!(verify(control, backend, 1, 0)[0]["status"], "Proven");
+        let row = &verify(&edit, backend, 1, 1)[0];
+        assert_eq!(row["status"], "Disproven");
+        let argument = |name: &str| {
+            row["counterexample"][name]
+                .as_str()
+                .unwrap()
+                .parse::<u8>()
+                .unwrap()
+        };
+        let (n, k) = (argument("n"), argument("k"));
+        assert!((1..=6).contains(&n) && (1..=6).contains(&k));
+        assert_eq!(row["replay"]["value"], format!("{}u8", n * k - 1));
+        assert_eq!(row["replay"]["z3_unique_result"], format!("{}u8", n * k));
+    }
+}
+
+#[test]
+#[ignore = "requires driver, AnTT, Z3 and compiled replay"]
 fn twelve_rewrite_misses_replay_real_mismatches() {
     let source = include_str!("audit/conditional.rs");
     for backend in ["antt", "z3"] {

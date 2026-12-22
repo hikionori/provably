@@ -49,6 +49,11 @@ impl Reflection {
                     ) && message.contains("` (expected) and `Unit {0}` (found)")
                         && message.contains("expected type `Alike ")
                         && message.contains("ℕ_setting"))
+                    // Larger normal forms show only the head of the
+                    // computed type, after explaining the implicit level.
+                    || (message.starts_with("expected type `Alike ℕ_setting (norm ℕ_setting ")
+                        && message.contains("`, but this has type `Unit {?ℓ0}` — here `?ℓ0` is the level argument {ℓ} of `tt` (introduced at ")
+                        && message.contains(") — computed as far as it goes, the expected one begins `SidesDiffer {C = ℕ} "))
             }
             // On large examples the pretty-printer first shows 'Passes' and
             // then the normalized mismatch as a separate comparison.

@@ -65,6 +65,17 @@ fn normalized_ring_disagreement_must_still_reject_the_unit_witness() {
     let computed = "computed as far as they go, the two types are `SidesDiffer {C = ℕ} p q` (expected) and `Unit {0}` (found): expected type `Alike {0} {R = ℕ} ℕ_setting p q`";
     assert!(Reflection::Ring.refused(computed));
     assert!(!Reflection::Ring.refused(&computed.replace("Unit", "ℕ")));
+    let expanded = "expected type `Alike ℕ_setting (norm ℕ_setting (var 0)) q`, but this has type `Unit {?ℓ0}` — here `?ℓ0` is the level argument {ℓ} of `tt` (introduced at 76:393) — computed as far as it goes, the expected one begins `SidesDiffer {C = ℕ} (term …`";
+    assert!(Reflection::Ring.refused(expanded));
+    for changed in [
+        expanded.replace("SidesDiffer", "Unknown"),
+        expanded.replace("C = ℕ", "C = ℚ"),
+        expanded.replace("Unit", "Pair"),
+        expanded.replace("`tt`", "`other`"),
+        expanded.replace("Alike", "Broken"),
+    ] {
+        assert!(!Reflection::Ring.refused(&changed));
+    }
     assert!(!Reflection::Nlinarith.refused(msg));
     for invalid in [
         msg.replace("SidesDiffer", "Alike"),

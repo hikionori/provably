@@ -129,7 +129,9 @@ count budget, the ordinary translation remains available.
 Only a documented search miss, bound or unsupported tactic class counts
 as an ordinary refusal for `NoProofFound` and `TacticRefused`. The pinned
 ring decision procedure can display its mismatch as `SidesDiffer` directly
-or after computing `Alike`. In either form the generated proof must be
+or after computing `Alike`. Large normal forms show only the beginning
+of the computed type, as in the [nested loop regression](../cli/tests/audit/area_nested.rs).
+In every form the generated proof must be
 using ring and the diagnostic must reject its final unit witness. An
 unexpected mismatch is still an error.
 
