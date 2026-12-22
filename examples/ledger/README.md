@@ -42,3 +42,36 @@ python3 -I scripts/test-ledger.py
 The script uses a temporary copy and the Z3 backend. It records the current specifications, changes the withdrawal to return the original balance, checks that the caller is blocked and replays the faulty function against the compiled Cargo library. The generated Rust test fails. The script then removes a postcondition. The weaker withdrawal now verifies locally, but the [contract guard](../../docs/INTEGRATIONS.md) detects the changed specification. Finally, restoring the original implementation and contract makes the regression and the complete guard pass.
 
 This is a local demonstration of the mechanism. A real project needs a separately reviewed baseline, protected verification tools and CI rules that the implementer cannot replace. The guard intentionally checks the selected backend and Cargo configuration too.
+
+## 5. Recheck the settlement proof and its target
+
+Run these commands from the repository root. Choose an empty output path.
+Both packages must be selected because settlement calls the other library.
+
+```sh
+manifest=examples/ledger/Cargo.toml
+proof="$(mktemp -d)/settle"
+cargo provably check --workspace --locked --manifest-path "$manifest" --function settle --export "$proof" --format json
+cargo provably recheck "$proof"
+cargo provably check --workspace --locked --manifest-path "$manifest" --function settle --against "$proof" --format json
+```
+
+The JSON lists `Account::settle` with semantic level L4 and evidence level
+L5. The `payments` library's `withdraw` has a separate L3 report.
+`recheck` validates the stored formulas. The last command recompiles,
+revalidates the dependency and checks that these are still the formulas
+for the selected program.
+
+On an x86-64 Linux host with the i686 standard library installed, try a
+different compiler target.
+
+```sh
+rustup target add i686-unknown-linux-gnu --toolchain nightly-2026-08-15
+cargo provably check --workspace --locked --manifest-path "$manifest" --function settle --target i686-unknown-linux-gnu
+cargo provably check --workspace --locked --manifest-path "$manifest" --function settle --target i686-unknown-linux-gnu --against "$proof"
+```
+
+The fresh 32-bit proof succeeds. The last command must exit 2 with a
+binding mismatch. An accepted proof from the original 64-bit compilation
+cannot stand in for a new check, even though this function uses fixed-width
+amounts and both fresh checks succeed.

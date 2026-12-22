@@ -1,0 +1,149 @@
+{
+  "function": "withdraw",
+  "backend": "antt",
+  "verifier_sha256": "fea89ca774e8a81c1a4febd2cf88a66f7c627ede120d4f37d66488c89bb0b02a",
+  "source_sha256": "0de2fc9454cf0fe365bdcc28f35897daa5b205cce3b8411e2bbeececbd366245",
+  "selected": "withdraw",
+  "functions": {
+    "withdraw": {
+      "obligations": 4,
+      "dependencies": [],
+      "source_sha256": "0de2fc9454cf0fe365bdcc28f35897daa5b205cce3b8411e2bbeececbd366245"
+    }
+  },
+  "targets": [
+    {
+      "target": "/workspace/provably/samples/valid.rs",
+      "target_triple": "x86_64-unknown-linux-gnu",
+      "features": [],
+      "pointer_width": 64
+    }
+  ],
+  "runs": 21,
+  "warmup": {
+    "wall_us": 352031.657,
+    "frontend_us": 26465,
+    "verification_us": 323262
+  },
+  "summary": {
+    "wall_us": {
+      "median": 390153.956,
+      "p95": 500165.095
+    },
+    "frontend_us": {
+      "median": 26443,
+      "p95": 49942
+    },
+    "verification_us": {
+      "median": 341303,
+      "p95": 468747
+    }
+  },
+  "samples": [
+    {
+      "wall_us": 416070.582,
+      "frontend_us": 26454,
+      "verification_us": 387318
+    },
+    {
+      "wall_us": 372464.058,
+      "frontend_us": 38503,
+      "verification_us": 331825
+    },
+    {
+      "wall_us": 659461.79,
+      "frontend_us": 23646,
+      "verification_us": 632288
+    },
+    {
+      "wall_us": 390153.956,
+      "frontend_us": 45181,
+      "verification_us": 341303
+    },
+    {
+      "wall_us": 365394.1,
+      "frontend_us": 36960,
+      "verification_us": 325162
+    },
+    {
+      "wall_us": 322827.134,
+      "frontend_us": 23216,
+      "verification_us": 297569
+    },
+    {
+      "wall_us": 367408.718,
+      "frontend_us": 26493,
+      "verification_us": 339006
+    },
+    {
+      "wall_us": 415686.723,
+      "frontend_us": 26443,
+      "verification_us": 381575
+    },
+    {
+      "wall_us": 397171.392,
+      "frontend_us": 56858,
+      "verification_us": 335073
+    },
+    {
+      "wall_us": 395179.502,
+      "frontend_us": 26255,
+      "verification_us": 367036
+    },
+    {
+      "wall_us": 315647.302,
+      "frontend_us": 22985,
+      "verification_us": 290276
+    },
+    {
+      "wall_us": 321112.658,
+      "frontend_us": 22906,
+      "verification_us": 296151
+    },
+    {
+      "wall_us": 370052.955,
+      "frontend_us": 23160,
+      "verification_us": 344812
+    },
+    {
+      "wall_us": 437008.338,
+      "frontend_us": 26558,
+      "verification_us": 404325
+    },
+    {
+      "wall_us": 433511.696,
+      "frontend_us": 43938,
+      "verification_us": 385429
+    },
+    {
+      "wall_us": 417175.879,
+      "frontend_us": 29409,
+      "verification_us": 385351
+    },
+    {
+      "wall_us": 355632.761,
+      "frontend_us": 23848,
+      "verification_us": 329917
+    },
+    {
+      "wall_us": 346945.463,
+      "frontend_us": 23037,
+      "verification_us": 321763
+    },
+    {
+      "wall_us": 500165.095,
+      "frontend_us": 26380,
+      "verification_us": 468747
+    },
+    {
+      "wall_us": 433294.64,
+      "frontend_us": 49942,
+      "verification_us": 377365
+    },
+    {
+      "wall_us": 308714.29,
+      "frontend_us": 26437,
+      "verification_us": 280049
+    }
+  ]
+}

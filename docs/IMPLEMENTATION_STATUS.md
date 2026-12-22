@@ -1,49 +1,119 @@
-# Implementation status and handoff
+# Implementation status and continuation
+
+Last local verification on 2026-12-22. Work is on `feat/antt-verifier` in
+[draft PR #1](https://github.com/hikionori/provably/pull/1). No merge, public
+release or registry publication is part of this work. The version in the Cargo
+manifests is a development identifier. Each row below states the scope that
+has evidence today. No row establishes complete support for Rust.
+
+## Milestone matrix
+
+| Gate | State | Implemented and exercised | Open work or restriction |
+| --- | --- | --- | --- |
+| v0.1 Core | Working restricted subset | Typed compiler capture and mathematical IR, contracts, path-sensitive execution, assertions, explicit assumptions, comparisons, branches, matches, early returns, checked signed and unsigned arithmetic through 128 bits, pointer widths, casts, feasibility, six statuses, spans and replay | Pinned compiler and limited operators. Nonconstant shifts require 8- or 16-bit operands. No general bitwise masks, floating point or arbitrary macros in standalone mode. Replay needs a scalar result. |
+| v0.2 Calls | Working restricted subset | Compiler-resolved dependency graph, fresh results and mutable poststates, precondition checks, summary substitution, transitive failure blocking, conditional self-recursion and cache invalidation | No mutual recursion, arbitrary unverified libraries or dynamic dispatch. Cross-crate summaries require a matching selected library and an eligible public interface. |
+| v0.3 Cargo | Working on tested host | Cargo subcommand, doctor, explain, clean, metadata and unit selection, packages, modules, libraries, binaries, features, cfg, target selection, limits, parallelism, private Z3 cache and versioned local installation | Linux x86-64 host tested, plus i686 capture. No published crates. Check each configuration separately. No general host support, shared proof cache or verification of every dependency on crates.io. |
+| v0.4 State | Working restricted subset | Structs, tuples, enums, constructors, methods, typed fields, mutation, derived invariants on active payloads, snapshots, frames and Option/Result | Finite layouts. Invariants apply at specified boundaries. An external caller must supply valid inputs. Arbitrary heap and recursive data are outside the model. |
+| v0.5 Ownership | Partial | Shared and exclusive loans, fixed places, field and indexed reborrows, moves, partial moves, disjoint updates, selected standard owner drops | Rust supplies lifetime and borrow evidence. No escaping or nested loans, identity observation, unsafe code, interior mutation, general destructors, unwinding or independent lifetime verification. |
+| v0.6 Induction and collections | Partial | Natural, nested and sequential loops, integer ranges including inclusive ends, break and continue, inferred candidates, supplied invariants, descent, modular calls over stable lenders, direct recursion, finite quantifiers, guard-checked sequence observations, restricted arrays, slices, Vec, Box, String, Option, Result, Boolean-key maps and sets | No claim from bounded unrolling. No mutual recursion, recursion mixed with loops, arbitrary iterators, unbounded quantification, general allocation, arbitrary-key maps or unrestricted indexing into dynamic collections. |
+| v0.7 Abstraction | Partial | Compiler-observed concrete type and const instances, bounds and associated types, static local trait implementations, inherited guarantees, proof obligations for extra requirements, pure logical calls and composition | No parametric theorem, trait objects, general defaults, arbitrary external traits or guarantee for unseen instantiations. |
+| v0.8 Proofs | Working restricted subset | Default AnTT search and core recheck, simp, omega, grind, limited checked ring and inequality reflection, explicit Z3 mode, entry consistency, ghosts, hints, lemmas, proof export, formula recheck and fresh source comparison | Search is incomplete. SMT proofs have no reconstruction into AnTT. In-process submission and plugin APIs were investigated. The verified path uses upstream executables. Export covers one subject with separate dependency verification. |
+| v0.9 Workflow | Working integrations, partial stabilization | Human, JSON v1 and SARIF, coverage, open goals and diagnostic codes, GitHub workflow, local VSIX, stdio LSP and MCP, Codex and Claude skills, guarded specification comparisons, replay-derived tests and checked proof or invariant proposals | Experimental protocols and packaging. Guard integrity requires an independently protected baseline and verifier. No automatic approval of generated specifications. Hosted CI has no passing run claimed here. |
+| v1.0 Reliability | **Open** | Semantic and trust documentation, compiler and backend pins, checked installer, executable examples, property, differential, mutation and adversarial suites, benchmarks and a migration guide | Needs compatibility commitments, independent review of semantic correspondence, broader platform and project validation, clean hosted CI and the remaining [release gates](RELEASE_READINESS.md). |
+
+## How to interpret a result
+
+Check the function and concrete instance, the active target and features,
+coverage omissions, backend, assumptions, required invariants, dependencies
+and the reported level. An SMT result cannot serve as a kernel certificate.
+A candidate alone never establishes a Rust failure. Runtime checking applies
+only to calls actually executed. See [semantics](VERIFICATION_MODEL.md),
+[trust](TRUST_MODEL.md), [compiler limits](FRONTEND.md),
+[ownership](OWNERSHIP.md), [induction](INDUCTION.md), [collections](COLLECTIONS.md)
+and [replay](REPLAY.md).
+
+The [architecture](ARCHITECTURE.md) separates the pinned adapter, compiler
+capture, verification problem and proof adapters. [Decisions](DECISIONS.md)
+records the alternatives and rationale. In particular, unsupported aliasing
+cannot be replaced by assumed independence. Loop calls with mutable
+arguments invalidate all stable mutable input referents at each enclosing
+induction cut. A dynamic sequence keeps its actual machine length. An access
+requires separate proof of representation within the 16-element prefix.
+
+## Local evidence
+
+The final implementation changes to Rust are at `4d36f6e`. A trailing space
+in one raw test fixture was removed at `47500fa` and both profiles reran its
+four cases. The primary full matrix used the pinned nightly on Linux
+x86-64, a four-CPU quota, the v9 compiler adapter, Z3 4.15.4 and AnTT
+`3237c1496bb7566637d2bacf51c67d8c984d4e56`. All counts below are local.
+Do not add the ordinary test counts to the inclusive test counts.
+
+| Run | Result |
+| --- | --- |
+| Workspace build, rustfmt and Clippy with warnings denied | Passed. Both debug and release binaries built with lockfiles. |
+| Workspace tests in debug and release | 102 passed in each profile, with 136 gated tests excluded. |
+| Workspace tests including ignored cases | **238 passed in each profile**, zero failed or ignored. Includes real AnTT, antt-core and Z3 runs. |
+| Separate adapter workspace | Formatting, Clippy and 24 tests per profile passed, including i686. |
+| All standalone demonstrations | Both engines checked 35 files with 988 obligations each. Each reported 221 proved functions and two reproduced violations. |
+| Compiled differential corpus | 42 originals and 84 mutations, including 39 panics and 45 incorrect returns. No known false successes in the corpus. |
+| Ledger tutorial | Four ordinary Rust tests passed with all features. Both static backends proved 30 obligations across six functions and two packages. The repair exercise checks failure propagation, compiled replay and specification weakening. |
+| Installer and tools | Offline staging and reinstall, refusal of collisions and tampering, external consumer, mutation and a real doctor proof passed. The clean Cargo home test reused an installed Rust nightly. |
+| Integration tools | 42 Python bridge tests, 3 live JSON Schema tests and 4 Node tests passed. Two local VSIX builds matched. An earlier local VS Code smoke used the same extension before structured replay was added. |
+| Target-bound evidence | Export, standalone core recheck and fresh comparison passed for ledger settlement. An independent i686 proof passed. Reusing the 64-bit bundle on i686 was blocked. |
+| Uncached performance | Over 21 installed checks, median wall time was 763 ms with AnTT and 243 ms with Z3. The installed AnTT p95 was 1,167 ms. See [raw samples](benchmarks). |
+
+The [validation guide](VALIDATION.md) documents case counting, measured timings
+and reproduction. The [Cargo measurements](CARGO.md#external-consumer-measurement)
+separate consumer compilation from proof latency. The
+[adversarial review](ADVERSARIAL_REVIEW.md) lists discovered wrong successes,
+fixes and specific regression files. It was an internal engineering review.
+No independent external audit has taken place.
+
+The first hosted workflow was canceled by the repository owner during AnTT
+installation. Draft updates skip the job. The workflow is configured for a
+ready pull request or manual dispatch. No hosted run was restarted as part of
+this work.
 
 ## Baseline at 2ab8076
 
-PR #1 is a draft for feat/antt-verifier. The repository contained two marker macros, a command for a single file of homogeneous u8/u16/u32/u64 functions, a checked add/subtract and comparison interpreter over textual MIR, and a subprocess proof checker. No project verification, signed support, calls, concrete witness replay, aggregate reasoning, editor integration or versioned proof format was present.
+The original experiment had two marker macros and a single-file checker for
+homogeneous u8/u16/u32/u64 arithmetic. It compiled functions separately and
+interpreted textual MIR with regular expressions. It could prove duplicate
+definitions and impossible requirements such as a byte equal to 256. The old
+implementation remains a test-only regression reference.
 
-On Linux x86-64 with four virtual CPU cores and nightly-2026-08-15, the locked debug build took 17.62 s. Formatting, Clippy with warnings denied, and debug and release tests passed (two ordinary tests, two gated by AnTT). Release test build took 42.85 s. The exhaustive test compares a hand-written implementation to Rust saturating subtraction, not the translator's predictions.
+The locked debug build took 17.62 s. The release test build took 42.85 s.
+The initial AnTT build took 6 min 22 s. All four original tests passed with
+ignored tests enabled in 2.48 s. Single release CLI measurements including
+rustc were 1.296 s for four valid samples with 11 obligations and 0.753 s for
+two invalid samples. The original exhaustive check compared handwritten
+saturating subtraction with Rust. The current [compiled oracle](../cli/tests/corpus.rs)
+independently executes the checked functions and their mutations.
 
-Known issues at baseline include compiling functions separately, trusting a regex translation of compiler output, checking only the final goal by name, not checking precondition consistency and reporting unconfirmed tactic diagnostics. The original experiment has no soundness certification.
+## Next work in order
 
-## Work sequence
-
-1. Replace the proof generator's string interface with typed expressions. Bind contract collection to the compiler's selected functions and reject empty selections.
-2. Check input consistency, machine arithmetic, all path exits and dependencies. Exercise mutations, replay concrete failures and compare both backends.
-3. Add Cargo target discovery, ownership and data models, proof export and structured integrations. Reconcile each experimental feature with the gates in ROADMAP.md.
-4. Revisit loops, generic instantiation, collections, tool compatibility and reproducible benchmarks. Do not infer completeness from test count.
-
-Open questions include how to preserve source identity across macro expansions, which standard library implementations can have validated summaries, and how to reduce repeated proof checking without trusting stale results.
-
-The initial AnTT build took 6m22s. After linking completed, all four original tests passed with --include-ignored in 2.48s. Single release CLI measurements including rustc were 1.296s for the four valid samples (11 obligations) and 0.753s for the two invalid samples (exit 1). These are one-run baselines, not statistical estimates.
-
-## First integrated checkpoint
-
-The CLI now selects the compiler adapter by default. The text interpreter is isolated in cli/tests/legacy.rs. Signed and unsigned checked arithmetic through 64 bits, target-sized integers, casts, scalar match, direct modular calls, finite products and nonescaping loans feed typed formulas. Both AnTT and Z3 verified samples/valid.rs and samples/induction.rs. The latter demonstrates inferred and supplied loop invariants, decreases, a lowered integer range and direct recursion. Calls wait for all dependencies. Candidate inputs are distinguished from failures replayed against compiled standalone Rust.
-
-Both real backends agreed with compiled Rust on the 42-function corpus and 84 mutants (39 panics and 45 wrong returns). The induction tests rejected changes to invariants, increments, descent and the range bound. Debug workspace tests and Clippy passed. On this host, 15 release runs of withdraw after warmup with caching disabled measured median proof times of 335 ms (AnTT with core) and 13 ms (Z3), with about 26 ms frontend time. Timing depends on concurrent load. This checkpoint still needs a full integrated release and ignored suite.
-
-The remaining gates include generic and trait instantiation, richer collection models, validated proof workflows and stabilization. The current induction rule admits one natural loop with no opaque mutation, excludes nested loops and handles only direct self-recursion with a proved decreasing measure. Mathematical termination excludes stack and allocator exhaustion.
-
-## Wider inputs, induction and review checkpoint
-
-- Both backends passed the 128-bit arithmetic, cast and replay fixtures, the proof helper examples and the earlier differential corpus. The first integrated debug run with ignored tests enabled passed 91 tests before the latest additions.
-- Compiler expansion identity and explicit token grouping corrected two contract transport bugs. The second [adversarial review](ADVERSARIAL_REVIEW.md) includes the previously successful wrong implementation and its correct counterpart. All five contract transport and sequence regression groups passed.
-- A fresh AnTT export can now be compared with a selected compiler capture using --against. The stored problem alone is not evidence for a modified program. JSON and SARIF reports include target coverage.
-- The first remote workflow was canceled by the repository owner while installing AnTT. No hosted CI pass is claimed. Verification runs locally. The workflow skips draft PRs and can run on readiness or manual dispatch.
-
-Next verify generic and trait dispatch, extend the library models, rerun the full test matrix and update this checkpoint. Open issues include the scope of unverified generic instantiations, prefix-limited collection access and consistency of target-specific replay.
-
-## Cross-target and specification checkpoint
-
-The compiler adapter now associates eligible workspace calls with the exact imported Cargo metadata file, definition path hash, crate hash, target and scalar signature. Calls to other packages without a matching selected library stay blocked. Seven Cargo tests passed, including two aliases with the same library name, upstream mutations, a transitive AnTT artifact and opt-in replay. Cache tests hold the executable stable across repeated invocations because its digest is part of the cache key.
-
-Concrete generic functions and local static trait implementations are checked at observed instantiations. Unresolved dispatch and uninstantiated declarations receive no universal claim. The generic selector tests include an ambiguous type stem and a single explicit instance. Inherited preconditions are used at entry and implementation-specific extra requirements are proof obligations.
-
-Partial contract operations require independent definedness proofs. The positive, malformed and unguarded division and unwrap cases passed on both backends. Assertions in specifications, loop measures and invariants can no longer rely on the default value of an undefined quotient. A concrete replay must have defined postconditions. The optional Z3 output for generated regression tests requires a unique permitted value in the machine domain.
-
-Direct drops and transfers of supported scalar Box, Vec and String owners, mutable slice writes and read-only finite Boolean-key maps have [specific models](COLLECTIONS.md). General destructors, escaping loans and arbitrary dynamic container indices remain outside this subset. A real Unicode and CRLF regression checks that diagnostic ranges point into the original source.
-
-A local [installer](INSTALL.md) and [editor integration](INTEGRATIONS.md) are available. The installed verifier and its bundled tools passed an offline project test. No crates or releases have been published.
+1. Reproduce [validation](VALIDATION.md) from a fresh checkout with the current
+   pins. Review the updated [migration guide](MIGRATION.md) and protect the
+   approved baseline and workflow independently before relying on the CI guard.
+2. Compare the v9 capture against another extractor on a small reviewed corpus.
+   Start with move paths, static trait resolution, generated cfg branches and
+   range endpoints. The Charon comparison so far was a source review. Isolate
+   the newer required nightly when running a head-to-head experiment.
+3. Add an explicit region-ending and lender-identity representation to the
+   compiler exchange before supporting returned loans. Start with a single
+   projected field. Test rebinding, parent invariant restoration, overlapping
+   index rejection and a failed callee. Keep current rejections until then.
+4. Extend library coverage one operation at a time. Specify allocation and
+   capacity obligations before adding growth, define iterator state before
+   slice iteration and compare all small inputs to the pinned standard library.
+   Investigate abstract sequence reasoning beyond the finite prefix.
+5. Evaluate a parametric trait interface with explicit applicability and
+   subtyping rules. Separate observed instances from universally quantified
+   theorems in coverage and artifacts.
+6. Revisit an in-process AnTT worker only if the embedding interface can emit
+   the same recheckable evidence. Review native arithmetic and dependency
+   checking at each upstream upgrade. Compare fresh results and cache hits.
+7. Review the CLI, diagnostics schema, lock and artifact compatibility policy
+   and run the [release checklist](RELEASE_READINESS.md). No item above
+   implicitly authorizes a merge or publication.

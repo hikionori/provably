@@ -147,6 +147,8 @@ the CLI's timing instrumentation. The executable and input digests identify
 the measured artifacts. Always report the host, tool versions and selected
 backend alongside timings. No timing forms a correctness guarantee.
 
+### Earlier development baseline
+
 Measured on x86-64 Linux with four virtual cores, nightly-2026-08-15, Z3
 4.15.4 and AnTT at `3237c1496bb7`. These single-function runs used one warm-up
 and 15 measured checks each on `samples/valid.rs` selecting `withdraw`.
@@ -157,3 +159,48 @@ are median / p95. With a small sample the nearest-rank p95 is the maximum.
 | --- | ---: | ---: | ---: |
 | Z3 | 26.29 / 31.65 | 13.04 / 16.24 | 41.29 / 46.61 |
 | AnTT with feasibility and core recheck | 26.40 / 41.66 | 335.20 / 623.42 | 364.06 / 652.27 |
+
+### Integrated measurements at 47500fa
+
+These [raw reports](benchmarks) record release verifier digest
+`fea89ca774e8a8` and, for the installed runs, bundle `ba65cddc2e45bd`.
+The x86-64 Linux host had a shared four-CPU quota and 16 GiB of memory.
+The compiler was nightly-2026-08-15, the solver was Z3 4.15.4 and AnTT
+was pinned to `3237c1496bb7`. Each run selects `withdraw` and its four
+obligations with the proof cache disabled. Each series has a separate
+warm-up followed by 21 measured calls. Times are milliseconds, median / p95.
+The p95 is the 20th sorted measurement. Each column is summarized separately.
+
+| Invocation and raw data | Frontend | Verification | Wall | Calls under one second |
+| --- | ---: | ---: | ---: | ---: |
+| [Standalone Z3](benchmarks/standalone-z3.json) | 29.8 / 60.7 | 13.8 / 34.4 | 47.9 / 93.5 | 21 of 21 |
+| [Standalone AnTT and core](benchmarks/standalone-antt.json) | 26.4 / 49.9 | 341.3 / 468.7 | 390.2 / 500.2 | 21 of 21 |
+| [Installed Cargo Z3](benchmarks/installed-z3.json) | 223.9 / 621.5 | 16.4 / 35.6 | 242.9 / 649.3 | 21 of 21 |
+| [Installed Cargo AnTT and core](benchmarks/installed-antt.json) | 341.1 / 612.7 | 377.4 / 806.4 | 763.4 / 1166.5 | 16 of 21 |
+
+The standalone command used the release binary in the checkout. The
+installed binary checked the independent library from [the installation
+example](INSTALL.md#use-it-in-a-project). Both binaries had the same digest.
+The first Cargo invocation used Z3 and took 3.81 seconds including dependency
+compilation. The initial AnTT call reused compiled dependencies and took
+0.76 seconds. Installation and these warm-ups are excluded from the table.
+The sub-second goal holds at the median here. The installed AnTT path
+exceeded one second five times. The next performance investigation should
+profile Cargo discovery, bundle validation and proof startup separately.
+
+To reproduce, create the external `account` library as documented, set
+`installed` to the absolute path of the installed binary and `account` to
+the absolute Cargo manifest path. Run from the checkout after bootstrapping.
+
+```sh
+for backend in z3 antt; do
+    CARGO_NET_OFFLINE=true python3 -I scripts/bench.py --binary "$installed" \
+        --manifest-path "$account" --function withdraw --backend "$backend" --runs 21
+    CARGO_NET_OFFLINE=true python3 -I scripts/bench.py \
+        --binary "$PWD/target/release/cargo-provably" --backend "$backend" --runs 21
+done
+```
+
+Review lockfile and source hashes before comparing measurements. The
+standalone source path in the raw data identifies the original checkout.
+Local paths and compiler-generated metadata can vary.
