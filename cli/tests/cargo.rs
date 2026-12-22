@@ -46,6 +46,7 @@ resolver = "3"
 [workspace.metadata.provably]
 jobs = 2
 max-steps = 256
+timeout-ms = 120000
 "#,
         );
         for pkg in ["ledger", "client"] {
@@ -305,4 +306,90 @@ pub fn selected_64(x: usize) -> usize { x }
     assert!(candidate("::upper") > i128::from(u32::MAX));
     assert!(candidate("::lower") < i128::from(i32::MIN));
     assert!(ws.check(&narrow, true).iter().all(|r| r["cached"] == true));
+
+    fs::write(
+        ws.root.join("ledger/src/lib.rs"),
+        "#[provably::ensures(result == x)] pub fn wrong(x: u8) -> u8 { 0 }",
+    )
+    .unwrap();
+    let replay = ws.check(&["--target", "i686-unknown-linux-gnu", "--replay"], false);
+    assert_eq!(replay[0]["status"], "Unknown", "{replay:?}");
+    assert!(replay[0]["replay"].is_null());
+    assert!(
+        replay[0]["message"]
+            .as_str()
+            .unwrap()
+            .contains("host target"),
+        "{replay:?}"
+    );
+}
+
+#[test]
+#[ignore = "requires the pinned driver, Z3 and native Rust linking"]
+fn replay_confirms_only_matching_public_host_libraries() {
+    let ws = Workspace::new();
+    let source = ws.root.join("ledger/src/bank.rs");
+    let changed = BANK.replace("balance - amount", "0");
+    fs::write(&source, &changed).unwrap();
+    let candidate = ws.check(&["--function", "withdraw"], false);
+    assert_eq!(candidate[0]["status"], "Unknown");
+    assert!(candidate[0]["replay"].is_null());
+    let actual = ws.check(
+        &["--workspace", "--replay", "--function", "withdraw"],
+        false,
+    );
+    assert_eq!(actual[0]["status"], "Disproven", "{actual:?}");
+    assert_eq!(actual[0]["replay"]["outcome"], "value");
+    assert_eq!(actual[0]["replay"]["value"], "0u64");
+    assert_eq!(
+        actual[0]["replay"]["arguments"].as_array().unwrap().len(),
+        2
+    );
+
+    fs::write(
+        &source,
+        "#[provably::ensures(result > x)] pub fn increment(x:u8)->u8 { x + 1 }",
+    )
+    .unwrap();
+    let overflow = ws.check(&["--function", "increment", "--replay"], false);
+    assert_eq!(overflow[0]["status"], "Disproven", "{overflow:?}");
+    assert_eq!(overflow[0]["replay"]["outcome"], "panic");
+    assert_eq!(overflow[0]["replay"]["arguments"][0], "255u8");
+
+    fs::write(&source, changed.replace("pub fn withdraw", "fn withdraw")).unwrap();
+    let private = ws.check(&["--function", "withdraw", "--replay"], false);
+    assert_eq!(private[0]["status"], "Unknown", "{private:?}");
+    assert!(private[0]["replay"].is_null());
+
+    // Neither a build script nor an alternate feature configuration should
+    // be able to supply a different implementation as replay evidence.
+    fs::write(
+        ws.root.join("ledger/build.rs"),
+        r#"fn main() {
+        if std::env::var_os("PROVABLY_REPLAY_FUNCTION").is_some() {
+            println!("cargo:rustc-cfg=changed");
+        }
+    }"#,
+    )
+    .unwrap();
+    fs::write(
+        &source,
+        r#"#[provably::ensures(result == x)]
+pub fn mismatch(x:u8) -> u8 {
+    #[cfg(changed)] { 1 }
+    #[cfg(not(changed))] { 0 }
+}
+"#,
+    )
+    .unwrap();
+    let mismatch = ws.check(&["--function", "mismatch", "--replay"], false);
+    assert_eq!(mismatch[0]["status"], "Unknown", "{mismatch:?}");
+    assert!(
+        mismatch[0]["message"]
+            .as_str()
+            .unwrap()
+            .contains("differs from checked program"),
+        "{mismatch:?}"
+    );
+    assert!(mismatch[0]["replay"].is_null());
 }

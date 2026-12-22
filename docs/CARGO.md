@@ -17,7 +17,7 @@ cargo provably check --all-features --target x86_64-unknown-linux-gnu
 
 * Cargo resolves the workspace and selects the active library and binary targets in its development check profile. Running at a virtual workspace root uses Cargo's default members. Running inside a member selects that member. `--workspace` selects all members. `--package NAME` selects one exact workspace package.
 * `--lib` and `--bin NAME` restrict the selected targets. An implicit check follows Cargo's `required-features` rules. Naming a disabled binary directly fails. Missing packages, targets and empty selections are errors.
-* Cargo unifies dependency features across the whole selection. For example, `--features ledger/validation` selects a particular package's feature. A workspace check can activate more features than a single-member check. Separate configurations require separate runs. The requested Rust target must already be installed.
+* Cargo unifies dependency features across the whole selection. For example, `--features ledger/validation` selects a particular package's feature. A workspace check can activate more features than a single-member check. Separate configurations require separate runs. Use a built-in target triple of the pinned compiler with its standard library installed. The wrapper records the effective target. A mismatch with an explicit `--target` is an error. Custom target JSON files are unsupported.
 * Without `--function`, every selected target must have an annotated function. Use a unique short name, a module path such as `bank::withdraw`, or a complete identifier such as `ledger::lib::ledger::bank::withdraw`. An ambiguous or missing name is an error. Dependencies of the selected function still have to verify.
 * Normal module resolution applies, including external modules, nested modules, conditional compilation and generated Rust. Test harnesses, examples, benchmarks, build scripts and dependency crates outside the selection are outside this verification scope. Rust checks dependencies needed for compilation.
 * A compiler capture describes a target. A verifier verdict concerns only the selected functions and the explicitly supported operations in those functions. Compiling a dependency, a macro or an ordinary helper does not establish any contract.
@@ -37,11 +37,23 @@ All values must be positive integers and `jobs` must be at most 64. Unknown sett
 
 ## Why a fresh compiler capture matters
 
-The CLI obtains package identities and metadata via `cargo metadata --no-deps` and active target roots via the pinned nightly's `cargo check -Zunstable-options --unit-graph`. One Cargo check then compiles the selection with a workspace compiler wrapper. The wrapper registers a fresh `PROVABLY_OUTPUT` directory with rustc's environment dependency tracking. This forces the next capture while keeping Cargo artifact names stable and preserving user-visible `cfg` selection. The variable is reserved for the driver. Arithmetic checks are enabled, MIR optimization is minimized and the driver checks the effective compiler settings. Cargo retains dependency build products and uses checksum freshness.
+The CLI obtains package identities and metadata via `cargo metadata --no-deps` and active target roots via the pinned nightly's `cargo check -Zunstable-options --unit-graph`. One Cargo check then compiles the selection with a workspace compiler wrapper. The wrapper registers a fresh `PROVABLY_OUTPUT` directory with rustc's environment dependency tracking. This forces the next capture while keeping Cargo artifact names stable and preserving user-visible `cfg` selection. The driver reserves `PROVABLY_OUTPUT` and `PROVABLY_REPLAY_FUNCTION`. Do not read them in application code. Arithmetic checks are enabled, MIR optimization is minimized and the driver checks the effective compiler settings. Cargo retains dependency build products and uses checksum freshness.
 
 Every root must have matching compilation evidence including package, manifest, name, kind, source and active features. The wrapper writes fresh, versioned MIR in a private temporary directory. The CLI validates the crate name and canonical source path. Stale artifacts, absent captures and ambiguous matches cannot establish success. Project verification never falls back to independently compiling an extracted function.
 
 Use trusted workspaces and tools. Cargo can execute build scripts and procedural macros with the invoking user's privileges. Keep sources, tools and build configuration fixed during a run. The compiler adapter and Cargo unit graph are tied to the pinned nightly. An incompatible compiler, package profile override or unsupported target can produce an explicit tool error. The verified profile can differ from a release build, especially for `cfg(debug_assertions)`, `cfg(overflow_checks)`, target options or feature selection.
+
+## Confirming a counterexample
+
+A model for a failed obligation can be a spurious counterexample, especially when the obligation uses a callee summary. The default Cargo command leaves these candidates `Unknown`. In a trusted project, opt in to compiling and **executing user code** with these arguments.
+
+```sh
+cargo provably check --workspace --function bank::withdraw --backend z3 --replay
+```
+
+The CLI supports direct calls to public free functions in public modules of a Rust library (`lib` or `rlib`) compiled for the x86-64 Linux host. Inputs and the return value must be integers or booleans. The CLI selects the library's active features, requests a locked offline build in a fresh directory and captures the MIR used for code generation. It checks the target and artifact identity, requires the same complete compiler capture as the original check, then links that library into a separate harness. The harness runs with the invoking user's privileges. Build scripts, native code and dependencies are in the trust boundary. There is no execution sandbox.
+
+A confirmed failing return or panic under feasible entry conditions can establish `Disproven` for that input. If the codegen capture differs, compilation fails, the target is ineligible, or the input fails to reproduce the violation, a candidate alone still leaves the outcome `Unknown`. Cross-compilation, binary targets, private functions, associated functions and complex arguments cannot be replayed this way. A fresh build can take seconds and uses the configured timeout. A successful proof or cache hit needs no replay. Standalone source checking has separate defaults and accepts `--no-replay` to disable execution.
 
 ## Incremental Z3 checks
 
@@ -62,4 +74,4 @@ cargo test --locked -p cargo-provably --bin cargo-provably -- project:: --includ
 cargo test --locked -p cargo-provably --test cargo -- --include-ignored
 ```
 
-No 32-bit linker is needed. The cross-target regression checks signed and unsigned pointer-width limits under i686, verifies that x86-64 has violating inputs, and repeats i686 to check cache isolation. The other tests exercise real Cargo dispatch, module edits, feature selection, dependent calls, stale captures, failed proofs and cleanup. Summaries currently resolve within a crate. A workspace check does not itself authorize trusting a cross-crate call.
+No 32-bit linker is needed. The cross-target regression checks signed and unsigned pointer-width limits under i686, verifies that x86-64 has violating inputs, repeats i686 to check cache isolation and rejects replay on the host of a cross-target witness. The other tests exercise real Cargo dispatch, module edits, feature selection, dependent calls, stale captures, failed proofs and cleanup. Summaries currently resolve within a crate. A workspace check does not itself authorize trusting a cross-crate call.
