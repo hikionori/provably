@@ -33,7 +33,11 @@ jobs:
         run: |
           file=integrations/valid.contracts.json
           if [[ "$BASE" == 7f014072b1ab63a1d0e802ea15c9efbab5255d32 ]]; then
-            echo "::warning::First installation on the original empty repository. Review the candidate baseline independently."
+            echo "::warning::Initial baseline. Review the protected workflow and contracts independently and require code owner approval."
+            # Main had no lock when the verifier was introduced. Do not let a
+            # simultaneous source and lock edit silently reset the contract.
+            digest=833ceea60ea3a6a30475fd0aff161dbfe8ba0c866a2295cb3728c47707d94954
+            printf '%s  %s\n' "$digest" "$file" | sha256sum --check --strict
             BASE="$GITHUB_SHA"
           fi
           git show "$BASE:$file" > "$RUNNER_TEMP/reviewed.json"
