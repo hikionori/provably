@@ -223,6 +223,68 @@ impl Encoding<'_> {
     }
 }
 
+// A selector in a small proven range can be analyzed exhaustively. This
+// avoids products of an arbitrary value and a nested symbolic branch flag.
+// Only consider top-level premises of this goal and keep the bounds in the
+// conclusion as independent obligations. No range is guessed or truncated.
+fn selector(e: &Expr, upper: &[Option<i128>]) -> Option<(usize, i128)> {
+    let child = |x: &Expr| selector(x, upper);
+    match e {
+        Expr::Ite(c, t, f) => {
+            if let Expr::Binary(Op::Eq | Op::Lt | Op::Le, a, b) = c.as_ref()
+                && let (Expr::Var(i), Expr::Int(_)) | (Expr::Int(_), Expr::Var(i)) =
+                    (a.as_ref(), b.as_ref())
+                && let Some(n) = upper[*i]
+            {
+                return Some((*i, n));
+            }
+            child(c).or_else(|| child(t)).or_else(|| child(f))
+        }
+        Expr::Not(a) => child(a),
+        Expr::Binary(_, a, b) => child(a).or_else(|| child(b)),
+        _ => None,
+    }
+}
+
+fn specialize(e: &Expr, id: usize, value: i128) -> Expr {
+    let child = |x: &Expr| specialize(x, id, value);
+    match e {
+        Expr::Var(i) if *i == id => Expr::Int(value),
+        Expr::Not(a) => child(a).negate(),
+        Expr::Binary(op, a, b) => child(a).binary(*op, child(b)),
+        Expr::Ite(c, t, f) => match child(c) {
+            Expr::Bool(true) => child(t),
+            Expr::Bool(false) => child(f),
+            condition => condition.ite(child(t), child(f)),
+        },
+        other => other.clone(),
+    }
+}
+
+fn conclusion(s: &mut String, env: &Encoding<'_>, facts: &[&Expr], claim: &Expr) -> Result<()> {
+    let mut upper = vec![None; env.vars.len()];
+    for fact in facts {
+        if let Expr::Binary(Op::Lt, a, b) = fact
+            && let (Expr::Var(i), Expr::Int(n @ 1..=16)) = (a.as_ref(), b.as_ref())
+            && env.nonnegative[*i]
+        {
+            upper[*i] = Some(*n);
+        }
+    }
+    if let Some((id, n)) = selector(claim, &upper) {
+        write!(s, "(0 ≤ x{id}) × (x{id} < {n})").unwrap();
+        for k in 0..n {
+            let at = env.predicate(&specialize(claim, id, k))?;
+            write!(s, " × (◌≡◌ {{A = ℕ}} x{id} {k} → {})", at.text()).unwrap();
+            ensure!(s.len() <= MAX_MODULE, "unsupported: AnTT module size limit");
+        }
+        s.push('\n');
+    } else {
+        writeln!(s, "{}", env.predicate(claim)?.text()).unwrap();
+    }
+    Ok(())
+}
+
 fn declaration(s: &mut String, vars: &[(String, Sort)], i: usize, g: &Goal) -> Result<()> {
     let mut facts = Vec::new();
     for fact in &g.facts {
@@ -251,7 +313,7 @@ fn declaration(s: &mut String, vars: &[(String, Sort)], i: usize, g: &Goal) -> R
         write!(s, "({} : ℕ) → ", names.join(" ")).unwrap();
     }
     let mut equality = None;
-    for (j, fact) in facts.into_iter().enumerate() {
+    for (j, fact) in facts.iter().enumerate() {
         let p = env.predicate(fact)?;
         if matches!(p, Proposition::Eq(..)) {
             equality.get_or_insert(j);
@@ -260,7 +322,7 @@ fn declaration(s: &mut String, vars: &[(String, Sort)], i: usize, g: &Goal) -> R
         names.push(format!("h{j}"));
         ensure!(s.len() <= MAX_MODULE, "unsupported: AnTT module size limit");
     }
-    writeln!(s, "{}", env.predicate(&g.claim)?.text()).unwrap();
+    conclusion(s, &env, &facts, &g.claim)?;
     write!(s, "goal{i} {} = first_of (", names.join(" ")).unwrap();
     if let Some(j) = equality {
         write!(s, "simp h{j}, ").unwrap();

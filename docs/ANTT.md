@@ -42,18 +42,44 @@ Each goal has its own universally quantified inputs and hypotheses. All theorem 
 * Compare `a − b` and `c − d` by comparing `a + d` and `c + b`. Addition is componentwise. Negation swaps components. Multiplication distributes with like signs positive. Only the explicit `NatSub` operator truncates a difference at zero.
 * Before division, normalize each pair to `(max(x − n, 0), max(n − x, 0))`. At most one component of a normalized pair is positive. Sum the two same-sign natural quotients for the positive component, and the opposite-sign quotients for the negative component. A divisor component of zero contributes zero. Take remainders of each normalized dividend component by the divisor magnitude. This gives Rust's rounding and remainder sign. Both operators are total in the logic. Rust's panic cases require separate verification conditions.
 * Boolean inputs use zero for false and positive naturals for true. A predicate's distance is zero precisely when true. For non-strict order it is the truncated difference of the operands, for strict order that difference with one added to the left operand, and for equality the sum of both truncated differences. Distances add for conjunction and take the minimum for disjunction. Subtracting a distance from one with truncation gives a zero-or-one indicator for conditional expressions.
-* Each statement uses `first_of` with `omega` and `grind`. If an equality is in scope, the generated proof tries `simp` with that hypothesis first. When any tactic refuses, no partial bundle is certified. The final core recheck passes `--show` for **every** goal. No external solver result substitutes for a failed kernel check.
+* Each statement uses `first_of` with `omega` and `grind`. If an equality is in scope, the generated proof tries `simp` with that hypothesis first. When every candidate tactic refuses a goal, no partial bundle is certified. The final core recheck passes `--show` for **every** goal. No external solver result substitutes for a failed kernel check.
 * Generation rejects expansion beyond 64 KiB per arithmetic term, 4 MiB per generated module, 1,024 variables or 4,096 obligations. The compiler adapter and symbolic executor also have independent bounds. A refusal at any bound cannot yield a proof.
+
+### Exact finite selector splits
+
+Nested array selections can produce products of arbitrary elements and Boolean indicators. For a conditional that compares index `i` with a literal, the encoder can instead use a finite split. It requires both `0 ≤ i` and `i < n` among this goal's top-level conjunctive premises, with a literal `1 ≤ n ≤ 16`. It chooses at most one such selector per goal. Outside these restrictions the ordinary symbolic encoding still applies.
+
+Under premises `F`, a claim `Q(i)` becomes **one** theorem with the original goal number. For `n = 3`, the theorem has this shape, where each `×` requires proofs of both sides.
+
+```text
+F → (0 ≤ i) × (i < 3)
+    × (i ≡ 0 → Q(0))
+    × (i ≡ 1 → Q(1))
+    × (i ≡ 2 → Q(2))
+```
+
+The kernel checks the bounds and every generated case. Every admitted integer index is one of these three values. Provably still trusts the encoder to recognize the premises, enumerate **every** index once, perform capture-free substitution by variable ID and preserve the meaning of each specialized claim. The kernel does not prove this transformation. Tests mutate both endpoint cases and check that a range under a disjunction cannot enable the rule. No program loop is unrolled by this optimization.
 
 ## Stored proofs
 
 An export is for a single verification problem. Use an empty or new directory. `problem.json` is the input including typed variables, assumptions, goals and spans. `Lib.antt` is the readable translation. `core/` contains whole, checked `.oantt` modules. `manifest.json` records the compatible pin, native extension, goal count and checksums. The bundle does not include incremental records.
 
+`proof-dependencies.json` indexes the evidence. Each goal entry has the original position in `problem.json`. Entries for premises and claims are SHA-256 digests of their compact serde JSON expressions. Compare them only with the same variable table, identified by `variables_sha256`. Equal digests identify repeated formulas. They do not establish why the translator was entitled to add a premise. The index lists content hashes of the transitive definitions in each **statement**, the kernel's counts of dependencies including the **body**, and the number of items using native code. The full proof body remains in the checked module. The recheck rebuilds the index from the stored problem and the checker output. The caller must separately track and verify Rust dependencies.
+
 `cargo provably recheck DIR` verifies integrity, regenerates the AnTT source from the stored conditions, runs a fresh check, rechecks both sets of whole modules using the proved kernel and compares the resulting lists of statements and their dependencies. This deliberately requires the installed AnTT tools and library. A checksum alone is insufficient because an unrelated theorem could have the same name. Rechecking proves the **stored implications**. It neither establishes satisfiability of assumptions nor verifies a current Rust program against those implications. Rerun the project verification for that. Treat bundles as trusted inputs and keep them immutable during a run.
 
-To inspect a theorem manually, for example the first one, use the following after setting `ANTT` to the absolute path of the pinned build.
+### Reproduce and inspect an export
+
+From a bootstrapped checkout, run this example to recheck `withdraw` and inspect its first theorem. The temporary directory keeps repeated runs separate.
 
 ```sh
+cargo build --locked --workspace
+export ANTT="$PWD/target/tools/antt"
+export PATH="$PWD/target/debug:$PATH"
+proof_dir=$(mktemp -d)
+cargo provably check samples/valid.rs --function withdraw --export "$proof_dir"
+cargo provably recheck "$proof_dir"
+cat "$proof_dir/Lib.antt"
 "$ANTT/target/release/antt-core" --kernel proved --allow-native-ext nat \
-  --show provably.goal0 DIR/core
+  --show provably.goal0 "$proof_dir/core"
 ```

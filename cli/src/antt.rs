@@ -2,13 +2,13 @@
 //! is successful only after the second checker accepts every named declaration.
 mod artifact;
 mod encoding;
+mod provenance;
 #[cfg(test)]
 mod tests;
 
 use crate::{ir::Problem, process::run};
 use anyhow::{Context, Result, bail, ensure};
 use serde_json::{Value, json};
-use sha2::{Digest, Sha256};
 use std::{
     fs,
     path::Path,
@@ -30,7 +30,7 @@ fn report(out: &Output, count: usize) -> Result<Vec<usize>> {
     };
     let status = match out.status.code() {
         Some(code @ (0 | 1)) => code,
-        Some(3) => bail!("AnTT resource limit: {}", diagnostic()),
+        Some(3) => bail!("AnTT resource limit exceeded: {}", diagnostic()),
         _ => bail!("AnTT failed ({}): {}", out.status, diagnostic()),
     };
     let doc: Value = serde_json::from_slice(&out.stdout)
@@ -152,10 +152,14 @@ fn check(
     fs::create_dir(dir.join("src"))?;
     fs::create_dir(dir.join("core"))?;
     fs::write(dir.join("src/Lib.antt"), source)?;
+    let lib = antt.join("lib");
+    let lib = lib
+        .to_str()
+        .context("unsupported non-UTF8 AnTT library path")?;
     fs::write(
         dir.join("antt-project.json"),
         serde_json::to_vec(&json!({
-            "name":"provably","mounts":{"std":antt.join("lib")},"native-extensions":["nat"]
+            "name":"provably","mounts":{"std":lib},"native-extensions":["nat"]
         }))?,
     )?;
     let out = run(
@@ -168,7 +172,7 @@ fn check(
     report(&out, count)
 }
 
-fn core(antt: &Path, cache: &Path, count: usize, timeout_ms: u64) -> Result<[u8; 32]> {
+fn core(antt: &Path, cache: &Path, count: usize, timeout_ms: u64) -> Result<String> {
     let mut cmd = Command::new(antt.join("target/release/antt-core"));
     cmd.args([
         "--allow-native-ext",
@@ -235,7 +239,7 @@ fn core(antt: &Path, cache: &Path, count: usize, timeout_ms: u64) -> Result<[u8;
     let (_, listing) = text
         .split_once("\nchecked: ")
         .context("missing AnTT listing")?;
-    Ok(Sha256::digest(listing.as_bytes()).into())
+    Ok(listing.to_owned())
 }
 
 /// A nonempty list identifies refused tactics only. No proof bundle is
@@ -255,9 +259,9 @@ pub fn prove(
     let refused = check(&antt, project.path(), &source, count, timeout_ms)?;
     if refused.is_empty() {
         let cache = project.path().join("core");
-        core(&antt, &cache, count, timeout_ms)?;
+        let listing = core(&antt, &cache, count, timeout_ms)?;
         if let Some(dir) = export {
-            artifact::save(dir, problem, &source, &cache)?;
+            artifact::save(dir, problem, &source, &cache, &listing)?;
         }
     }
     Ok(refused)
@@ -269,7 +273,7 @@ pub fn recheck(antt: &Path, dir: &Path, timeout_ms: u64) -> Result<()> {
     let antt = antt
         .canonicalize()
         .context("cannot locate AnTT installation")?;
-    let (problem, source) = artifact::load(dir)?;
+    let (problem, source, index) = artifact::load(dir)?;
     let count = problem.goals.len();
     let project = tempfile::tempdir()?;
     let refused = check(&antt, project.path(), &source, count, timeout_ms)?;
@@ -282,6 +286,10 @@ pub fn recheck(antt: &Path, dir: &Path, timeout_ms: u64) -> Result<()> {
     ensure!(
         saved == fresh,
         "saved AnTT statements or dependencies differ from the fresh check"
+    );
+    ensure!(
+        index == provenance::index(&problem, &saved)?,
+        "saved proof dependency index differs from rechecked evidence"
     );
     Ok(())
 }

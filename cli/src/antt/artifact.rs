@@ -1,6 +1,6 @@
 //! Export only whole checked modules. In particular, never feed an existing
 //! cache or user-supplied proof script to the elaborator.
-use super::encoding;
+use super::{encoding, provenance};
 use crate::ir::Problem;
 use anyhow::{Result, ensure};
 use serde_json::json;
@@ -27,9 +27,13 @@ fn manifest(dir: &Path, goals: usize) -> Result<Vec<u8>> {
         "unexpected proof directory contents"
     );
     let mut sums = serde_json::Map::new();
-    for name in ["problem.json".into(), "Lib.antt".into()]
-        .into_iter()
-        .chain(MODULES.map(|name| format!("core/{name}")))
+    for name in [
+        "problem.json".into(),
+        "Lib.antt".into(),
+        "proof-dependencies.json".into(),
+    ]
+    .into_iter()
+    .chain(MODULES.map(|name| format!("core/{name}")))
     {
         let hash = Sha256::digest(read(&dir.join(&name))?);
         sums.insert(name, format!("{hash:x}").into());
@@ -41,7 +45,13 @@ fn manifest(dir: &Path, goals: usize) -> Result<Vec<u8>> {
     }))?)
 }
 
-pub(super) fn save(dir: &Path, problem: &Problem, source: &str, cache: &Path) -> Result<()> {
+pub(super) fn save(
+    dir: &Path,
+    problem: &Problem,
+    source: &str,
+    cache: &Path,
+    listing: &str,
+) -> Result<()> {
     if dir.try_exists()? {
         ensure!(
             fs::symlink_metadata(dir)?.is_dir() && fs::read_dir(dir)?.next().is_none(),
@@ -63,6 +73,10 @@ pub(super) fn save(dir: &Path, problem: &Problem, source: &str, cache: &Path) ->
     );
     fs::write(stage.join("problem.json"), data)?;
     fs::write(stage.join("Lib.antt"), source)?;
+    fs::write(
+        stage.join("proof-dependencies.json"),
+        provenance::index(problem, listing)?,
+    )?;
     fs::create_dir(stage.join("core"))?;
     for name in MODULES {
         fs::copy(cache.join(name), stage.join("core").join(name))?;
@@ -75,7 +89,7 @@ pub(super) fn save(dir: &Path, problem: &Problem, source: &str, cache: &Path) ->
     Ok(())
 }
 
-pub(super) fn load(dir: &Path) -> Result<(Problem, String)> {
+pub(super) fn load(dir: &Path) -> Result<(Problem, String, Vec<u8>)> {
     let data = read(&dir.join("problem.json"))?;
     let problem: Problem = serde_json::from_slice(&data)?;
     ensure!(
@@ -91,5 +105,5 @@ pub(super) fn load(dir: &Path) -> Result<(Problem, String)> {
         read(&dir.join("Lib.antt"))? == source.as_bytes(),
         "saved AnTT source does not match the verification conditions"
     );
-    Ok((problem, source))
+    Ok((problem, source, read(&dir.join("proof-dependencies.json"))?))
 }

@@ -277,3 +277,147 @@ fn artifact_recheck_binds_theorem_even_after_checksum_replacement() {
             .contains("overwrite")
     );
 }
+
+#[test]
+#[ignore = "requires built AnTT"]
+fn noncanonical_signed_pairs_and_boolean_choices_match_rust() {
+    // Force representations with *both* components nonzero. Division on a
+    // noncanonical pair cannot be implemented componentwise without normalizing.
+    let mut p = Problem::default();
+    for x in -3i128..=3 {
+        for y in -3i128..=3 {
+            let a = Int(x + 8).binary(Sub, Int(8));
+            let b = Int(y + 7).binary(Sub, Int(7));
+            let compare = a.clone().binary(Lt, b.clone());
+            let quotient = a.clone().binary(Div, b.clone());
+            let remainder = a.clone().binary(Rem, b.clone());
+            let selected = compare.clone().ite(quotient, remainder);
+            let reference = if x < y {
+                x.checked_div(y).unwrap_or(0)
+            } else {
+                x.checked_rem(y).unwrap_or(x)
+            };
+            let same_sign = a
+                .clone()
+                .binary(Lt, Int(0))
+                .binary(Eq, b.clone().binary(Lt, Int(0)));
+            let different = a.binary(Eq, b).negate();
+            let sign_test = same_sign.clone().binary(And, different).binary(Or, compare);
+            let branch = same_sign.ite(sign_test.clone(), sign_test.negate());
+            let sign = (x < 0) == (y < 0);
+            let test = (sign && x != y) || x < y;
+            let both = selected.binary(Eq, Int(reference)).binary(
+                And,
+                branch.binary(Eq, Bool(if sign { test } else { !test })),
+            );
+            p.goals.push(goal(vec![], both));
+        }
+    }
+    let refused = prove(&p, &tools(), None, LIMIT).unwrap();
+    assert!(
+        refused.is_empty(),
+        "mismatched signed encodings at {refused:?}"
+    );
+}
+
+#[test]
+#[ignore = "requires built AnTT"]
+fn proof_index_preserves_premises_and_detects_forged_dependencies() {
+    use sha2::{Digest, Sha256};
+    let dest = tempfile::tempdir().unwrap();
+    let dir = dest.path();
+    let mut p = Problem::default();
+    let x = p.fresh("a", Sort::Int);
+    let lower = Int(-2).binary(Le, x.clone());
+    let first = x.clone().binary(Add, Int(2)).binary(Eq, Int(0)).negate();
+    let stronger = Int(0).binary(Lt, x.clone());
+    p.preconditions = vec![lower.clone(), stronger.clone()];
+    p.goals.push(goal(p.preconditions.clone(), first.clone()));
+    p.goals.push(goal(
+        vec![lower, stronger, first],
+        x.clone()
+            .binary(Add, Int(1))
+            .binary(Lt, x.binary(Add, Int(2))),
+    ));
+    let antt = tools();
+    assert!(prove(&p, &antt, Some(dir), LIMIT).unwrap().is_empty());
+    recheck(&antt, dir, LIMIT).unwrap();
+    let name = "proof-dependencies.json";
+    let mut index: Value = serde_json::from_slice(&fs::read(dir.join(name)).unwrap()).unwrap();
+    assert_eq!(index["goals"][0]["premises"], index["entry_conditions"]);
+    assert_eq!(index["goals"][0]["claim"], index["goals"][1]["premises"][2]);
+    assert!(index["definitions"].get("Prim.Native.Nat.◌+◌").is_some());
+    assert_eq!(index["goals"][1]["name"], "provably.goal1");
+    index["goals"][0]["premises"] = json!([]);
+    let edited = serde_json::to_vec_pretty(&index).unwrap();
+    fs::write(dir.join(name), &edited).unwrap();
+    let path = dir.join("manifest.json");
+    let mut manifest: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    manifest["sha256"][name] = json!(format!("{:x}", Sha256::digest(edited)));
+    fs::write(path, serde_json::to_vec_pretty(&manifest).unwrap()).unwrap();
+    assert!(
+        recheck(&antt, dir, LIMIT)
+            .unwrap_err()
+            .to_string()
+            .contains("dependency index")
+    );
+}
+
+fn lookup(first: i128, last: i128) -> Expr {
+    let i = Var(0);
+    i.clone()
+        .binary(Lt, Int(2))
+        .ite(
+            i.clone().binary(Lt, Int(1)).ite(Int(first), Int(1)),
+            i.clone().binary(Eq, Int(2)).ite(Int(2), Int(last)),
+        )
+        .binary(Eq, i)
+}
+
+#[test]
+fn selector_cases_require_explicit_conjunctive_ranges() {
+    let mut p = Problem::default();
+    let i = p.fresh("which", Sort::Int);
+    let lo = Int(0).binary(Le, i.clone());
+    let hi = i.clone().binary(Lt, Int(4));
+    p.goals
+        .push(goal(vec![lo.clone().binary(And, hi.clone())], lookup(0, 3)));
+    let text = encoding::module(&p).unwrap();
+    assert_eq!(text.matches("× (◌≡◌ {A = ℕ} x0 ").count(), 4);
+    assert!(text.contains("(0 ≤ x0) × (x0 < 4)"));
+    for facts in [
+        vec![lo.clone()],
+        vec![hi.clone()],
+        vec![
+            lo.clone(),
+            hi.clone().binary(Or, i.clone().binary(Eq, Int(5))),
+        ],
+        vec![lo.clone().binary(Or, hi.clone())],
+        vec![lo, i.binary(Lt, Int(17))],
+    ] {
+        p.goals[0].facts = facts;
+        assert!(!encoding::module(&p).unwrap().contains('×'));
+    }
+}
+
+#[test]
+#[ignore = "requires built AnTT"]
+fn finite_cases_recheck_as_one_goal_and_catch_both_endpoint_mutations() {
+    let mut p = Problem::default();
+    let i = p.fresh("which", Sort::Int);
+    let bounds = vec![Int(0).binary(Le, i.clone()), i.clone().binary(Lt, Int(4))];
+    p.preconditions = bounds.clone();
+    p.goals.push(goal(bounds.clone(), lookup(0, 3)));
+    let dest = tempfile::tempdir().unwrap();
+    let antt = tools();
+    assert!(
+        prove(&p, &antt, Some(dest.path()), LIMIT)
+            .unwrap()
+            .is_empty()
+    );
+    recheck(&antt, dest.path(), LIMIT).unwrap();
+    p.goals.push(goal(bounds.clone(), lookup(1, 3)));
+    p.goals.push(goal(bounds.clone(), lookup(0, 3)));
+    p.goals.push(goal(bounds, lookup(0, 1)));
+    assert_eq!(prove(&p, &antt, None, LIMIT).unwrap(), vec![1, 3]);
+}
