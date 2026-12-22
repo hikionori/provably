@@ -36,7 +36,7 @@ impl<'ast> Visit<'ast> for SourceCheck {
     }
 }
 
-fn type_markers(attrs: &[Attribute]) -> Result<()> {
+fn type_markers(attrs: &[Attribute], is_enum: bool) -> Result<()> {
     let mut derive = false;
     for attr in attrs {
         if attr.path().is_ident("derive") {
@@ -44,6 +44,25 @@ fn type_markers(attrs: &[Attribute]) -> Result<()> {
             derive = true;
         } else if attr.path().is_ident("invariant") {
             ensure!(derive, "invariant requires a preceding #[derive(Verify)]");
+        } else if is_enum && attr.path().is_ident("repr") {
+            let repr = attr.parse_args::<syn::Ident>()?;
+            ensure!(
+                matches!(
+                    repr.to_string().as_str(),
+                    "u8" | "u16"
+                        | "u32"
+                        | "u64"
+                        | "u128"
+                        | "usize"
+                        | "i8"
+                        | "i16"
+                        | "i32"
+                        | "i64"
+                        | "i128"
+                        | "isize"
+                ),
+                "expected a primitive integer enum representation"
+            );
         } else {
             ensure!(attr.path().is_ident("doc"), "unsupported type attribute");
         }
@@ -173,11 +192,11 @@ pub fn prepare(src: &str) -> Result<String> {
                 }
             }
             Item::Struct(s) => {
-                type_markers(&s.attrs)?;
+                type_markers(&s.attrs, false)?;
                 attrs.extend(&s.attrs)
             }
             Item::Enum(e) => {
-                type_markers(&e.attrs)?;
+                type_markers(&e.attrs, true)?;
                 attrs.extend(&e.attrs)
             }
             _ => bail!("unsupported standalone item, use Cargo mode for modules and imports"),
@@ -206,6 +225,11 @@ pub fn prepare(src: &str) -> Result<String> {
                     .is_some_and(|seg| seg.ident == "derive" || seg.ident == "invariant"),
                 "unsupported type marker on a function"
             );
+        }
+        // Preserve explicit enum representations and let rustc check them.
+        // Removing repr would change both layout and discriminant semantics.
+        if types.contains(&a.span().byte_range().start) && a.path().is_ident("repr") {
+            continue;
         }
         changes.push((a.span().byte_range(), marker(a)?));
     }
@@ -262,6 +286,21 @@ mod tests {
         assert!(out.ends_with("fn f(α:u8)->u8 {α}"));
         assert!(out.contains("provably:ensures(result == α)"));
     }
+    #[test]
+    fn preserve_primitive_enum_repr_only() {
+        let src = "#[repr(i128)] enum Signed { Low = i128::MIN, High = i128::MAX }";
+        assert_eq!(prepare(src).unwrap(), src);
+        for s in [
+            "#[repr(C)] enum M { A }",
+            "#[repr(u64, align(8))] enum M { A }",
+            "#[repr(u8)] struct M(u8);",
+            "#[repr(u8)] fn f(){}",
+            "enum M { #[repr(u8)] A }",
+        ] {
+            assert!(prepare(s).is_err(), "{s}");
+        }
+    }
+
     #[test]
     fn refuses_unprocessed_context() {
         for s in [

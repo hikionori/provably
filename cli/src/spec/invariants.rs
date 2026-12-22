@@ -2,8 +2,8 @@
 //! essential. Inactive variants of symbolic inputs carry arbitrary fields.
 use super::{Scope, TypeSpec};
 use crate::{
-    ir::{Expr, Op},
-    memory::Value,
+    ir::{Expr, Op, Problem},
+    memory::{Value, fresh_value},
     mir_data::Ty,
 };
 use anyhow::{Context, Result, bail, ensure};
@@ -14,7 +14,30 @@ impl Scope<'_> {
         if self.spec.invariants.is_empty() {
             return Ok(out);
         }
-        if exit {
+        if !exit {
+            // No runtime value may carry this declaration (empty arrays,
+            // inactive payloads). Type-check each clause anyway in a scratch
+            // context. Its dummy values and facts never enter a proof.
+            for (name, decl) in &self.spec.types {
+                if decl.invariants.is_empty() {
+                    continue;
+                }
+                let mut scratch = Problem::default();
+                let subject = fresh_value(
+                    self.krate,
+                    &Ty::Adt(name.clone()),
+                    name,
+                    &mut |n, t| scratch.fresh(n, t),
+                    &mut vec![],
+                )?;
+                for clause in &decl.invariants {
+                    let claim = self
+                        .type_predicate(clause, &subject, decl.signed)
+                        .with_context(|| format!("invalid invariant for {name}: {clause}"))?;
+                    claim.sort(&scratch.vars)?;
+                }
+            }
+        } else {
             self.visit(
                 self.result.context("missing invariant result")?,
                 "result",
@@ -97,7 +120,7 @@ impl Scope<'_> {
                 for (fields, shape) in variants.iter().zip(&spec.layout.variants) {
                     let mut active = tag
                         .clone()
-                        .binary(Op::Eq, Expr::Int(shape.discriminant.parse()?));
+                        .binary(Op::Eq, Expr::decimal(&shape.discriminant)?);
                     if active == Expr::Bool(false) {
                         continue;
                     }

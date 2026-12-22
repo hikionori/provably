@@ -204,6 +204,31 @@ fn invariants_cover_nested_values_and_only_active_variants() {
 
         #[ensures(input.is_none())]
         fn inactive(input:Option<Impossible>)->u8 { 0 }
+        #[ensures(result.is_none())]
+        fn empty()->Option<Impossible> { None }
+
+        #[derive(Verify)]
+        #[invariant(self.missing == 0)]
+        struct Typo(u8);
+        #[ensures(result.is_none())]
+        fn malformed()->Option<Typo> { None }
+
+        #[repr(u128)]
+        enum Wide { Vacant=0, Stored(Bound)=u128::MAX }
+        #[ensures(result)]
+        fn wide_tag(input:Wide)->bool {
+            match input {
+                Wide::Vacant=>true,
+                Wide::Stored(b)=>b.used<=b.limit,
+            }
+        }
+        #[ensures(result)]
+        fn broken_wide_tag(input:Wide)->bool {
+            match input {
+                Wide::Vacant=>true,
+                Wide::Stored(b)=>b.used<b.limit,
+            }
+        }
     "#,
         "z3",
         false,
@@ -217,7 +242,11 @@ fn invariants_cover_nested_values_and_only_active_variants() {
     ] {
         check_failure(&r, name, "invariant");
     }
-    assert_eq!(row(&r, "inactive")["status"], "Proven");
+    for name in ["inactive", "empty", "wide_tag"] {
+        assert_eq!(row(&r, name)["status"], "Proven", "{}", row(&r, name));
+    }
+    assert_eq!(row(&r, "malformed")["status"], "Unsupported");
+    check_failure(&r, "broken_wide_tag", "ensures");
 }
 
 #[test]
