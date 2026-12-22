@@ -3,7 +3,7 @@
 //! Version changes are required for both structural and semantic changes.
 use serde::{Deserialize, Serialize};
 
-pub const VERSION: u32 = 3;
+pub const VERSION: u32 = 4;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Crate {
@@ -68,6 +68,8 @@ pub enum Ty {
     Ref(Box<Ty>, bool),
     /// Element followed by the compiler-recognized library type.
     Sequence(Box<Ty>, String),
+    /// Box<scalar, Global>, admitted only behind an input reference.
+    Boxed(Box<Ty>),
     Adt(String),
     Unsupported(String),
 }

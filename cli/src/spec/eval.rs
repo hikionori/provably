@@ -251,6 +251,13 @@ impl Scope<'_> {
             E::Unary(u) => match u.op {
                 UnOp::Not(_) => boolean(pred(&u.expr)?.negate()),
                 UnOp::Neg(_) => int(Expr::Int(0).binary(Op::Sub, number(&u.expr)?)),
+                UnOp::Deref(_) if matches!(&*u.expr,E::Unary(n) if matches!(n.op,UnOp::Deref(_))) =>
+                {
+                    let Value::Product(Ty::Boxed(_), items) = value(&u.expr)? else {
+                        bail!("expected a borrowed Box")
+                    };
+                    items.into_iter().next().context("missing boxed element")?
+                }
                 UnOp::Deref(_) => {
                     let E::Path(p) = &*u.expr else {
                         bail!("expected reference name")

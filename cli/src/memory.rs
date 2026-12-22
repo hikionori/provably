@@ -63,6 +63,7 @@ pub struct Address {
 
 #[derive(Clone, Debug, PartialEq)]
 enum Step {
+    BoxItem,
     Field(usize),
     Variant(usize, usize),
     Index(Expr),
@@ -146,6 +147,7 @@ fn validate(krate: &Crate, ty: &Ty, depth: usize, budget: &mut usize) -> Result<
         }
         Ty::Ref(..) => bail!("unsupported escaping or nested reference"),
         Ty::Sequence(..) => bail!("sequences require a shared reference argument"),
+        Ty::Boxed(..) => bail!("unsupported owned Box or embedded destructor"),
         Ty::Unsupported(reason) => bail!("unsupported type: {reason}"),
     }
     Ok(())
@@ -176,6 +178,28 @@ pub fn fresh_value(
     let mut budget = MAX_NODES;
     validate(krate, ty, 0, &mut budget)?;
     allocate(krate, ty, name, fresh, facts)
+}
+
+/// Allocate a top-level pointee at entry or after a modular call. This is
+/// separate from constructing owned return values or embedded fields.
+pub fn fresh_referent(
+    krate: &Crate,
+    ty: &Ty,
+    name: &str,
+    fresh: &mut impl FnMut(&str, Sort) -> Expr,
+    facts: &mut Vec<Expr>,
+) -> Result<Value> {
+    if let Ty::Boxed(inner) = ty {
+        ensure!(
+            matches!(inner.as_ref(), Ty::Int(_) | Ty::Bool),
+            "unsupported boxed type"
+        );
+        return Ok(Value::Product(
+            ty.clone(),
+            vec![fresh_value(krate, inner, name, fresh, facts)?],
+        ));
+    }
+    fresh_value(krate, ty, name, fresh, facts)
 }
 
 fn allocate(
@@ -241,7 +265,7 @@ fn allocate(
                 Value::Enum(ty.clone(), tag, variants)
             }
         }
-        Ty::Ref(..) | Ty::Sequence(..) | Ty::Unsupported(_) => {
+        Ty::Ref(..) | Ty::Sequence(..) | Ty::Boxed(..) | Ty::Unsupported(_) => {
             bail!("unsupported value type {ty:?}")
         }
     })
@@ -366,7 +390,7 @@ impl Memory {
                     ensure!(!mutable, "unsupported mutable sequence");
                     models::sequence(krate, t, name, fresh, facts)?
                 } else {
-                    fresh_value(krate, t, name, fresh, facts)?
+                    fresh_referent(krate, t, name, fresh, facts)?
                 };
                 slots.push(v);
                 Value::Ref(Address { slot, path: vec![] }, *mutable)
@@ -458,6 +482,7 @@ impl Memory {
         let mut v = self.slots.get(addr.slot).context("invalid reference")?;
         for (n, step) in addr.path.iter().enumerate() {
             v = match (step, v) {
+                (Step::BoxItem, Value::Product(Ty::Boxed(_), items)) => items.first(),
                 (Step::Field(i), Value::Product(Ty::Tuple(_) | Ty::Adt(_), values)) => {
                     values.get(*i)
                 }
@@ -514,6 +539,7 @@ impl Memory {
         let mut v = self.slots.get_mut(addr.slot).context("invalid reference")?;
         for (n, step) in addr.path.iter().enumerate() {
             v = match (step, v) {
+                (Step::BoxItem, Value::Product(Ty::Boxed(_), items)) => items.first_mut(),
                 (Step::Field(i), Value::Product(Ty::Tuple(_) | Ty::Adt(_), fields)) => {
                     fields.get_mut(*i)
                 }

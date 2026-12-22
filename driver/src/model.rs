@@ -9,6 +9,24 @@ use rustc_middle::{
 };
 use rustc_span::sym;
 
+fn global(tcx: TyCtxt<'_>, allocator: Option<ty::Ty<'_>>) -> bool {
+    allocator.is_some_and(|t| matches!(*t.kind(),ty::Adt(def,_) if !def.did().is_local() && tcx.is_lang_item(def.did(),LangItem::GlobalAlloc)))
+}
+
+fn boxed<'tcx>(tcx: TyCtxt<'tcx>, t: ty::Ty<'tcx>) -> Option<ty::Ty<'tcx>> {
+    let ty::Adt(def, args) = *t.kind() else {
+        return None;
+    };
+    if def.did().is_local()
+        || !tcx.is_lang_item(def.did(), LangItem::OwnedBox)
+        || !global(tcx, args.types().nth(1))
+    {
+        return None;
+    }
+    let item = args.types().next()?;
+    (item.is_integral() || item.is_bool()).then_some(item)
+}
+
 fn sequence<'tcx>(tcx: TyCtxt<'tcx>, t: ty::Ty<'tcx>) -> Option<(ty::Ty<'tcx>, &'static str)> {
     match *t.kind() {
         ty::Slice(item) => Some((item, "slice")),
@@ -16,7 +34,9 @@ fn sequence<'tcx>(tcx: TyCtxt<'tcx>, t: ty::Ty<'tcx>) -> Option<(ty::Ty<'tcx>, &
         ty::Adt(def, args) if !def.did().is_local() => {
             if tcx.is_lang_item(def.did(), LangItem::String) {
                 Some((tcx.types.u8, "string"))
-            } else if tcx.is_diagnostic_item(sym::Vec, def.did()) {
+            } else if tcx.is_diagnostic_item(sym::Vec, def.did())
+                && global(tcx, args.types().nth(1))
+            {
                 Some((args.types().next()?, "vec"))
             } else {
                 None
@@ -27,6 +47,14 @@ fn sequence<'tcx>(tcx: TyCtxt<'tcx>, t: ty::Ty<'tcx>) -> Option<(ty::Ty<'tcx>, &
 }
 
 pub fn ty<'tcx>(tcx: TyCtxt<'tcx>, t: ty::Ty<'tcx>) -> Option<Ty> {
+    if let Some(item) = boxed(tcx, t) {
+        let inner = if item.is_bool() {
+            Ty::Bool
+        } else {
+            Ty::Int(item.to_string())
+        };
+        return Some(Ty::Boxed(Box::new(inner)));
+    }
     let (item, kind) = sequence(tcx, t)?;
     let element = if item.is_integral() {
         Ty::Int(item.to_string())
@@ -69,6 +97,22 @@ pub fn call<'tcx>(
     };
     let arg = |i: usize| args[i].node.ty(&body.local_decls, tcx);
     let output = destination.ty(&body.local_decls, tcx).ty;
+    if args.len() == 1
+        && let ty::Ref(_, owner, from) = *arg(0).kind()
+        && let Some(item) = boxed(tcx, owner)
+        && let ty::Ref(_, to, mutability) = *output.kind()
+        && from == mutability
+        && to == item
+        && let Some(tr) = tcx.trait_of_assoc(id)
+    {
+        return Ok(match (name.as_str(), from.is_mut()) {
+            ("as_ref", false) if tcx.is_diagnostic_item(sym::AsRef, tr) => Some("box_ref"),
+            ("as_mut", true) if tcx.is_diagnostic_item(sym::AsMut, tr) => Some("box_mut"),
+            ("deref", false) if tcx.is_lang_item(tr, LangItem::Deref) => Some("box_ref"),
+            ("deref_mut", true) if tcx.is_lang_item(tr, LangItem::DerefMut) => Some("box_mut"),
+            _ => None,
+        });
+    }
     let (recv, shared) = match *arg(0).kind() {
         ty::Ref(_, t, m) if !m.is_mut() => (t, true),
         _ => (arg(0), false),

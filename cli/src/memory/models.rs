@@ -56,6 +56,18 @@ pub fn model(
         .map(|o| mem.operand(o))
         .collect::<Result<Vec<_>>>()?;
     let receiver = mem.deref(args.first().context("missing receiver")?)?;
+    if matches!(kind, "box_ref" | "box_mut") {
+        let [Value::Ref(addr, mutable)] = args.as_slice() else {
+            bail!("expected borrowed Box")
+        };
+        ensure!(
+            *mutable == (kind == "box_mut") && matches!(receiver, Value::Product(Ty::Boxed(_), _)),
+            "invalid Box projection"
+        );
+        let mut address = addr.clone();
+        address.path.push(super::Step::BoxItem);
+        return Ok(Value::Ref(address, *mutable));
+    }
     if matches!(kind, "index" | "index_ref") {
         let Value::Product(Ty::Sequence(_, seq), values) = receiver else {
             bail!("expected sequence receiver")
