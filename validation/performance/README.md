@@ -70,7 +70,8 @@ total is below one microsecond.
   second batch series. Standalone runs use `--no-cache`. Ledger runs select
   `--workspace --locked` on a private copy with its path dependency set to
   the checkout. Cargo runs offline with one build job and incremental
-  compilation disabled.
+  compilation disabled. Both Cargo's target and intermediate build directories
+  point into the temporary workspace.
 - The first `compile` probe starts with an empty temporary Cargo target
   directory. Its elapsed time includes the first dependency build and the
   complete verification. Subsequent calls reuse compiled dependencies and
@@ -128,3 +129,22 @@ from the saved samples without executing Rust. The nearest-rank p95 is the
 variation, particularly in the tail, depends on host load. The workload uses
 small reviewed fixtures and one two-library project. It gives no latency
 guarantee for other projects, machines or installed bundles.
+
+## Measure elaboration and export separately
+
+```sh
+out="$(mktemp -d)"
+python3 -IB validation/performance/exports.py --runs 21 --out "$out/exports"
+```
+
+Each round exports fresh strict proofs for a withdrawal, an inductive loop
+and a signed remainder. Round zero is a warm-up. The CLI measures the whole
+AnTT project subprocess, independent `antt-core` recheck and serialization
+of the binding, problem, source, checked modules and dependency index.
+AnTT's directory-mode report lacks individual declaration clocks. In a
+second empty project with the identical generated source, the script
+runs `antt report src/Lib.antt`. It checks the fresh declaration list and
+records summed elaboration and initial admission times for this file only.
+Those times exclude imports. The second project is a timing instrument
+and cannot supply evidence to the verifier. Keep these measurements
+separate from the CLI duration.

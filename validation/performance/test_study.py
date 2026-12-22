@@ -10,6 +10,7 @@ import tempfile
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import exports
 import run
 from cases import ACCOUNT, CASES, DEPS, HOST, LEDGER_CASE, MODES, PAYMENTS, SETTLE, WITHDRAW, schedule, validate
 
@@ -192,6 +193,50 @@ class Measurement(unittest.TestCase):
             run.summarize(samples[:-1], 3)
         with self.assertRaises(ValueError):
             run.summarize(samples + [samples[0]], 3)
+
+
+class ExportReports(unittest.TestCase):
+    def test_only_fresh_complete_declaration_profiles_count(self):
+        report = {
+            "verdict": "accepted", "module": "provably", "caught": [], "stopped": None,
+            "elaborated_this_run": True, "reused_declarations": 0,
+            "holes": {"declarations": 0, "goals": 0},
+            "trust": dict(native_extensions=["nat"], on_trust_elsewhere=0, assumed=[],
+                          cached_with_natives=[], native_warnings=[], on_trust=[]),
+            "declarations": [
+                dict(name=f"goal{i}", status="admitted", counters=dict(elab_micros=i, kernel_micros=3))
+                for i in range(2)
+            ],
+            "counters": dict(elab_micros=1, kernel_micros=6),
+        }
+        self.assertEqual(exports.counters(report, 2), report["counters"])
+        for change in (
+            lambda d: d.update(reused_declarations=1),
+            lambda d: d["holes"].update(goals=1),
+            lambda d: d["trust"].update(on_trust=["foreign"]),
+            lambda d: d["declarations"].reverse(),
+            lambda d: d["declarations"][0].update(status="rejected"),
+            lambda d: d["declarations"][0]["counters"].update(elab_micros=False),
+            lambda d: d["counters"].update(kernel_micros=7),
+        ):
+            altered = deepcopy(report)
+            change(altered)
+            with self.assertRaises(ValueError):
+                exports.counters(altered, 2)
+
+    def test_export_rounds_bind_proofs_and_exclude_warmups(self):
+        rows = [
+            dict(function=name, goals=n, proof_sha256=name, round=i, export_wall_us=t)
+            for name, (_, n) in exports.SUBJECTS.items()
+            for i, t in enumerate([501, 10, 20])
+        ]
+        for row in exports.summarize(rows, 2):
+            self.assertEqual((row["export_wall_us_median"], row["export_wall_us_p95"]), (15, 20))
+        for change in ({"round": 0}, {"goals": 0}, {"proof_sha256": "another"}):
+            altered = deepcopy(rows)
+            altered[1].update(change)
+            with self.assertRaises(ValueError):
+                list(exports.summarize(altered, 2))
 
 
 if __name__ == "__main__":
