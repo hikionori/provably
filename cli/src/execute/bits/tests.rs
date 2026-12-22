@@ -8,9 +8,13 @@ fn ty(s: &str) -> Ty {
 }
 
 fn value(expr: &Expr, x: i128) -> i128 {
-    let eval = |e: &Expr| value(e, x);
+    evaluate(expr, &[x])
+}
+
+fn evaluate(expr: &Expr, inputs: &[i128]) -> i128 {
+    let eval = |e: &Expr| evaluate(e, inputs);
     match expr {
-        Var(0) => x,
+        Var(i) => inputs[*i],
         Int(i) => *i,
         Expr::Binary(op, a, b) => match op {
             Op::Add => eval(a) + eval(b),
@@ -19,10 +23,92 @@ fn value(expr: &Expr, x: i128) -> i128 {
             Op::Div => eval(a) / eval(b),
             Op::Rem => eval(a) % eval(b),
             Op::Lt => i128::from(eval(a) < eval(b)),
+            Op::Le => i128::from(eval(a) <= eval(b)),
+            Op::And => i128::from(eval(a) == 1 && eval(b) == 1),
             _ => panic!("unexpected operator {op:?}"),
         },
         Expr::Ite(c, a, b) => eval(if eval(c) == 1 { a } else { b }),
         _ => panic!("unexpected expression {expr:?}"),
+    }
+}
+
+fn symbolic_shifts(left: &str, count: &str) -> [(Expr, Expr); 2] {
+    ["Shl", "Shr"].map(|op| shift(op, &ty(left), &ty(count), Var(0), Var(1), 64).unwrap())
+}
+
+fn shifted(pair: &[(Expr, Expr); 2], x: i128, k: i128) -> [Option<i128>; 2] {
+    let inputs = [x, k];
+    pair.each_ref()
+        .map(|(result, safe)| (evaluate(safe, &inputs) == 1).then(|| evaluate(result, &inputs)))
+}
+
+#[test]
+fn all_byte_operands_and_all_signed_and_unsigned_byte_counts_match_checked_shifts() {
+    for count_ty in ["u8", "i8"] {
+        let unsigned = symbolic_shifts("u8", count_ty);
+        let signed = symbolic_shifts("i8", count_ty);
+        for raw in u8::MIN..=u8::MAX {
+            let k = if count_ty == "i8" {
+                i128::from(raw as i8)
+            } else {
+                i128::from(raw)
+            };
+            // checked_shl and checked_shr reject every count >= width.
+            // Casting a negative byte to u32 gives such a count.
+            let count = k as u32;
+            for x in u8::MIN..=u8::MAX {
+                let y = x as i8;
+                assert_eq!(
+                    shifted(&unsigned, x.into(), k),
+                    [x.checked_shl(count), x.checked_shr(count)].map(|v| v.map(i128::from)),
+                    "u8 {x}, {count_ty} {k}",
+                );
+                assert_eq!(
+                    shifted(&signed, y.into(), k),
+                    [y.checked_shl(count), y.checked_shr(count)].map(|v| v.map(i128::from)),
+                    "i8 {y}, {count_ty} {k}",
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn every_sixteen_bit_operand_and_valid_count_matches_native_rust() {
+    let unsigned = symbolic_shifts("u16", "u128");
+    let signed = symbolic_shifts("i16", "i128");
+    for k in 0..16 {
+        for x in u16::MIN..=u16::MAX {
+            let y = x as i16;
+            assert_eq!(
+                shifted(&unsigned, x.into(), k),
+                [x << k, x >> k].map(|v| Some(i128::from(v))),
+            );
+            assert_eq!(
+                shifted(&signed, y.into(), k),
+                [y << k, y >> k].map(|v| Some(i128::from(v))),
+            );
+        }
+    }
+    for k in [i128::MIN, -1, 16, i128::MAX] {
+        assert_eq!(shifted(&signed, -1, k), [None, None]);
+    }
+    for k in [16, i128::MAX] {
+        assert_eq!(shifted(&unsigned, 1, k), [None, None]);
+    }
+}
+
+#[test]
+fn symbolic_pointer_shifts_use_the_target_width_limit() {
+    for name in ["isize", "usize"] {
+        let lower = |w| shift("Shl", &ty(name), &ty("u32"), Var(0), Var(1), w);
+        let (result, safe) = lower(16).unwrap();
+        assert_eq!(evaluate(&safe, &[1, 15]), 1);
+        let top = if name == "isize" { -32768 } else { 32768 };
+        assert_eq!(evaluate(&result, &[1, 15]), top);
+        assert_eq!(evaluate(&safe, &[1, 16]), 0);
+        assert!(lower(32).is_err());
+        assert!(lower(64).is_err());
     }
 }
 
@@ -135,7 +221,9 @@ fn invalid_shift_guards_and_unsupported_operations_fail_closed() {
             let (_, safe) = shift(op, &byte, &ty(rhs), Var(0), Int(n), 64).unwrap();
             assert_eq!(safe, Bool(false));
         }
-        assert!(shift(op, &byte, &byte, Var(0), Var(1), 64).is_err());
+        for wide in ["u32", "i32", "u64", "i64", "u128", "i128", "usize", "isize"] {
+            assert!(shift(op, &ty(wide), &byte, Var(0), Var(1), 64).is_err());
+        }
     }
     assert!(shift("Rot", &byte, &byte, Var(0), Int(2), 64).is_err());
     assert!(shift("Shl", &byte, &Ty::Bool, Var(0), Int(1), 64).is_err());

@@ -49,7 +49,7 @@ fn reject_unsupported_source_before_backend() {
             "unsupported",
         ),
         (
-            "#[provably::ensures(result==a)] fn f(a:u8)->u8 {a<<a}",
+            "#[provably::ensures(result==a)] fn f(a:u32)->u32 {a<<a}",
             "unsupported",
         ),
         (

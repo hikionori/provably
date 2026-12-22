@@ -163,20 +163,55 @@ pub(super) fn shift(
         "unsupported shift operation {op}"
     );
     let Some(raw) = literal(&y, count_ty) else {
-        bail!("unsupported nonconstant shift count")
+        ensure!(
+            t.bits <= 16,
+            "unsupported nonconstant shift count for a {}-bit operand (maximum 16 bits)",
+            t.bits
+        );
+        let safe = Expr::Int(0)
+            .binary(Op::Le, y.clone())
+            .binary(Op::And, y.clone().binary(Op::Lt, Expr::Int(t.bits.into())));
+        return Ok((select_shift(op, t, &x, &y, 0, t.bits), safe));
     };
     if raw > count_ty.max || raw >= u128::from(t.bits) {
         // The caller emits this mandatory safety goal and assumes it only
         // afterwards. No continuation is reachable for a bad constant count.
         return Ok((Expr::Int(0), Expr::Bool(false)));
     }
-    let k = raw as u32;
-    let result = match (op, k, t.min < 0) {
+    Ok((fixed_shift(op, t, x, raw as u32), Expr::Bool(true)))
+}
+
+/// Under the mandatory count guard the valid counts are exactly 0..bits.
+/// Split [lo, hi) in half until every leaf has one constant shift count.
+/// Never reduce the count modulo the width, including for signed operands.
+fn select_shift(op: &str, t: MachineInt, x: &Expr, count: &Expr, lo: u8, hi: u8) -> Expr {
+    if hi == lo + 1 {
+        return fixed_shift(op, t, x.clone(), lo.into());
+    }
+    let mid = lo + (hi - lo) / 2;
+    count.clone().binary(Op::Lt, Expr::Int(mid.into())).ite(
+        select_shift(op, t, x, count, lo, mid),
+        select_shift(op, t, x, count, mid, hi),
+    )
+}
+
+fn fixed_shift(op: &str, t: MachineInt, x: Expr, k: u32) -> Expr {
+    match (op, k, t.min < 0) {
         (_, 0, _) => x,
         ("Shl", _, false) => x
             .binary(Op::Rem, pow2(u32::from(t.bits) - k))
             .binary(Op::Mul, pow2(k)),
-        ("Shl", _, true) => narrow(x.binary(Op::Mul, pow2(k)), t),
+        // For k > 0 the original sign bit will be discarded. Translate
+        // x into [0, 2^w), then bias the w-k retained bits by half their
+        // modulus. After scaling by 2^k the bias is exactly -MIN.
+        ("Shl", _, true) => {
+            let retained = u32::from(t.bits) - k;
+            x.binary(Op::Sub, Expr::Int(t.min))
+                .binary(Op::Add, pow2(retained - 1))
+                .binary(Op::Rem, pow2(retained))
+                .binary(Op::Mul, pow2(k))
+                .binary(Op::Add, Expr::Int(t.min))
+        }
         ("Shr", _, false) => x.binary(Op::Div, pow2(k)),
         // MIN is divisible by 2^k. Shift the dividend into a nonnegative
         // interval to get floor division even for negative odd values.
@@ -184,8 +219,7 @@ pub(super) fn shift(
             .binary(Op::Sub, Expr::Int(t.min))
             .binary(Op::Div, pow2(k))
             .binary(Op::Add, Expr::Int(t.min >> k)),
-    };
-    Ok((result, Expr::Bool(true)))
+    }
 }
 
 #[cfg(test)]
