@@ -9,6 +9,7 @@ mod execute;
 mod ir;
 mod memory;
 mod mir_data;
+mod mode;
 mod normalize;
 mod process;
 mod project;
@@ -22,6 +23,7 @@ use anyhow::{Context, Result, ensure};
 use clap::Parser;
 use diagnostics::{CODES, Format, Report, Status};
 use mir_data::Span;
+use mode::Mode;
 use std::{
     env,
     path::{Path, PathBuf},
@@ -39,8 +41,12 @@ use std::{
 struct Args {
     /// Rust source for standalone checking. Omit for Cargo discovery.
     file: Option<PathBuf>,
-    #[arg(long,value_parser=["antt","z3"],default_value="antt")]
-    backend: String,
+    /// Proof policy for the entire selection, including dependencies. Defaults to strict.
+    #[arg(long, value_enum, conflicts_with = "backend")]
+    mode: Option<Mode>,
+    /// Compatibility option. antt selects strict, z3 selects fast.
+    #[arg(long, value_parser = ["antt", "z3"])]
+    backend: Option<String>,
     #[arg(long, value_enum, default_value = "human")]
     format: Format,
     #[arg(long)]
@@ -96,6 +102,13 @@ struct Args {
 }
 
 impl Args {
+    fn policy(&self) -> Mode {
+        self.mode.unwrap_or(match self.backend.as_deref() {
+            Some("z3") => Mode::Fast,
+            _ => Mode::Strict,
+        })
+    }
+
     fn options(&self) -> project::Options {
         project::Options {
             manifest_path: self.manifest_path.clone(),
@@ -198,7 +211,7 @@ fn check(args: &Args) -> Result<Run> {
     );
     let started = Instant::now();
     let verified = runtime::check(runtime::Components::Verify {
-        antt: args.backend == "antt",
+        antt: args.policy().kernel(),
     })?;
     check_verified(args, &verified, started)
 }
@@ -248,7 +261,7 @@ fn check_verified(args: &Args, verified: &runtime::Verified, started: Instant) -
     let jobs = args
         .jobs
         .or(cfg.jobs)
-        .unwrap_or(if args.backend == "antt" { 1 } else { 2 });
+        .unwrap_or(if args.policy().kernel() { 1 } else { 2 });
     let steps = args.max_steps.or(cfg.max_steps).unwrap_or(1024);
     ensure!(
         timeout > 0 && steps > 0 && (1..=64).contains(&jobs),
@@ -261,7 +274,7 @@ fn check_verified(args: &Args, verified: &runtime::Verified, started: Instant) -
     let solver = z3()?;
     let antt = tool("ANTT", "antt");
     let cache = if let Some(root) = root
-        && args.backend == "z3"
+        && args.policy() == Mode::Fast
         && !args.no_cache
     {
         cache::Cache::new(&root, &solver, verified)
@@ -272,7 +285,7 @@ fn check_verified(args: &Args, verified: &runtime::Verified, started: Instant) -
     };
     let settings = check::Settings {
         trace: args.trace,
-        backend: &args.backend,
+        mode: args.policy(),
         solver: smt::Solver {
             executable: &solver,
             timeout_ms: timeout,
@@ -313,7 +326,7 @@ fn check_verified(args: &Args, verified: &runtime::Verified, started: Instant) -
     }
     if args.export.is_some() || args.against.is_some() {
         ensure!(
-            args.backend == "antt"
+            args.policy().kernel()
                 && selected.len() == 1
                 && (args.function.is_some()
                     || targets[0]
@@ -352,7 +365,7 @@ fn check_verified(args: &Args, verified: &runtime::Verified, started: Instant) -
                 end_line: 1,
                 end_column: 1,
             };
-            let mut r = Report::new(target.clone(), span, &args.backend);
+            let mut r = Report::new(target.clone(), span, args.policy());
             r.set(
                 Status::Unsupported,
                 format!("no annotated functions in selected target {target}"),
@@ -474,10 +487,11 @@ fn run() -> Result<ExitCode> {
                 end_line: 1,
                 end_column: 1,
             };
+            let mode = args.policy();
             let mut r = Report::new(
                 args.function.unwrap_or_else(|| "<selection>".into()),
                 span,
-                &args.backend,
+                mode,
             );
             let msg = format!("{e:#}");
             r.set(

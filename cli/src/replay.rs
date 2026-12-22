@@ -67,7 +67,7 @@ fn unique_result(scope: &Scope<'_>, entry: &[Expr], solver: &Solver<'_>) -> Resu
         claim: Expr::Bool(false),
         span: scope.body.span.clone(),
     });
-    let Some(model) = solver.model(&p, 0)? else {
+    let Some(model) = solver.model(&p, 0, None)? else {
         return Ok(None);
     };
     let [candidate] = model.as_slice() else {

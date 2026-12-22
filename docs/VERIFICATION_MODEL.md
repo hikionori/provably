@@ -36,6 +36,38 @@ unproved callee, contradictory inputs or an unavailable tool. `InternalError`
 covers inconsistent tool responses and internal failures. See the
 [diagnostic reference](INTEGRATIONS.md#read-the-verifier-report).
 
+## Modes and proof provenance
+
+Modes select how an obligation is discharged. Levels describe the
+property checked. All modes verify the same selected Rust bodies,
+contracts and transitive dependencies, generate the same obligations
+and require feasible entry conditions.
+
+| Invocation | Success evidence | Behavior |
+| --- | --- | --- |
+| `cargo provably --mode strict` | `KernelChecked` | Default. Z3 checks entry feasibility. Every success needs fresh AnTT elaboration and independent core rechecking. Z3 can look for inputs after a refusal. |
+| `cargo provably --mode fast` | `SolverVerified` | Z3 checks satisfiability of entry and refutes each negated obligation. An identical successful Cargo query can use the private cache. This is solver-only assurance. |
+| `cargo provably --mode hybrid` | `KernelChecked` | In the same Z3 process as feasibility, screen the negated goals. A satisfiable one prevents success and triggers witness discovery. Every potential success, including an inconclusive screen, goes through the full strict path. |
+
+`--backend antt` and `--backend z3` are compatibility spellings for
+strict and fast. Mixing the two selectors is a usage error. Only strict
+and hybrid allow `--export` and `--against`. Both ignore the solver cache.
+In hybrid mode the `backend` field names the required proof backend,
+including on rows stopped before proof search. `screening` counts Z3
+answers to the negated goals, excluding the separate feasibility answer.
+Any satisfiable answer skips proof search for that function. No goal in
+such a function acquires a kernel certificate. If entry feasibility is
+unknown, all modes stop without a proof.
+
+`provenance` identifies what evidence was obtained. Only a violation
+reproduced by compiled execution receives `ConcreteCounterexample` and
+`Disproven`. A solver model without successful replay receives
+`UnconfirmedCandidate` and `Unknown`, including with `--no-replay`.
+Inconclusive search without a model, unsupported semantics, blocked
+dependencies and tool faults carry `Unknown`, `Unsupported`, `Blocked`
+and `InternalError` respectively. A failed backend never selects a
+weaker success path.
+
 ## Mathematical statement
 
 For a function f with entry values x, let D(x) be the machine domains and

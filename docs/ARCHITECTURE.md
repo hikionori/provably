@@ -74,6 +74,11 @@ source-only approaches. The previous text interpreter remains a
 The CLI orders ready functions deterministically and can run independent
 preparation and checking work on a bounded Rayon pool. Each AnTT batch
 contains up to 48 dependency-ready functions with independent declarations.
+A [mode](VERIFICATION_MODEL.md#modes-and-proof-provenance) is fixed for
+the entire dependency closure. Hybrid screens goals with the existing entry
+query and excludes any function with a satisfiable negated goal from the
+batch. Both fast and hybrid reuse this answer to skip an extra model probe,
+then validate the solver's fresh SAT response and every returned binding.
 A refusal invalidates the partial module. Remaining functions must pass a new
 check. Tool failures in batching can trigger individual checks of the same
 kind. Export and comparison use individual proofs.

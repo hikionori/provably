@@ -224,6 +224,21 @@
         "message": {"type": "string"},
         "span": {"$ref": "#/$defs/span"},
         "backend": {"enum": ["antt", "z3"]},
+        "mode": {"enum": ["fast", "strict", "hybrid"]},
+        "provenance": {
+          "enum": ["SolverVerified", "KernelChecked", "ConcreteCounterexample",
+            "UnconfirmedCandidate", "Unknown", "Unsupported", "Blocked", "InternalError"]
+        },
+        "screening": {
+          "description": "Hybrid Z3 answers for negated goals. Counts exclude entry feasibility.",
+          "type": "object",
+          "required": ["sat", "unsat", "unknown"],
+          "properties": {
+            "sat": {"$ref": "#/$defs/count"},
+            "unsat": {"$ref": "#/$defs/count"},
+            "unknown": {"$ref": "#/$defs/count"}
+          }
+        },
         "assumptions": {"$ref": "#/$defs/strings"},
         "specification": {"$ref": "#/$defs/specification"},
         "dependencies": {"$ref": "#/$defs/strings"},
@@ -276,18 +291,42 @@
             "replay": {"$ref": "#/$defs/replay"}
           }
         },
-        {"properties": {"status": {"const": "Unknown"}, "code": {"const": "PV0002"}}},
-        {"properties": {"status": {"const": "Unsupported"}, "code": {"const": "PV0003"}}},
-        {"properties": {"status": {"const": "Blocked"}, "code": {"enum": ["PV0004", "PV0006"]}}},
-        {"properties": {"status": {"const": "InternalError"}, "code": {"const": "PV0005"}}}
+        {"properties": {"status": {"const": "Unknown"}, "code": {"const": "PV0002"}, "provenance": {"enum": ["Unknown", "UnconfirmedCandidate"]}}},
+        {"properties": {"status": {"const": "Unsupported"}, "code": {"const": "PV0003"}, "provenance": {"const": "Unsupported"}}},
+        {"properties": {"status": {"const": "Blocked"}, "code": {"enum": ["PV0004", "PV0006"]}, "provenance": {"const": "Blocked"}}},
+        {"properties": {"status": {"const": "InternalError"}, "code": {"const": "PV0005"}, "provenance": {"const": "InternalError"}}}
       ],
+      "dependentRequired": {"mode": ["provenance"], "provenance": ["mode"], "screening": ["mode"]},
       "allOf": [
+        {
+          "if": {"properties": {"backend": {"const": "z3"}}},
+          "then": {"properties": {"mode": {"const": "fast"}}},
+          "else": {"properties": {"mode": {"enum": ["strict", "hybrid"]}, "cached": {"const": false}}}
+        },
+        {
+          "if": {"required": ["screening"]},
+          "then": {"properties": {"mode": {"const": "hybrid"}}}
+        },
+        {
+          "if": {"properties": {"status": {"const": "Proven"}, "backend": {"const": "z3"}}},
+          "then": {"properties": {"provenance": {"const": "SolverVerified"}}}
+        },
+        {
+          "if": {"properties": {"status": {"const": "Proven"}, "backend": {"const": "antt"}}},
+          "then": {"properties": {"provenance": {"const": "KernelChecked"}, "screening": {"properties": {"sat": {"const": 0}}}}}
+        },
+        {
+          "if": {"properties": {"status": {"const": "Unknown"}, "counterexample": {"type": "object"}}},
+          "then": {"properties": {"provenance": {"const": "UnconfirmedCandidate"}}},
+          "else": {"properties": {"provenance": {"not": {"const": "UnconfirmedCandidate"}}}}
+        },
         {
           "if": {"properties": {"status": {"const": "Proven"}}},
           "else": {"properties": {"level": {"type": "null"}, "cached": {"const": false}}}
         },
         {
           "if": {"properties": {"status": {"const": "Disproven"}}},
+          "then": {"properties": {"provenance": {"const": "ConcreteCounterexample"}}},
           "else": {"properties": {"replay": {"type": "null"}}}
         }
       ]

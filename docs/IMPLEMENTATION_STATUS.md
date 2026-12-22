@@ -25,9 +25,12 @@ Two [translation studies](../validation/correspondence/README.md) compare
 They reproduced the checked-in evidence with both backends. A concurrent
 cache write failure reproduced on Linux. Serializing writers and cleanup
 kept the original link-count check intact across 550 repeated test runs.
-Next are assurance modes, profiling, installation and applicability
-measurements, a complete rerun of the frozen controls and independent
-review. No release recommendation has been made.
+The [three modes](VERIFICATION_MODEL.md#modes-and-proof-provenance)
+now report explicit provenance. The mode tests exercised a rejected
+kernel, unknown screening, mixed batches and changed certificate bindings.
+Profiling, installation and applicability measurements, the complete
+frozen-control rerun and independent review are still in progress.
+No release recommendation has been made.
 
 ## Milestone matrix
 

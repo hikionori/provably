@@ -155,14 +155,27 @@ impl Solver<'_> {
     }
 
     /// One eval per line avoids parsing arbitrary SMT model definitions.
-    pub fn model(&self, p: &Problem, goal: usize) -> Result<Option<Vec<String>>> {
+    pub fn model(
+        &self,
+        p: &Problem,
+        goal: usize,
+        screened: Option<Answer>,
+    ) -> Result<Option<Vec<String>>> {
         p.validate()?;
         let g = p.goals.get(goal).context("missing goal")?;
         let mut s = start(p)?;
         query(&mut s, &g.facts, Some(&g.claim))?;
-        // First ask only for SAT, since evaluating a model after UNSAT is an error.
-        if self.invoke(&s)?.trim() != "sat" {
-            return Ok(None);
+        // Never ask for values after UNSAT. A screening answer from the
+        // identical query saves a separate probe. The model response itself
+        // must still start with SAT and have exactly one value per variable.
+        match screened {
+            Some(Answer::Sat) => {}
+            Some(Answer::Unsat | Answer::Unknown) => return Ok(None),
+            None => match self.invoke(&s)?.trim() {
+                "sat" => {}
+                "unsat" | "unknown" => return Ok(None),
+                other => bail!("invalid Z3 model verdict {other:?}"),
+            },
         }
         for i in 0..p.vars.len() {
             writeln!(s, "(eval v{i} :completion true)")?;

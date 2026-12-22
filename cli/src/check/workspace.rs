@@ -104,7 +104,7 @@ impl Settings<'_> {
         let mut pending = BTreeMap::new();
         for key in graph.reachable(&roots) {
             let b = graph.bodies[&key];
-            let mut r = Report::new(graph.label(&key), b.span.clone(), self.backend);
+            let mut r = Report::new(graph.label(&key), b.span.clone(), self.mode);
             let mut deps = graph.edges(&key);
             r.dependencies = deps.iter().map(|d| graph.label(d)).collect();
             match Specification::extract(&targets[key.0].1, b) {
@@ -197,6 +197,7 @@ impl Settings<'_> {
                     &mut prepared
                         .iter_mut()
                         .filter_map(|(_, _, q)| q.as_mut())
+                        .filter(|q| self.mode.needs_proof(&q.answers))
                         .collect::<Vec<_>>(),
                 );
                 let finished = prepared

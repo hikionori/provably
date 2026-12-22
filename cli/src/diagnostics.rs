@@ -2,6 +2,7 @@ use crate::{
     execute::Flow,
     ir::Problem,
     mir_data::{Body, Span},
+    mode::{Mode, Provenance, Screening},
     replay::Replay,
     spec::Specification,
 };
@@ -78,7 +79,11 @@ pub struct Report {
     pub code: &'static str,
     pub message: String,
     pub span: Span,
-    pub backend: String,
+    pub backend: &'static str,
+    pub mode: Mode,
+    pub provenance: Provenance,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub screening: Option<Screening>,
     pub assumptions: Vec<String>,
     pub specification: Specification,
     pub dependencies: Vec<String>,
@@ -97,14 +102,17 @@ pub struct Report {
 }
 
 impl Report {
-    pub fn new(function: String, span: Span, backend: &str) -> Self {
+    pub fn new(function: String, span: Span, mode: Mode) -> Self {
         Self {
             function,
             status: Status::InternalError,
             code: "PV0005",
             message: String::new(),
             span,
-            backend: backend.into(),
+            backend: mode.backend(),
+            mode,
+            provenance: Provenance::InternalError,
+            screening: None,
             assumptions: vec![],
             specification: Specification::default(),
             dependencies: vec![],
@@ -120,6 +128,16 @@ impl Report {
         }
     }
     pub fn set(&mut self, status: Status, message: impl Into<String>) {
+        self.provenance = match status {
+            Status::Proven if self.mode.kernel() => Provenance::KernelChecked,
+            Status::Proven => Provenance::SolverVerified,
+            Status::Disproven => Provenance::ConcreteCounterexample,
+            Status::Unknown if self.counterexample.is_some() => Provenance::UnconfirmedCandidate,
+            Status::Unknown => Provenance::Unknown,
+            Status::Unsupported => Provenance::Unsupported,
+            Status::Blocked => Provenance::Blocked,
+            Status::InternalError => Provenance::InternalError,
+        };
         self.level = (status == Status::Proven).then_some(
             if self.specification.ensures.is_empty()
                 && self.specification.frames.is_empty()
@@ -136,7 +154,7 @@ impl Report {
             },
         );
         self.evidence_level =
-            (status == Status::Proven && self.backend == "antt" && self.artifact.is_some())
+            (status == Status::Proven && self.mode.kernel() && self.artifact.is_some())
                 .then_some("L5");
         self.status = status;
         self.code = CODES[status as usize].0;
@@ -206,7 +224,10 @@ fn sarif(reports: &[Report], coverage: &[Coverage]) -> serde_json::Value {
         .collect::<Vec<_>>();
     json!({"version":"2.1.0","$schema":"https://json.schemastore.org/sarif-2.1.0.json","runs":[{
         "tool":{"driver":{"name":"Provably","version":env!("CARGO_PKG_VERSION"),"rules":rules}},
-        "results":results,"columnKind":"unicodeCodePoints","properties":{"coverage":coverage,"checked":reports.len(),"proven":reports.iter().filter(|r|r.status==Status::Proven).count()}
+        "results":results,"columnKind":"unicodeCodePoints","properties":{
+            "coverage":coverage,"checked":reports.len(),"proven":reports.iter().filter(|r|r.status==Status::Proven).count(),
+            "verification":reports.iter().map(|r|json!({"function":r.function,"mode":r.mode,"backend":r.backend,"provenance":r.provenance})).collect::<Vec<_>>()
+        }
     }]})
 }
 
@@ -246,22 +267,26 @@ pub fn output(
             for r in reports {
                 if r.status == Status::Proven {
                     println!(
-                        "PROVED {} · {} obligations · {}{} · {}",
+                        "PROVED {} · {} obligations · {}{} · {} · {} · {:?}",
                         r.function,
                         r.obligations,
                         r.backend,
                         if r.cached { " (cached)" } else { "" },
-                        r.level.unwrap_or("unchecked")
+                        r.level.unwrap_or("unchecked"),
+                        r.mode.name(),
+                        r.provenance
                     );
                 } else {
                     eprintln!(
-                        "UNPROVED {} · {} {:?} · {}:{}:{}\n  {}",
+                        "UNPROVED {} · {} {:?} · {}:{}:{} · {} · {:?}\n  {}",
                         r.function,
                         r.code,
                         r.status,
                         r.span.file,
                         r.span.line,
                         r.span.column,
+                        r.mode.name(),
+                        r.provenance,
                         r.message
                     );
                     if let Some(model) = &r.counterexample {

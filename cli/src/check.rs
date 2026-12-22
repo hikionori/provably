@@ -7,6 +7,7 @@ use crate::{
     execute::{self, Registry},
     ir::Problem,
     mir_data::{Body, Crate, Term},
+    mode::{Mode, Screening},
     replay,
     smt::{Answer, Solver},
     spec::Specification,
@@ -20,7 +21,7 @@ use std::{
 
 pub struct Settings<'a> {
     pub trace: bool,
-    pub backend: &'a str,
+    pub mode: Mode,
     pub solver: Solver<'a>,
     pub antt: &'a Path,
     pub max_steps: usize,
@@ -108,6 +109,10 @@ impl Settings<'_> {
                 flow,
             }));
         }
+        ensure!(
+            self.cache.is_none() || self.mode == Mode::Fast,
+            "solver cache cannot supply a kernel proof"
+        );
         if let Some(cache) = &self.cache
             && cache.hit(&p).unwrap_or(false)
         {
@@ -118,7 +123,15 @@ impl Settings<'_> {
             );
             return Ok(None);
         }
-        let (sat, answers) = self.solver.check(&p, self.backend == "z3")?;
+        let screen = self.mode != Mode::Strict;
+        let (sat, answers) = self.solver.check(&p, screen)?;
+        ensure!(
+            !screen || answers.len() == p.goals.len(),
+            "incomplete solver screening"
+        );
+        if self.mode == Mode::Hybrid {
+            r.screening = Some(Screening::from_answers(&answers));
+        }
         match sat {
             Answer::Unsat => {
                 r.set(
@@ -149,7 +162,7 @@ impl Settings<'_> {
     /// Batching is an optimization only. A timeout, protocol mismatch or
     /// backend error discards the whole batch. No proof is then reused.
     fn batch(&self, queries: &mut [&mut Query<'_>]) {
-        if self.backend != "antt"
+        if !self.mode.kernel()
             || self.export.is_some()
             || self.against.is_some()
             || queries.len() < 2
@@ -184,47 +197,55 @@ impl Settings<'_> {
             answers,
             batch_failures,
         } = query;
-        let failures = if let Some(refused) = batch_failures {
-            ensure!(
-                self.backend == "antt" && self.export.is_none() && self.against.is_none(),
-                "invalid proof batch"
-            );
-            refused
-        } else if let Some(dir) = self.against.filter(|_| selected) {
+        let needs_proof = self.mode.needs_proof(&answers);
+        if let Some(dir) = self.against.filter(|_| selected) {
             let expected = binding::metadata(c, r, self.source)?;
             if let Err(e) = binding::check(dir, &expected, &p) {
                 r.set(Status::Blocked, format!("proof binding mismatch: {e:#}"));
                 return Ok(());
             }
+        }
+        let failures = if !needs_proof {
+            ensure!(
+                batch_failures.is_none() && answers.len() == p.goals.len(),
+                "missing or overlapping evidence"
+            );
+            answers
+                .iter()
+                .enumerate()
+                .filter_map(|(i, v)| (*v != Answer::Unsat).then_some(i))
+                .collect::<Vec<_>>()
+        } else if let Some(refused) = batch_failures {
+            ensure!(
+                self.mode.kernel() && self.export.is_none() && self.against.is_none(),
+                "invalid proof batch"
+            );
+            refused
+        } else if let Some(dir) = self.against.filter(|_| selected) {
             antt::recheck_against(self.antt, dir, self.solver.timeout_ms, &p)?;
             r.artifact = Some(dir.display().to_string());
             vec![]
-        } else if self.backend == "antt" {
+        } else {
             antt::prove(
                 &p,
                 self.antt,
                 self.export.filter(|_| selected),
                 self.solver.timeout_ms,
             )?
-        } else {
-            answers
-                .iter()
-                .enumerate()
-                .filter_map(|(i, v)| (*v != Answer::Unsat).then_some(i))
-                .collect::<Vec<_>>()
         };
         ensure!(
             failures.iter().all(|i| *i < p.goals.len()),
             "unknown goal index"
         );
         if failures.is_empty() {
+            ensure!(needs_proof == self.mode.kernel(), "missing kernel evidence");
             if let Some(dir) = self.export.filter(|_| selected) {
                 binding::write(dir, &binding::metadata(c, r, self.source)?)?;
                 r.artifact = Some(dir.display().to_string());
             }
             r.set(
                 Status::Proven,
-                if self.backend == "antt" {
+                if self.mode.kernel() {
                     "AnTT and antt-core accepted every goal"
                 } else {
                     "Z3 refuted every negated goal"
@@ -248,10 +269,10 @@ impl Settings<'_> {
                 span: goal.span.clone(),
             });
             reasons.push(goal.kind.clone());
-            if r.counterexample.is_some() || answers.get(index) == Some(&Answer::Unknown) {
+            if r.counterexample.is_some() {
                 continue;
             }
-            if let Some(values) = self.solver.model(&p, index)? {
+            if let Some(values) = self.solver.model(&p, index, answers.get(index).copied())? {
                 let mut model = BTreeMap::new();
                 for ((key, _), v) in p.vars.iter().take(inputs).zip(values) {
                     model.entry(key.clone()).or_insert(v);

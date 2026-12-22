@@ -1,0 +1,195 @@
+//! The requested policy applies to the whole dependency closure. No solver
+//! result can stand in for a missing or rejected kernel certificate.
+use serde_json::Value;
+use std::{fs, path::Path, process::Command};
+
+fn run(input: &str, flags: &[&str], tool: Option<(&str, &Path)>, code: i32) -> Value {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("mode.rs");
+    fs::write(&file, input).unwrap();
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_cargo-provably"));
+    cmd.arg(&file).args(["--format", "json"]).args(flags);
+    if let Some((k, v)) = tool {
+        cmd.env(k, v);
+    }
+    let out = cmd.output().unwrap();
+    let stdout = String::from_utf8(out.stdout).unwrap();
+    assert_eq!(
+        out.status.code(),
+        Some(code),
+        "{stdout} {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    serde_json::from_str(&stdout).unwrap()
+}
+
+const GOOD: &str = "#[ensures(result == x)] pub fn keep(x: u8) -> u8 {x}";
+const BAD: &str = "#[ensures(result == x)] pub fn wrong(x: u8) -> u8 {if x == 255 {0} else {x}}";
+
+#[test]
+fn legacy_and_mode_options_cannot_conflict() {
+    let out = Command::new(env!("CARGO_BIN_EXE_cargo-provably"))
+        .args(["--mode", "strict", "--backend", "z3"])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&out.stderr).contains("--backend"));
+}
+
+#[test]
+#[ignore = "requires driver, AnTT, Z3"]
+fn old_flags_are_exact_aliases_and_failures_have_distinct_evidence() {
+    let default = run(GOOD, &[], None, 0);
+    for (mode, backend, proof) in [
+        ("strict", "antt", "KernelChecked"),
+        ("hybrid", "antt", "KernelChecked"),
+        ("fast", "z3", "SolverVerified"),
+    ] {
+        let v = run(GOOD, &["--mode", mode], None, 0);
+        let r = &v["results"][0];
+        assert_eq!(r["status"], "Proven");
+        assert_eq!(r["mode"], mode);
+        assert_eq!(r["backend"], backend);
+        assert_eq!(r["provenance"], proof);
+        assert_eq!(r["cached"], false);
+        if mode == "hybrid" {
+            assert_eq!(r["screening"]["unsat"], r["obligations"]);
+        } else {
+            let alias = run(GOOD, &["--backend", backend], None, 0);
+            assert_eq!(alias["results"][0]["mode"], mode);
+            assert_eq!(alias["results"][0]["provenance"], proof);
+            assert!(r.get("screening").is_none());
+        }
+        let bad = run(BAD, &["--mode", mode], None, 1);
+        let bad = &bad["results"][0];
+        assert_eq!(bad["status"], "Disproven");
+        assert_eq!(bad["provenance"], "ConcreteCounterexample");
+        assert_eq!(bad["counterexample"]["x"], "255");
+        assert_eq!(bad["replay"]["value"], "0u8");
+        assert_eq!(bad["replay"]["z3_unique_result"], "255u8");
+        let candidate = run(BAD, &["--mode", mode, "--no-replay"], None, 1);
+        assert_eq!(candidate["results"][0]["status"], "Unknown");
+        assert_eq!(
+            candidate["results"][0]["provenance"],
+            "UnconfirmedCandidate"
+        );
+        assert!(candidate["results"][0]["replay"].is_null());
+    }
+    assert_eq!(default["results"][0]["mode"], "strict");
+    assert_eq!(default["results"][0]["provenance"], "KernelChecked");
+}
+
+#[test]
+#[ignore = "requires driver, AnTT, Z3"]
+fn hybrid_mixed_batch_blocks_the_caller_and_rechecks_valid_peers() {
+    let src = format!(
+        "{GOOD}\n{BAD}\n{}",
+        r#"
+#[ensures(result == n)] pub fn relay(n: u8) -> u8 {keep(n)}
+#[ensures(result == n)] pub fn trusts_wrong(n: u8) -> u8 {wrong(n)}
+#[ensures(result == (x < 8))] pub fn small(x: u8) -> bool {x < 8}
+#[requires(x > 3)] #[requires(x < 3)] #[ensures(result == x)] pub fn impossible(x: u8) -> u8 {x}
+#[ensures(result == x)] pub fn wraps(x: u8) -> u8 {x.wrapping_add(0)}
+#[ensures(result == x)] pub fn float_identity(x: f32) -> f32 {x}
+"#
+    );
+    let doc = run(&src, &["--mode", "hybrid", "-j", "2"], None, 2);
+    let rows = doc["results"].as_array().unwrap();
+    assert_eq!(rows.len(), 8);
+    for r in rows {
+        assert_eq!(r["mode"], "hybrid");
+        assert_eq!(r["cached"], false);
+        let expected = match r["function"].as_str().unwrap() {
+            "keep" | "relay" | "small" => ("Proven", "KernelChecked"),
+            "wrong" => {
+                assert_eq!(r["screening"]["sat"], 1);
+                ("Disproven", "ConcreteCounterexample")
+            }
+            "trusts_wrong" | "impossible" | "wraps" => ("Blocked", "Blocked"),
+            "float_identity" => ("Unsupported", "Unsupported"),
+            _ => panic!("wrong selection"),
+        };
+        assert_eq!(r["status"], expected.0, "{r}");
+        assert_eq!(r["provenance"], expected.1);
+    }
+}
+
+#[test]
+#[ignore = "requires driver, Z3 and AnTT"]
+fn fast_never_exports_a_kernel_artifact_and_hybrid_checks_fresh_binding() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("evidence");
+    let p = path.to_str().unwrap();
+    let fast = run(GOOD, &["--mode", "fast", "--export", p], None, 2);
+    assert_eq!(fast["results"][0]["provenance"], "Unsupported");
+    assert!(!path.exists());
+    let hybrid = run(GOOD, &["--mode", "hybrid", "--export", p], None, 0);
+    assert_eq!(hybrid["results"][0]["evidence_level"], "L5");
+    assert_eq!(hybrid["results"][0]["provenance"], "KernelChecked");
+    // A changed source path and implementation cannot adopt the old certificate.
+    let changed = run(BAD, &["--mode", "hybrid", "--against", p], None, 2);
+    assert_eq!(changed["results"][0]["status"], "Blocked");
+    assert!(
+        changed["results"][0]["message"]
+            .as_str()
+            .unwrap()
+            .contains("binding mismatch")
+    );
+}
+
+#[cfg(unix)]
+#[test]
+#[ignore = "requires driver, Z3 and AnTT on Unix"]
+fn no_kernel_downgrade_even_on_unsat_and_unknown_screening() {
+    use std::os::unix::fs::{PermissionsExt, symlink};
+    let dir = tempfile::tempdir().unwrap();
+    let base = dir.path();
+    let real = std::env::var_os("ANTT")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| Path::new(env!("CARGO_MANIFEST_DIR")).join("../target/tools/antt"))
+        .canonicalize()
+        .unwrap();
+    let bin = base.join("target/release");
+    fs::create_dir_all(&bin).unwrap();
+    symlink(real.join("lib"), base.join("lib")).unwrap();
+    symlink(real.join("target/release/antt"), bin.join("antt")).unwrap();
+    symlink("/bin/false", bin.join("antt-core")).unwrap();
+    for mode in ["hybrid", "strict"] {
+        let v = run(GOOD, &["--mode", mode], Some(("ANTT", base)), 2);
+        let r = &v["results"][0];
+        assert_eq!(r["status"], "InternalError");
+        assert_eq!(r["provenance"], "InternalError");
+        assert!(
+            r["message"]
+                .as_str()
+                .unwrap()
+                .contains("core recheck failed")
+        );
+    }
+    let v = run(GOOD, &["--mode", "fast"], Some(("ANTT", base)), 0);
+    assert_eq!(v["results"][0]["provenance"], "SolverVerified");
+    let v = run(BAD, &["--mode", "hybrid"], Some(("ANTT", base)), 1);
+    assert_eq!(v["results"][0]["provenance"], "ConcreteCounterexample");
+    // Protocol fixtures exercise UNKNOWN separately from a truncated reply.
+    let z = base.join("z3");
+    for (reply, status, code) in [
+        ("sat\\nunknown", "Proven", 0),
+        ("unknown\\nunsat", "Unknown", 1),
+        ("sat", "InternalError", 2),
+        ("sat\\nunsat\\nunsat", "InternalError", 2),
+    ] {
+        fs::write(
+            &z,
+            format!("#!/bin/sh\ncat >/dev/null\nprintf '{reply}\\n'\n"),
+        )
+        .unwrap();
+        fs::set_permissions(&z, fs::Permissions::from_mode(0o700)).unwrap();
+        let v = run(GOOD, &["--mode", "hybrid"], Some(("Z3", &z)), code);
+        let r = &v["results"][0];
+        assert_eq!(r["status"], status, "{r}");
+        if status == "Proven" {
+            assert_eq!(r["screening"]["unknown"], 1);
+            assert_eq!(r["provenance"], "KernelChecked");
+        }
+    }
+}
