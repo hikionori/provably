@@ -69,7 +69,7 @@ Each goal has its own universally quantified inputs and hypotheses. All theorem 
 * Compare `a − b` and `c − d` by comparing `a + d` and `c + b`. Addition is componentwise. Negation swaps components. Multiplication distributes with like signs positive. Only the explicit `NatSub` operator truncates a difference at zero.
 * Before division, normalize each pair to `(max(x − n, 0), max(n − x, 0))`. At most one component of a normalized pair is positive. Sum the two same-sign natural quotients for the positive component, and the opposite-sign quotients for the negative component. A divisor component of zero contributes zero. Take remainders of each normalized dividend component by the divisor magnitude. This gives Rust's rounding and remainder sign. Both operators are total in the logic. Rust's panic cases require separate verification conditions.
 * Boolean inputs use zero for false and positive naturals for true. A predicate's distance is zero precisely when true. For non-strict order it is the truncated difference of the operands, for strict order that difference with one added to the left operand, and for equality the sum of both truncated differences. Distances add for conjunction and take the minimum for disjunction. Subtracting a distance from one with truncation gives a zero-or-one indicator for conditional expressions.
-* Each statement first uses `first_of` with `omega` and `grind`. If an equality is in scope, the generated proof tries `simp` with that hypothesis first. A failed search can trigger one polynomial retry as described below. No partial bundle is certified. The final core recheck passes `--show` for **every** goal. No external solver result substitutes for a failed kernel check.
+* Native search uses `first_of` with `omega` and `grind`. If an equality is in scope, the generated proof tries `simp` with that hypothesis first. A failed search can trigger one polynomial retry as described below. No partial bundle is certified. The final core recheck passes `--show` for **every** goal. No external solver result substitutes for a failed kernel check.
 * Generation rejects expansion beyond 64 KiB per arithmetic term, 4 MiB per generated module, 1,024 variables or 4,096 obligations. The compiler adapter and symbolic executor also have independent bounds. A refusal at any bound cannot yield a proof.
 
 ### Exact finite selector splits
@@ -101,9 +101,37 @@ emit complementary guards and preserve operand order.
 A single budget of seven binary splits per comparison permits at most
 eight leaves. If the plan will not fit, the whole comparison retains its
 original indicator encoding. No path is discarded. The selector rule has
-priority. Regression tests check both operand positions, nested choices,
+priority. Nested lookup trees consisting entirely of literals retain their
+compact symbolic form without selector bounds. Regression tests check both operand positions, nested choices,
 signed remainders, casts through 128 bits and the original 40 wraparound
 pairs, including their source digests.
+
+### Signed product safety
+
+The natural components of an integer pair can be arbitrarily large even
+when their difference fits in one byte. For a small quadratic or cubic
+range check `lo ≤ p && p ≤ hi`, the encoder can normalize the two parts of
+each linear factor before multiplication. The positive and negative parts
+now have separate bounds. The encoder keeps both inequalities in a product
+and preserves the original quantified variables and hypotheses.
+
+[Range hints](../cli/src/antt/encoding/range.rs) use literal bounds already
+present in the premises and checked host arithmetic on sums and differences.
+For example two signed bytes have a difference in [−255, 255]. A local
+`let` asks `omega` to prove the upper bound for each natural component,
+then `grind` proves bounds for their products. Neither the estimates nor
+the products enter the hypotheses. A bad hint cannot pass as an axiom.
+All local definitions and the final result must pass independent core
+rechecking. If hints cannot be synthesized within the term, numeric or
+count budget, the ordinary translation remains available.
+
+`TacticRefused` can also mean a malformed call or a kernel rejection.
+Only a documented search miss, bound or unsupported tactic class counts
+as an ordinary refusal for `NoProofFound` and `TacticRefused`. The pinned
+ring decision procedure can display its mismatch as `SidesDiffer` directly
+or after computing `Alike`. In either form the generated proof must be
+using ring and the diagnostic must reject its final unit witness. An
+unexpected mismatch is still an error.
 
 ### Checked polynomial identities
 
@@ -139,7 +167,7 @@ An export is for a single verification problem. Use an empty or new directory. `
 
 `proof-dependencies.json` indexes the evidence. Each goal entry has the original position in `problem.json`. Entries for premises and claims are SHA-256 digests of their compact serde JSON expressions. Compare them only with the same variable table, identified by `variables_sha256`. Equal digests identify repeated formulas. They do not establish why the translator was entitled to add a premise. The index lists content hashes of the transitive definitions in each **statement**, the kernel's counts of dependencies including the **body**, and the number of items using native code. The full proof body remains in the checked module. Every verification parses one complete dependency paragraph per theorem and rejects missing, duplicate or out-of-order statements, conflicting digests and misplaced summaries. The recheck rebuilds the index from the stored problem and the checker output. The caller must separately track and verify Rust dependencies.
 
-The current index format `provably-proof-index-2` records the generated `strategy` for each goal. A reflected proof names its checked library function. A native search records the ordered `first_of` candidates, including the generated equality premise name for `simp` when used. Its `winner` is `null` because neither the project report nor the core listing identifies the successful alternative. Re-export development bundles with an older index from their source. The verifier requires an exact match to the current index format.
+The current index format `provably-proof-index-2` records the generated `strategy` for each goal. A reflected proof names its checked library function. Where present, `checked_lemmas` records local bound proofs that precede tactic selection. A native search records the ordered `first_of` candidates, including the generated equality premise name for `simp` when used. Its `winner` is `null` because neither the project report nor the core listing identifies the successful alternative. Re-export development bundles with an older index from their source. The verifier requires an exact match to the current index format.
 
 `cargo provably recheck DIR` regenerates the AnTT source and tactic choices from the stored conditions, runs a fresh check, verifies integrity, rechecks both sets of whole modules using the proved kernel and compares the resulting lists of statements and their dependencies. This deliberately requires the installed AnTT tools and library. A checksum alone is insufficient because an unrelated theorem could have the same name. Rechecking proves the **stored implications**. It neither establishes satisfiability of assumptions nor verifies a current Rust program against those implications. Rerun the project verification with `--against DIR` for that. This compares the decoded problem to the compiler's current problem, then sends the current in-memory problem to the proof checker. Treat bundles as trusted inputs and keep them immutable during a run.
 

@@ -43,6 +43,39 @@ fn task(goals: Vec<Goal>) -> Problem {
 }
 
 #[test]
+fn tactic_errors_are_not_all_search_misses() {
+    let mut e = json!({"kind":"TacticRefused", "matter":{"class":"nothing-found"}});
+    assert!(search_miss(&e));
+    for class in [
+        "kernel-refused-what-was-built",
+        "call-ill-formed",
+        "entry-unusable",
+        "not-said",
+    ] {
+        e["matter"]["class"] = json!(class);
+        assert!(!search_miss(&e));
+    }
+    assert!(!search_miss(&json!({"kind":"NoProofFound"})));
+}
+
+#[test]
+fn normalized_ring_disagreement_must_still_reject_the_unit_witness() {
+    let msg = "expected type `SidesDiffer {C = ℕ} left right`, but this has type `Unit {?ℓ0}`";
+    assert!(Reflection::Ring.refused(msg));
+    let computed = "computed as far as they go, the two types are `SidesDiffer {C = ℕ} p q` (expected) and `Unit {0}` (found): expected type `Alike {0} {R = ℕ} ℕ_setting p q`";
+    assert!(Reflection::Ring.refused(computed));
+    assert!(!Reflection::Ring.refused(&computed.replace("Unit", "ℕ")));
+    assert!(!Reflection::Nlinarith.refused(msg));
+    for invalid in [
+        msg.replace("SidesDiffer", "Alike"),
+        msg.replace("Unit", "ℕ"),
+        msg.replace("ℕ", "ℚ"),
+    ] {
+        assert!(!Reflection::Ring.refused(&invalid));
+    }
+}
+
+#[test]
 fn only_a_pinned_simp_miss_in_a_generated_tactic_is_a_refusal() {
     let error = json!({
         "kind": "RewriteNoOccurrence",
@@ -616,7 +649,7 @@ fn nested_comparisons_split_repeated_tests_once_and_keep_large_choices_symbolic(
     let choice = |k| cond(k).ite(Int(10), Int(20));
     let same = choice(5).binary(Add, Int(3)).binary(Le, choice(5));
     let different = choice(5).binary(Le, choice(6));
-    let mut chain = Int(0);
+    let mut chain = x.clone();
     for k in 1..=8 {
         chain = cond(k).ite(chain, Int(k));
     }

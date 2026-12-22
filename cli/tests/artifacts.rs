@@ -72,3 +72,33 @@ fn exported_proof_is_bound_to_a_target_and_its_dependencies() {
     fs::write(artifact.join("problem.json"), "{}").unwrap();
     assert!(!run(&file, "--against", &artifact).status.success());
 }
+
+#[test]
+#[ignore = "requires driver, Z3, AnTT and antt-core"]
+fn signed_products_record_checked_local_bounds_and_reject_a_changed_index() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("range.rs");
+    fs::write(
+        &file,
+        "#[ensures(result == x*y)] fn keep(x:i8,y:i8) -> i16 { x as i16 * y as i16 }",
+    )
+    .unwrap();
+    let proof = dir.path().join("evidence");
+    let out = run(&file, "--export", &proof);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stdout)
+    );
+    let index = proof.join("proof-dependencies.json");
+    let mut data: Value = serde_json::from_slice(&fs::read(&index).unwrap()).unwrap();
+    let lemmas = &mut data["goals"][0]["strategy"]["checked_lemmas"];
+    let snippet = lemmas.as_str().unwrap();
+    assert!(snippet.contains(" = omega in ") && snippet.contains(" = grind in "));
+    let source = fs::read_to_string(proof.join("Lib.antt")).unwrap();
+    assert!(source.contains(snippet));
+    assert!(run(&file, "--against", &proof).status.success());
+    *lemmas = Value::Null;
+    fs::write(index, serde_json::to_vec_pretty(&data).unwrap()).unwrap();
+    assert!(!run(&file, "--against", &proof).status.success());
+}

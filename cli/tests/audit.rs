@@ -192,3 +192,36 @@ fn forty_nested_conditional_proofs_and_their_original_mutations() {
         }
     }
 }
+
+// Frozen originals and their negative controls from arithmetic/corpus.py
+// and formulas/{division,quantifiers,identities}.rs.
+#[test]
+#[ignore = "requires driver, both solvers, full AnTT library and replay"]
+fn signed_products_residues_conversions_and_bounded_quantifiers() {
+    for backend in ["antt", "z3"] {
+        for (src, pairs) in [
+            (include_str!("audit/arithmetic.rs"), 11),
+            (include_str!("audit/identities.rs"), 4),
+            (include_str!("audit/formulas.rs"), 3),
+        ] {
+            let mut originals = std::collections::BTreeSet::new();
+            let mut mutations = std::collections::BTreeSet::new();
+            for row in verify(src, backend, pairs * 2, 1) {
+                let name = row["function"].as_str().unwrap();
+                assert!(src.contains(&format!("fn {name}(")));
+                if let Some(key) = name
+                    .strip_suffix("_bad")
+                    .or_else(|| name.strip_suffix("_mutant"))
+                {
+                    assert_eq!(row["status"], "Disproven", "{row}");
+                    assert!(row["replay"].is_object());
+                    assert!(mutations.insert(key.to_owned()));
+                } else {
+                    assert_eq!(row["status"], "Proven", "{row}");
+                    assert!(originals.insert(name.trim_end_matches("_original").to_owned()));
+                }
+            }
+            assert_eq!(originals, mutations);
+        }
+    }
+}

@@ -47,6 +47,8 @@ struct Theorem<'a> {
 enum Strategy {
     // The pinned report does not say which first_of alternative succeeded.
     FirstOf {
+        #[serde(skip_serializing_if = "Option::is_none")]
+        checked_lemmas: Option<String>,
         candidates: Vec<String>,
         winner: Option<&'static str>,
     },
@@ -187,6 +189,7 @@ pub(super) fn index(problem: &Problem, evidence: &Evidence, plan: &Plan) -> Resu
     for (i, goal) in problem.goals.iter().enumerate() {
         let strategy = match plan.for_goal(i) {
             None => Strategy::FirstOf {
+                checked_lemmas: encoding::local_lemmas(&problem.vars, goal),
                 candidates: encoding::candidates(goal),
                 winner: None,
             },

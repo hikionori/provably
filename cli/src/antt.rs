@@ -38,8 +38,17 @@ impl Reflection {
         // the specific reflected decision procedure used in this goal.
         match self {
             Self::Ring => {
-                message.contains("expected type `Alike ℕ_setting ")
-                    && message.contains("SidesDiffer")
+                // The pretty-printer may normalize the expected Alike
+                // proposition before rendering it. It must still be the
+                // explicit negative result of the polynomial comparison
+                // against the final Unit witness.
+                (message.starts_with("expected type `SidesDiffer {C = ℕ} ")
+                    && message.contains("`, but this has type `Unit"))
+                    || (message.starts_with(
+                        "computed as far as they go, the two types are `SidesDiffer {C = ℕ} ",
+                    ) && message.contains("` (expected) and `Unit {0}` (found)")
+                        && message.contains("expected type `Alike ")
+                        && message.contains("ℕ_setting"))
             }
             // On large examples the pretty-printer first shows 'Passes' and
             // then the normalized mismatch as a separate comparison.
@@ -114,14 +123,26 @@ fn declarations(n: usize) -> Vec<String> {
 /// rather than a refusal from omega or grind. Other RewriteNoOccurrence
 /// findings (e.g. trying to unfold an axiom) are not ordinary search misses.
 fn simp_miss(error: &Value, script: &Script, index: usize) -> bool {
+    let name = format!("goal{index} ");
     error["kind"] == "RewriteNoOccurrence"
         && error["matter"]["class"] == "nothing-found"
         && error["matter"]["code"] == "simp-no-instance"
         && error["matter"]["tactic"]["spelled"] == "simp"
         && script.plan.for_goal(index).is_none()
-        && script.source.lines().any(|line| {
-            line.starts_with(&format!("goal{index} ")) && line.contains(" = first_of (simp h")
-        })
+        && script
+            .source
+            .lines()
+            .any(|line| line.starts_with(&name) && line.contains(" first_of (simp h"))
+}
+
+fn search_miss(error: &Value) -> bool {
+    matches!(
+        error["kind"].as_str(),
+        Some("NoProofFound" | "TacticRefused")
+    ) && matches!(
+        error["matter"]["class"].as_str(),
+        Some("nothing-found" | "bound-met" | "not-yet-supported")
+    )
 }
 
 /// Parse the pinned project's JSON response rather than trusting fragments of
@@ -263,9 +284,10 @@ fn report(out: &Output, count: usize, script: &Script) -> Result<Vec<usize>> {
             item["status"] == "rejected"
                 && !errors.is_empty()
                 && errors.iter().all(|e| {
-                    matches!(e["kind"].as_str(), Some("NoProofFound" | "TacticRefused"))
+                    search_miss(e)
                         || simp_miss(e, script, i)
                         || (e["kind"] == "TypeMismatch"
+                            && e["matter"]["code"] == "type-of-a-term"
                             && script.plan.for_goal(i).is_some_and(|tactic| {
                                 e["message"].as_str().is_some_and(|s| tactic.refused(s))
                             }))

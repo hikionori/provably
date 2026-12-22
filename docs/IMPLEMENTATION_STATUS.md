@@ -14,11 +14,20 @@ matched. The historical smoke test reproduced the original observations.
 The [hosted check on 9091d60](https://github.com/hikionori/provably/actions/runs/51049231356)
 passed. JSON traces now expose MIR, path and goal indices, mutable exit
 slots and both raw and normalized problems. Replay confirmed the twelve
-original simplifier misses on the implementation branch. The signed
-quotient reconstruction and bounded quantifier examples now close with
-AnTT. Nested choices, casts and nonlinear machine safety still need work.
-The earlier negative controls remain frozen. A complete rerun, comparison
-and independent review are still required before a release decision.
+original simplifier misses on the implementation branch. Bounded splits
+close the 40 wraparound controls. Each mutation still replays as wrong.
+The [audit regressions](../cli/tests/audit.rs) also cover signed product
+safety, quotient reconstruction, large casts and quantified conditions.
+Range lemmas are kernel checked and recorded in the proof index.
+
+Two [translation studies](../validation/correspondence/README.md) compare
+402,564 compiled inputs to separate reference models and 301 obligations.
+They reproduced the checked-in evidence with both backends. A concurrent
+cache write failure reproduced on Linux. Serializing writers and cleanup
+kept the original link-count check intact across 550 repeated test runs.
+Next are assurance modes, profiling, installation and applicability
+measurements, a complete rerun of the frozen controls and independent
+review. No release recommendation has been made.
 
 ## Milestone matrix
 

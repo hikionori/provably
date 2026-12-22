@@ -4,6 +4,7 @@ use super::{Plan, Reflection};
 use crate::ir::{Expr, Goal, Op, Problem, Sort};
 use anyhow::{Result, bail, ensure};
 use std::fmt::Write;
+mod range;
 
 const MAX_MODULE: usize = 4 * 1024 * 1024;
 const MAX_TERM: usize = 64 * 1024;
@@ -145,7 +146,8 @@ fn flatten<'a>(expr: &'a Expr, facts: &mut Vec<&'a Expr>) {
 
 struct Encoding<'a> {
     vars: &'a [(String, Sort)],
-    nonnegative: Vec<bool>,
+    nonnegative: &'a [bool],
+    canonical: bool,
 }
 
 impl Encoding<'_> {
@@ -158,6 +160,17 @@ impl Encoding<'_> {
             },
             Expr::Int(x) if *x < 0 => Integer::positive(x.unsigned_abs().to_string()).flip(),
             Expr::Int(x) => Integer::positive(x.to_string()),
+            Expr::Binary(Op::Mul, a, b) if self.canonical => {
+                let factor = |v: &Expr| -> Result<Integer> {
+                    let x = self.integer(v)?;
+                    if polynomial(v).is_some_and(|p| p.degree == 1) {
+                        x.parts()
+                    } else {
+                        Ok(x)
+                    }
+                };
+                factor(a)?.arithmetic(Op::Mul, factor(b)?)?
+            }
             Expr::Binary(op, a, b) => self.integer(a)?.arithmetic(*op, self.integer(b)?)?,
             Expr::Ite(c, t, f) => {
                 let condition = self.predicate(c)?.indicator()?;
@@ -287,6 +300,21 @@ fn first_test(e: &Expr) -> Option<&Expr> {
     }
 }
 
+// A nested constant lookup already has a dedicated finite selector rule.
+// Without a proved selector range leave its compact indicator form in
+// place. Splitting the lookup here can multiply an unrelated decision tree.
+fn constant_lookup(e: &Expr) -> bool {
+    fn table(e: &Expr) -> bool {
+        match e {
+            Expr::Int(_) | Expr::Bool(_) => true,
+            Expr::Ite(_, t, f) => table(t) && table(f),
+            _ => false,
+        }
+    }
+    matches!(e, Expr::Ite(_, t, f) if
+        (matches!(t.as_ref(), Expr::Ite(..)) || matches!(f.as_ref(), Expr::Ite(..))) && table(e))
+}
+
 fn decide(e: &Expr, test: &Expr, yes: bool) -> Expr {
     let child = |e| decide(e, test, yes);
     match e {
@@ -380,7 +408,8 @@ fn conclusion(s: &mut String, env: &Encoding<'_>, facts: &[&Expr], claim: &Expr)
             ensure!(s.len() <= MAX_MODULE, "unsupported: AnTT module size limit");
         }
         s.push('\n');
-    } else if matches!(claim, Expr::Binary(Op::Eq | Op::Lt | Op::Le, ..))
+    } else if let Expr::Binary(Op::Eq | Op::Lt | Op::Le, a, b) = claim
+        && !constant_lookup(a) && !constant_lookup(b)
         && first_test(claim).is_some()
         // Seven binary splits permit at most eight leaves in total.
         && let Some(cases) = Cases::plan(claim.clone(), &mut 7)
@@ -413,6 +442,30 @@ pub(super) fn candidates(g: &Goal) -> Vec<String> {
     alternatives
 }
 
+fn nonnegative(vars: &[(String, Sort)], facts: &[&Expr]) -> Vec<bool> {
+    // Only use a single Nat binder when 0 <= x is itself a top-level conjunct
+    // among THIS goal's premises. Keep the premise in the theorem as well.
+    let mut nonnegative = vec![false; vars.len()];
+    for fact in facts {
+        if let Expr::Binary(Op::Le, a, b) = fact
+            && let (Expr::Int(0), Expr::Var(id)) = (a.as_ref(), b.as_ref())
+        {
+            nonnegative[*id] = true;
+        }
+    }
+    nonnegative
+}
+
+pub(super) fn local_lemmas(vars: &[(String, Sort)], g: &Goal) -> Option<String> {
+    let facts = premises(g);
+    let env = Encoding {
+        vars,
+        nonnegative: &nonnegative(vars, &facts),
+        canonical: true,
+    };
+    range::plan(g, &facts, &env).map(|p| p.lemmas)
+}
+
 fn declaration(
     s: &mut String,
     vars: &[(String, Sort)],
@@ -421,17 +474,11 @@ fn declaration(
     tactic: Option<Reflection>,
 ) -> Result<()> {
     let facts = premises(g);
-    // Only use a single Nat binder when 0 <= x is itself a top-level conjunct
-    // among THIS goal's premises. Keep the premise in the theorem as well.
-    let mut nonnegative = vec![false; vars.len()];
-    for fact in &facts {
-        if let Expr::Binary(Op::Le, a, b) = fact
-            && let (Expr::Int(0), Expr::Var(id)) = (a.as_ref(), b.as_ref())
-        {
-            nonnegative[*id] = true;
-        }
-    }
-    let env = Encoding { vars, nonnegative };
+    let env = Encoding {
+        vars,
+        nonnegative: &nonnegative(vars, &facts),
+        canonical: false,
+    };
     let mut names = Vec::new();
     for (j, (_, sort)) in vars.iter().enumerate() {
         names.push(format!("x{j}"));
@@ -449,10 +496,25 @@ fn declaration(
         names.push(format!("h{j}"));
         ensure!(s.len() <= MAX_MODULE, "unsupported: AnTT module size limit");
     }
-    conclusion(s, &env, &facts, &g.claim)?;
+    let range = range::plan(
+        g,
+        &facts,
+        &Encoding {
+            canonical: true,
+            ..env
+        },
+    );
+    if let Some(proof) = &range {
+        writeln!(s, "{}", proof.conclusion).unwrap();
+    } else {
+        conclusion(s, &env, &facts, &g.claim)?;
+    }
     write!(s, "goal{i} {} =", names.join(" ")).unwrap();
     match tactic {
-        None => writeln!(s, " first_of ({})", candidates(g).join(", ")).unwrap(),
+        None => {
+            let prefix = range.map(|proof| proof.lemmas).unwrap_or_default();
+            writeln!(s, " {prefix}first_of ({})", candidates(g).join(", ")).unwrap()
+        }
         Some(Reflection::Ring) => s.push_str(" ring ⦃T = ℕ_setting⦄ (reify atoms) tt\n"),
         Some(order) => {
             s.push('\n');
