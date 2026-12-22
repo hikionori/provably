@@ -16,6 +16,9 @@ fi
 unset RUSTC CARGO_BUILD_RUSTC CARGO_BUILD_TARGET CARGO_ENCODED_RUSTFLAGS
 export RUSTFLAGS='' RUSTC_WRAPPER='' RUSTC_WORKSPACE_WRAPPER=''
 export CARGO_PROFILE_RELEASE_OVERFLOW_CHECKS=true
+# An unstable per-package profile can append -Coverflow-checks=no
+# independently of both RUSTFLAGS and Cargo's profile booleans.
+export CARGO_UNSTABLE_PROFILE_RUSTFLAGS=false
 
 pinned_cargo() {
     local compiler

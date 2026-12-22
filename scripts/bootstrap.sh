@@ -96,12 +96,12 @@ for unit in units:
     seen.add(name)
     if unit["platform"] is not None:
         sys.exit("AnTT needs a native host build. Remove build.target from your Cargo configuration.")
-    if not profile["overflow_checks"] or (
+    if profile.get("rustflags") or not profile["overflow_checks"] or (
         name == "antt_appendvec" and not profile["debug_assertions"]
     ):
         sys.exit(
-            f"Unsafe AnTT build profile for {name}. Remove Cargo overrides "
-            "disabling overflow checks or appendvec assertions."
+            f"Unsafe AnTT build profile for {name}. Remove per-profile Rust flags "
+            "or overrides disabling overflow checks or appendvec assertions."
         )
 if not {"antt", "antt-core", "antt_appendvec"} <= seen:
     sys.exit("Incomplete AnTT build plan. Check the pinned Cargo toolchain.")
