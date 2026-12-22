@@ -161,7 +161,11 @@ fn reject_ill_typed_or_qualified_expressions_even_in_dead_clauses() -> Result<()
         "forall(0,1,|mut i| i == 0)",
         "forall(0,1,|i| i)",
         "exists(0,65,|i| i > n)",
-        "exists(0,1,|i| exists(0,1,|j| j == i))",
+        "exists(0,1,|i| exists(0,1,|i| i == i))",
+        "forall(0,8,|i| exists(0,9,|j| j > i))",
+        "exists(0,1,|i| forall(1,1,|j| j == i))",
+        "exists(0,1,|i| forall(0,1,|j| i == true))",
+        "exists(0,1,|i| i == 0) && i == 0",
         "n == 1u8",
     ] {
         assert!(scope.predicate(invalid).is_err(), "accepted {invalid}");
@@ -172,6 +176,8 @@ fn reject_ill_typed_or_qualified_expressions_even_in_dead_clauses() -> Result<()
         "implies(n > 1, n <= u8::MAX)",
         "forall(0, 4, |i| i <= 3)",
         "exists(0, 1, |i| i == 0)",
+        "forall(0, 8, |i| exists(0, 8, |j| j == i))",
+        "exists(0, 4, |i| forall(0, 4, |j| exists(0, 4, |k| i + j == k)))",
         "nat_sub(0,1) == 0",
         "math_sub(0,1) == -1",
     ] {

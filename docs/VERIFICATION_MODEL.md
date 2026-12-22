@@ -32,3 +32,27 @@ Use an explicit path such as `crate::next(x)` inside a contract to reference a v
 The referenced function must be `#[pure]` and have an equality postcondition defining `result` by a scalar expression over its inputs. A boolean predicate can use `#[ensures(result == (x >= 128))]`. The dependency graph verifies the complete function and its ordinary callees. Its assumptions, preconditions and machine ranges become obligations at each logical application. Its defining expression is evaluated under its own parameter names and signedness. A failed proof blocks users of that definition. The JSON specification includes the complete logical definition and its signature so a baseline can detect changes.
 
 Arguments can themselves be other logical applications. Recursive logical definitions, calls from type invariants, and a definition that itself requires another logical definition are rejected. An ordinary recursive Rust implementation still follows the separate induction rule. Conditional formulas such as `if d == 0 { 0 } else { n / d }` validate both branch sorts and require definedness on the selected branch.
+
+## Finite quantifiers
+
+`forall(lo, hi, |i| P)` means the conjunction of P for each integer in the
+half-open range. `exists` takes the disjunction. Each bound must reduce to an
+integer literal during expansion. The range must be nonempty. A nested body
+can use all enclosing indices, including inside `old(...)`. Choose distinct
+index names. An index cannot shadow a ghost, `result` or another active
+index. The product of range sizes along a nesting path may not exceed 64.
+Exceeding that limit rejects the clause. No tail is discarded.
+
+The [quantifier examples](../samples/quantifiers.rs) use both universal
+and existential clauses. For example, a maximum of a pair must be an actual
+element that dominates both values.
+
+```rust
+#[ensures(exists(0, 2, |i| result == pair[i] && forall(0, 2, |j| pair[j] <= pair[i])))]
+```
+
+Every expanded instance must be well-defined. An existential witness at
+index zero cannot make a later out-of-bounds read valid. Guard partial
+operations with ordinary short-circuit expressions. The input values are
+still symbolic over their entire machine domain. This syntax offers no
+quantification over an unbounded sequence or arbitrary mathematical integers.

@@ -11,6 +11,15 @@ use quote::ToTokens;
 use std::cell::RefCell;
 use syn::{BinOp, Expr as E, UnOp, ext::IdentExt};
 
+/// Lexical bindings for finite quantifiers. An inner body sees the enclosing
+/// indices, including inside old(...), without changing the memory snapshot.
+struct Index<'a> {
+    parent: Option<&'a Index<'a>>,
+    name: &'a str,
+    value: i128,
+    instances: u128,
+}
+
 #[derive(Clone, Copy)]
 struct View<'a> {
     guards: &'a RefCell<Vec<Expr>>,
@@ -19,7 +28,7 @@ struct View<'a> {
     induction: bool,
     ghost: bool,
     subject: Option<&'a Value>,
-    index: Option<(&'a str, i128)>,
+    index: Option<&'a Index<'a>>,
 }
 
 impl<'a> View<'a> {
@@ -42,6 +51,17 @@ impl<'a> View<'a> {
             guards.push(claim);
         }
         Ok(())
+    }
+
+    fn bound(self, name: &str) -> Option<i128> {
+        let mut next = self.index;
+        while let Some(i) = next {
+            if i.name == name {
+                return Some(i.value);
+            }
+            next = i.parent;
+        }
+        None
     }
 }
 
@@ -264,9 +284,7 @@ impl Scope<'_> {
     /// Return a binding, preserving reference identity until the caller
     /// decides whether an explicit dereference is legal.
     fn lookup(&self, name: &str, view: View<'_>) -> Result<Value> {
-        if let Some((id, n)) = view.index
-            && name == id
-        {
+        if let Some(n) = view.bound(name) {
             return Ok(int(Expr::Int(n)));
         }
         if let Some(subject) = view.subject {
@@ -487,7 +505,7 @@ impl Scope<'_> {
                     ("nat_sub", 2) => {
                         int(number(&f.args[0])?.binary(Op::NatSub, number(&f.args[1])?))
                     }
-                    ("forall" | "exists", 3) if view.index.is_none() => {
+                    ("forall" | "exists", 3) => {
                         let (Expr::Int(lo), Expr::Int(hi), E::Closure(cl)) =
                             (number(&f.args[0])?, number(&f.args[1])?, &f.args[2])
                         else {
@@ -496,6 +514,12 @@ impl Scope<'_> {
                         ensure!(
                             lo < hi && hi.abs_diff(lo) <= 64,
                             "unsupported finite quantifier range"
+                        );
+                        // Each parent's product is already at most 64.
+                        let instances = view.index.map_or(1, |i| i.instances) * hi.abs_diff(lo);
+                        ensure!(
+                            instances <= 64,
+                            "unsupported nested quantifier range product"
                         );
                         ensure!(
                             cl.inputs.len() == 1
@@ -516,16 +540,24 @@ impl Scope<'_> {
                         );
                         let id = i.ident.unraw().to_string();
                         ensure!(
-                            !self.spec.ghosts.contains_key(&id) && id != "result",
-                            "index shadows a ghost or result"
+                            !self.spec.ghosts.contains_key(&id)
+                                && id != "result"
+                                && view.bound(&id).is_none(),
+                            "index shadows a ghost, result or enclosing index"
                         );
                         let all = name == "forall";
                         let mut fold = Expr::Bool(all);
                         for n in lo..hi {
+                            let index = Index {
+                                parent: view.index,
+                                name: &id,
+                                value: n,
+                                instances,
+                            };
                             let v = self.eval(
                                 &cl.body,
                                 View {
-                                    index: Some((&id, n)),
+                                    index: Some(&index),
                                     ..view
                                 },
                             )?;
