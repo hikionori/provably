@@ -21,8 +21,14 @@ Both commands are expected to exit 1. The first reports open obligations
 and candidate inputs. The second checks a compiled panic at `u64::MAX` and a
 wrong withdrawal. A replayed panic or a normal return violating a defined
 postcondition is `Disproven`. Inconclusive or unavailable replay leaves
-`Unknown`. The first available model may be spurious even if a different
-input would fail.
+`Unknown`. If replay is enabled and a candidate fails to reproduce, the
+verifier continues through the other open goals in order. It obtains at
+most four models per function, one per goal, and avoids replaying identical
+inputs twice. A confirmed failure replaces the first candidate. Otherwise
+the first candidate remains unconfirmed. The report flags any remaining
+goals skipped because of this budget. Other inputs can still fail, including
+another input to the very same path. With replay disabled, the first
+candidate suffices for diagnostics.
 
 ## Structured inputs
 

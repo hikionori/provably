@@ -94,6 +94,82 @@ fn legacy_and_mode_options_cannot_conflict() {
 }
 
 #[test]
+#[ignore = "requires driver, AnTT and Z3"]
+fn an_abstract_first_path_must_not_hide_a_later_compiled_failure() {
+    let case = r#"
+        #[ensures(result <= 1)] pub fn weak(x:u8)->u8 {0}
+        #[ensures(result == x)]
+        pub fn call(x:u8)->u8 { if x==0 {weak(x)} else if x==1 {0} else {x} }
+    "#;
+    for mode in ["fast", "strict", "hybrid"] {
+        let quiet = run(case, &["--mode", mode, "--no-replay", "--timings"], None, 1);
+        let first = &quiet["results"][1];
+        assert_eq!(first["provenance"], "UnconfirmedCandidate", "{quiet}");
+        assert_eq!(first["counterexample"]["x"], "0");
+        assert_eq!(quiet["counts"]["replay"], 0);
+
+        let report = run(case, &["--mode", mode, "--timings"], None, 1);
+        let failed = &report["results"][1];
+        assert_eq!(failed["provenance"], "ConcreteCounterexample", "{report}");
+        assert_eq!(failed["counterexample"]["x"], "1");
+        assert_eq!(failed["replay"]["value"], "0u8");
+        assert_eq!(failed["replay"]["z3_unique_result"], "1u8");
+        for row in [failed, first] {
+            assert_eq!(row["open_goals"].as_array().unwrap().len(), 2);
+        }
+        for i in 0..2 {
+            for key in ["kind", "index"] {
+                assert_eq!(failed["open_goals"][i][key], first["open_goals"][i][key]);
+            }
+        }
+        assert_eq!(report["counts"]["replay"], 2);
+        assert!(
+            !failed["message"]
+                .as_str()
+                .unwrap()
+                .contains("did not reproduce")
+        );
+    }
+}
+
+#[test]
+#[ignore = "requires driver and Z3"]
+fn bounded_model_search_preserves_the_first_unconfirmed_input_and_all_open_goals() {
+    let case = r#"
+        #[ensures(result <= 5)] fn weak(x:u8)->u8 {if x<=5 {x} else {5}}
+        #[ensures(result == x)]
+        fn call(x:u8)->u8 {
+            if x==0 {weak(0)} else if x==1 {weak(1)} else if x==2 {weak(2)}
+            else if x==3 {weak(3)} else if x==4 {weak(4)} else {x}
+        }
+    "#;
+    let report = run(case, &["--mode", "fast", "--timings"], None, 1);
+    let row = &report["results"][1];
+    assert_eq!(row["provenance"], "UnconfirmedCandidate", "{report}");
+    assert_eq!(row["counterexample"]["x"], "0");
+    assert_eq!(row["open_goals"].as_array().unwrap().len(), 5);
+    assert_eq!(report["counts"]["replay"], 4);
+    assert!(
+        row["message"]
+            .as_str()
+            .unwrap()
+            .contains("stopped after 4 models")
+    );
+
+    let duplicate = r#"
+        #[ensures(result <= 1)] fn weak(x:u8)->u8 {0}
+        #[requires(x == 0)] #[ensures(result == x)] #[ensures(result != 1)]
+        fn call(x:u8)->u8 {weak(x)}
+    "#;
+    let report = run(duplicate, &["--mode", "fast", "--timings"], None, 1);
+    assert_eq!(
+        report["results"][1]["open_goals"].as_array().unwrap().len(),
+        2
+    );
+    assert_eq!(report["counts"]["replay"], 1);
+}
+
+#[test]
 #[ignore = "requires driver, AnTT, Z3"]
 fn old_flags_are_exact_aliases_and_failures_have_distinct_evidence() {
     let default = run(GOOD, &[], None, 0);

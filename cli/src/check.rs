@@ -259,7 +259,18 @@ impl Settings<'_> {
             return Ok(());
         }
         let mut reasons = vec![];
-        let mut status = Status::Unknown;
+        // A failing abstract path may choose a callee result which concrete
+        // Rust never returns. Try other open goals without repeatedly building
+        // the same witness, or attempting an unbounded number of invocations.
+        const MODEL_BUDGET: usize = 4;
+        let replay = self
+            .replay
+            .filter(|src| selected || matches!(src, replay::Subject::Standalone { .. }));
+        let mut seen = BTreeSet::new();
+        let mut candidate = None;
+        let mut models = 0;
+        let mut limit = false;
+        let mut note = None;
         r.span = p.goals[failures[0]].span.clone();
         for index in failures {
             let goal = &p.goals[index];
@@ -269,7 +280,11 @@ impl Settings<'_> {
                 span: goal.span.clone(),
             });
             reasons.push(goal.kind.clone());
-            if r.counterexample.is_some() {
+            if r.replay.is_some() || (replay.is_none() && candidate.is_some()) {
+                continue;
+            }
+            if models >= MODEL_BUDGET {
+                limit = true;
                 continue;
             }
             if let Some(values) = self.solver.model(&p, index, answers.get(index).copied())? {
@@ -277,31 +292,45 @@ impl Settings<'_> {
                 for ((key, _), v) in p.vars.iter().take(inputs).zip(values) {
                     model.entry(key.clone()).or_insert(v);
                 }
-                r.span = goal.span.clone();
-                if let Some(src) = self.replay
-                    && (selected || matches!(src, replay::Subject::Standalone { .. }))
+                models += 1;
+                if candidate.is_none() {
+                    r.span = goal.span.clone();
+                    candidate = Some(model.clone());
+                }
+                if let Some(src) = replay
                     && !goal.kind.starts_with("recursive measure")
                     && !goal.kind.starts_with("loop decreases")
                     && !goal.kind.starts_with("loop measure")
+                    && seen.insert(model.clone())
                 {
                     match replay::run(src, c, body, s, &model, &self.solver) {
                         Ok(Some(replay)) => {
-                            status = Status::Disproven;
-                            r.replay = Some(replay)
+                            candidate = Some(model);
+                            r.span = goal.span.clone();
+                            r.replay = Some(replay);
                         }
-                        Ok(None) => {
-                            reasons.push("candidate did not reproduce a contract violation".into())
+                        Ok(None) if models == 1 => {
+                            note = Some("candidate did not reproduce a contract violation".into())
                         }
-                        Err(e) => reasons.push(format!("replay unavailable: {e:#}")),
+                        Err(e) => reasons.push(format!("goal {index} replay unavailable: {e:#}")),
+                        Ok(None) => {}
                     }
                 }
-                r.counterexample = Some(model);
             }
         }
-        if status == Status::Unknown {
-            reasons.push("no confirmed counterexample".into())
+        r.counterexample = candidate;
+        if r.replay.is_some() {
+            r.set(Status::Disproven, reasons.join(" · "));
+        } else {
+            reasons.extend(note);
+            if limit {
+                reasons.push(format!(
+                    "candidate search stopped after {MODEL_BUDGET} models"
+                ));
+            }
+            reasons.push("no confirmed counterexample".into());
+            r.set(Status::Unknown, reasons.join(" · "));
         }
-        r.set(status, reasons.join(" · "));
         Ok(())
     }
 }
