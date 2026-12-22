@@ -1,0 +1,59 @@
+{
+  "name": "provably-dev",
+  "displayName": "Provably",
+  "private": true,
+  "version": "0.1.0",
+  "description": "Check Rust contracts on save with the local Provably verifier.",
+  "license": "Apache-2.0",
+  "engines": {
+    "vscode": "^1.85.0"
+  },
+  "categories": [
+    "Programming Languages"
+  ],
+  "activationEvents": [
+    "onLanguage:rust"
+  ],
+  "main": "./extension.js",
+  "capabilities": {
+    "untrustedWorkspaces": {
+      "supported": false
+    },
+    "virtualWorkspaces": {
+      "supported": false
+    }
+  },
+  "contributes": {
+    "commands": [
+      {
+        "command": "provably.check",
+        "title": "Provably: Check Saved Rust File"
+      }
+    ],
+    "configuration": {
+      "title": "Provably",
+      "properties": {
+        "provably.backend": {
+          "type": "string",
+          "enum": [
+            "z3",
+            "antt"
+          ],
+          "default": "z3",
+          "description": "Proof backend. Reload the window after changing this setting."
+        },
+        "provably.workspace": {
+          "type": "boolean",
+          "default": false,
+          "description": "Check the Cargo workspace instead of a standalone file on save. Reload the window after changing this setting."
+        }
+      }
+    }
+  },
+  "dependencies": {
+    "vscode-languageclient": "9.0.1"
+  },
+  "devDependencies": {
+    "vscode-languageserver-protocol": "3.17.5"
+  }
+}
