@@ -112,13 +112,65 @@
     "literal": {
       "type": "string",
       "description": "Typed host Rust literal. Code generators must validate exact ranges before use.",
+      "not": {"pattern": "[\\r\\n\\u2028\\u2029]"},
       "pattern": "^(?:true|false|(?:0|[1-9][0-9]{0,38})u(?:8|16|32|64|128|size)|(?:0|-?[1-9][0-9]{0,38})i(?:8|16|32|64|128|size))$"
     },
+    "valueShape": {
+      "$comment": "Each valueN schema uses a $ref to validate the field names here. Its sibling additionalProperties then validates every constructor payload at the next depth.",
+      "description": "A typed scalar, homogeneous fixed array, or heterogeneous tuple. An empty tuple represents unit. The renderer checks array types, numeric ranges and the shared node budget.",
+      "oneOf": [
+        {"$ref": "#/$defs/literal"},
+        {
+          "type": "object",
+          "minProperties": 1,
+          "maxProperties": 1,
+          "additionalProperties": false,
+          "properties": {
+            "array": {"type": "array", "maxItems": 256},
+            "tuple": {"type": "array", "maxItems": 1023}
+          }
+        }
+      ]
+    },
+    "argument": {
+      "description": "A shared reference is permitted only at the argument root. Each edge consumes one level, including a shared reference.",
+      "oneOf": [
+        {"$ref": "#/$defs/value0"},
+        {
+          "type": "object",
+          "required": ["shared"],
+          "additionalProperties": false,
+          "properties": {"shared": {"$ref": "#/$defs/value1"}}
+        }
+      ]
+    },
+    "value0": {"$ref": "#/$defs/valueShape", "additionalProperties": {"items": {"$ref": "#/$defs/value1"}}},
+    "value1": {"$ref": "#/$defs/valueShape", "additionalProperties": {"items": {"$ref": "#/$defs/value2"}}},
+    "value2": {"$ref": "#/$defs/valueShape", "additionalProperties": {"items": {"$ref": "#/$defs/value3"}}},
+    "value3": {"$ref": "#/$defs/valueShape", "additionalProperties": {"items": {"$ref": "#/$defs/value4"}}},
+    "value4": {"$ref": "#/$defs/valueShape", "additionalProperties": {"items": {"$ref": "#/$defs/value5"}}},
+    "value5": {"$ref": "#/$defs/valueShape", "additionalProperties": {"items": {"$ref": "#/$defs/value6"}}},
+    "value6": {"$ref": "#/$defs/valueShape", "additionalProperties": {"items": {"$ref": "#/$defs/value7"}}},
+    "value7": {"$ref": "#/$defs/valueShape", "additionalProperties": {"items": {"$ref": "#/$defs/value8"}}},
+    "value8": {"$ref": "#/$defs/valueShape", "additionalProperties": {"items": {"$ref": "#/$defs/value9"}}},
+    "value9": {"$ref": "#/$defs/valueShape", "additionalProperties": {"items": {"$ref": "#/$defs/value10"}}},
+    "value10": {"$ref": "#/$defs/valueShape", "additionalProperties": {"items": {"$ref": "#/$defs/value11"}}},
+    "value11": {"$ref": "#/$defs/valueShape", "additionalProperties": {"items": {"$ref": "#/$defs/value12"}}},
+    "value12": {"$ref": "#/$defs/valueShape", "additionalProperties": {"items": {"$ref": "#/$defs/value13"}}},
+    "value13": {"$ref": "#/$defs/valueShape", "additionalProperties": {"items": {"$ref": "#/$defs/value14"}}},
+    "value14": {"$ref": "#/$defs/valueShape", "additionalProperties": {"items": {"$ref": "#/$defs/value15"}}},
+    "value15": {"$ref": "#/$defs/valueShape", "additionalProperties": {"items": {"$ref": "#/$defs/value16"}}},
+    "value16": {"$ref": "#/$defs/valueShape", "additionalProperties": {"maxItems": 0}},
     "replay": {
       "type": "object",
       "required": ["arguments", "outcome", "value"],
       "properties": {
-        "arguments": {"type": "array", "items": {"$ref": "#/$defs/literal"}},
+        "arguments": {
+          "description": "The combined tree may contain at most 1,024 values, counting every container and scalar across the entire call. The renderer enforces this global limit.",
+          "type": "array",
+          "maxItems": 1024,
+          "items": {"$ref": "#/$defs/argument"}
+        },
         "outcome": {"enum": ["panic", "value"]},
         "z3_unique_result": {
           "$ref": "#/$defs/literal",

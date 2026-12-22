@@ -13,7 +13,7 @@ import unittest
 BRIDGE = Path(__file__).resolve().parents[1] / "bridge"
 sys.path.insert(0, str(BRIDGE))
 from transport import frame  # noqa: E402
-from regressions import cargo_path, regression_tests  # noqa: E402
+from regressions import cargo_path, regression_tests, render_arguments  # noqa: E402
 from verification import Error, Verifier, parse, source_path  # noqa: E402
 
 CLI_FIXTURE = """#!/usr/bin/env python3
@@ -339,7 +339,7 @@ class Bridge(unittest.TestCase):
             [f"{-(1 << 127) - 1}i128"],
             None,
         ):
-            self.row["replay"] = {"outcome": "panic", "arguments": arguments}
+            self.row["replay"] = {"outcome": "panic", "arguments": arguments, "value": None}
             self.write_report(1)
             with self.assertRaises(Error):
                 regression_tests(self.verifier.check(self.path))
@@ -355,6 +355,98 @@ class Bridge(unittest.TestCase):
 
     def history(self):
         return [json.loads(line) for line in (self.root / "history.jsonl").read_text().splitlines()]
+
+    def test_structural_replay_rejects_malformed_and_unsafe_constructors(self):
+        for data in [
+            {"array": ["1u8"]},
+            [None],
+            [True],
+            [[]],
+            [{}],
+            [{"tuple": "1u8"}],
+            [{"tuple": ["true"], "array": []}],
+            [{"array": ["false"], "extra": "panic!()"}],
+            [{"array": [1]}],
+            [{"shared": ["0u8"]}],
+            [{"shared": {"shared": "0u8"}}],
+            [{"tuple": [{"shared": "false"}]}],
+            [{"shared": {"array": [{"shared": "1u8"}]}}],
+            [{"mutable": "1u8"}],
+            [{"array": [{"tuple": ["1u8); panic!()"]}]}],
+            [{"tuple": [{"array": ["-129i8"]}]}],
+            [{"array": ["false", "1u8"]}],
+            [{"array": ["1u8", "1u16"]}],
+            [{"array": [{"tuple": ["1u8"]}, {"tuple": ["1i8"]}]}],
+            [{"array": [{"array": ["1u8"]}, {"array": []}]}],
+        ]:
+            with self.subTest(data=data), self.assertRaises(Error):
+                render_arguments(data)
+        with self.assertRaisesRegex(Error, "duplicate"):
+            parse(b'{"arguments": [{"tuple": [], "tuple": ["1u8"]}]}')
+
+    def test_structural_replay_bounds_count_containers_across_all_arguments(self):
+        self.assertEqual(render_arguments([]), "")
+        self.assertEqual(render_arguments([{"shared": {"tuple": []}}]), "&()")
+        self.assertEqual(render_arguments([{"array": ["0u8"] * 256}]).count("0u8"), 256)
+        with self.assertRaisesRegex(Error, "array length"):
+            render_arguments([{"array": ["0u8"] * 257}])
+        complete = [{"array": ["1u8"] * 255}] * 4
+        self.assertEqual(render_arguments(complete).count("1u8"), 1020)
+        with self.assertRaisesRegex(Error, "limit"):
+            render_arguments(complete + [{"tuple": []}])
+        with self.assertRaisesRegex(Error, "excessive"):
+            render_arguments(["false"] * 1025)
+        nested = "1u8"
+        for _ in range(15):
+            nested = {"tuple": [nested]}
+        self.assertEqual(render_arguments([{"shared": nested}]), "&" + "(" * 15 + "1u8" + ",)" * 15)
+        nested = {"tuple": [nested]}
+        self.assertEqual(render_arguments([nested]), "(" * 16 + "1u8" + ",)" * 16)
+        for excessive in [{"shared": nested}, {"tuple": [nested]}]:
+            with self.assertRaisesRegex(Error, "limit"):
+                render_arguments([excessive])
+
+    def test_structural_replay_only_runs_after_regression_preflight(self):
+        self.row.update(status="Unknown", code="PV0002", counterexample={"x[0]": "7"})
+        self.write_report(1)
+        self.call("snapshot", *self.options)
+        replay = dict(
+            deepcopy(self.row),
+            status="Disproven",
+            code="PV0001",
+            replay={
+                "arguments": [{"shared": {"array": ["7u8"]}}],
+                "outcome": "value",
+                "value": "0u8",
+            },
+        )
+        payload = {"schema_version": 1, "results": [replay], "coverage": self.coverage([replay])}
+        (self.root / "replay.json").write_text(json.dumps(payload))
+        self.call("guard", *self.options, expected=1)
+        self.call("regress", "--file", self.path.name, expected=2)
+        self.assertTrue(all("--replay" not in cmd for cmd in self.history()))
+        snippet = self.call("regress", *self.options).decode()
+        self.assertIn("super::f(&[7u8])", snippet)
+        pre, replay_cmd = self.history()[-2:]
+        self.assertIn("--no-replay", pre)
+        self.assertIn("--replay", replay_cmd)
+        # A changed declaration in the second report must suppress even a valid replay.
+        replay["specification"]["requires"] = ["false"]
+        (self.root / "replay.json").write_text(json.dumps(payload))
+        self.assertEqual(self.call("regress", *self.options, expected=2), b"")
+        replay["specification"] = self.row["specification"]
+        valid = replay["replay"]
+        for invalid in [
+            dict(valid, arguments=[{"tuple": [{"array": ["0u8);panic!()"]}]}]),
+            {"outcome": "panic", "arguments": valid["arguments"]},
+            dict(valid, value={"tuple": []}),
+            dict(valid, z3_unique_result=None),
+            dict(valid, z3_unique_result={"tuple": []}),
+        ]:
+            replay["replay"] = invalid
+            (self.root / "replay.json").write_text(json.dumps(payload))
+            with self.subTest(replay=invalid):
+                self.assertEqual(self.call("regress", *self.options, expected=2), b"")
 
     def test_changed_lock_stops_before_executing_a_candidate(self):
         self.row.update(status="Unknown", code="PV0002", counterexample={"x": "1"})

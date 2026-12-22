@@ -71,6 +71,62 @@ class Live(unittest.TestCase):
         self.assertIn("assert_eq!(super::raise(255u8), 255u8)", tests)
         self.compile_regressions(tests, BAD, FIXED)
 
+    def test_locked_structural_replay_generates_compilable_counterexamples(self):
+        bad = """
+#[provably::requires(a[0] == 7 && a[1] == 13 && p.0 == 1 && p.1 == i16::MIN)]
+#[provably::ensures(result == a[1] + p.0)]
+pub fn adjusted(a: &[u8; 2], p: (u8, i16), z: ()) -> u8 { a[0] }
+
+#[provably::requires(t.0 && t.1[0].0 == u128::MAX && t.1[1].0 == 0)]
+#[provably::ensures(result == t.1[0].0)]
+pub fn first(t: (bool, [(u128,); 2])) -> u128 { t.1[1].0 }
+
+#[provably::requires(*n == i128::MIN)]
+#[provably::ensures(result == *n)]
+pub fn borrowed(n: &i128) -> i128 { 0 }
+
+#[provably::requires(a[0] == 255)]
+#[provably::ensures(result == 0)]
+pub fn fail(a: [u8; 1]) -> u8 { a[0] + 1 }
+
+#[provably::requires(t.0)]
+#[provably::ensures(result == t.0)]
+pub fn flag(empty: [u8; 0], z: &(), t: &(bool,)) -> bool { false }
+"""
+        fixed = (
+            bad.replace("{ a[0] }", "{ a[1] + p.0 }")
+            .replace("{ t.1[1].0 }", "{ t.1[0].0 }")
+            .replace("{ 0 }", "{ *n }")
+            .replace("{ a[0] + 1 }", "{ 0 }")
+            .replace("{ false }", "{ t.0 }")
+        )
+        self.source.write_text(bad)
+        self.bridge("snapshot", *self.options)
+        default = json.loads(self.bridge("guard", *self.options, expected=1))
+        self.assertEqual(default["guard"]["status"], "Unchanged")
+        self.assertTrue(
+            all(
+                r["status"] == "Unknown" and r["replay"] is None
+                for r in default["verification"]["results"]
+            )
+        )
+        self.bridge("regress", "--file", "check.rs", expected=2)
+        tests = self.bridge("regress", *self.options)
+        self.assertIn("adjusted(&[7u8, 13u8], (1u8, -32768i16), ()), 14u8", tests)
+        self.assertIn(f"first((true, [({(1 << 128) - 1}u128,), (0u128,)]))", tests)
+        self.assertIn(f"borrowed(&{-(1 << 127)}i128)", tests)
+        self.assertIn("fail([255u8]), 0u8", tests)
+        self.assertIn("flag([], &(), &(true,)), true", tests)
+        # Every leaf is fixed. Both backends should produce the same compiled
+        # witnesses and attribute the optional output calculation to Z3.
+        kernel = ["--file", "check.rs", "--lock", "reviewed-antt.json", "--backend", "antt"]
+        self.bridge("snapshot", *kernel)
+        self.assertEqual(self.bridge("regress", *kernel), tests)
+        self.assertEqual(tests.count("Z3 found a unique result"), 5)
+        self.compile_regressions(tests, bad, fixed, count=5)
+        self.source.write_text(fixed)
+        self.assertTrue(json.loads(self.bridge("guard", *self.options))["accepted"])
+
     def test_nonunique_results_and_raw_identifiers(self):
         bad = """
 #[provably::ensures(result > 0)]
@@ -106,7 +162,7 @@ pub fn unsigned_edge(y: u128) -> u128 { y }
             tests, bad, bad.replace("{ x }", "{ 0 }").replace("{ y }", "{ 0 }")
         )
 
-    def compile_regressions(self, tests, bad, fixed):
+    def compile_regressions(self, tests, bad, fixed, count=2):
         for version, code in [(bad, 101), (fixed, 0)]:
             # The tests exercise these exact function bodies. Remove inert
             # attributes so rustc does not need the macro crate on its path.
@@ -126,7 +182,7 @@ pub fn unsigned_edge(y: u128) -> u128 { y }
                 ]
             )
             output = self.command(["./exercise", "--test-threads=1"], expected=code)
-            self.assertIn("2 failed" if code else "2 passed", output)
+            self.assertIn(f"{count} failed" if code else f"{count} passed", output)
 
     def test_stdio_mcp_finds_both_confirmed_failures(self):
         self.bridge("snapshot", *self.options)
@@ -245,6 +301,26 @@ pub fn consumer() -> u8 { next(7) }
         )
         self.bridge("regress", *args, "--function", prefix + "next", expected=2)
 
+    def test_cargo_structural_replay_calls_the_selected_host_library(self):
+        module = self.cargo_library("packet-app") / "lib.rs"
+        program = """
+#[provably::requires(xs[0] && !xs[1] && tag.0 == 7)]
+#[provably::ensures(result == xs[0])]
+pub fn enabled(xs: &[bool; 2], tag: (u8,), marker: ()) -> bool { xs[1] }
+"""
+        module.write_text(program)
+        args = ["--workspace", "--lock", "reviewed.json"]
+        self.bridge("snapshot", *args)
+        tests = self.bridge("regress", *args, "--function", "packet-app::lib::packet_app::enabled")
+        self.assertIn("assert_eq!(::packet_app::enabled(&[true, false], (7u8,), ()), true)", tests)
+        (self.root / "tests").mkdir()
+        (self.root / "tests" / "replay.rs").write_text(tests)
+        test = ["cargo", "+nightly-2026-08-15", "test", "--offline", "--locked", "--test", "replay"]
+        self.assertIn("1 failed", self.command(test, expected=101))
+        module.write_text(program.replace("{ xs[1] }", "{ xs[0] }"))
+        self.assertIn("1 passed", self.command(test))
+        self.assertTrue(json.loads(self.bridge("guard", *args))["accepted"])
+
     def test_workspace_guard_binds_resolved_features_and_target(self):
         src = self.cargo_library("bank")
         manifest = self.root / "Cargo.toml"
@@ -353,7 +429,9 @@ impl Storage {
         self.assertEqual(after, specs["settle"]["definitions"]["after_fee"]["spec"])
         self.assertEqual(after["definitions"]["debit"]["spec"], specs["debit"])
         self.assertTrue(json.loads(self.bridge("guard", *self.options))["accepted"])
-        changed = program.replace("result == balance - amount", "result == nat_sub(balance, amount)")
+        changed = program.replace(
+            "result == balance - amount", "result == nat_sub(balance, amount)"
+        )
         self.assertNotEqual(changed, program)
         self.source.write_text(changed)
         drift = json.loads(self.bridge("guard", *self.options, expected=1))

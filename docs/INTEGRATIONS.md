@@ -61,7 +61,7 @@ python3 -I integrations/bridge guard --file samples/invalid.rs --lock /review/ap
 
 Exit 0 requires every reported function to be `Proven` and the comparison to be `Unchanged`. Exit 1 means the implementation or comparison failed. Exit 2 indicates an invalid invocation, setup error or uninterpretable result. Check the exit status before trusting any output. On a completed comparison the JSON includes `accepted`, `verification.results` and `guard`. A changed comparison contains a unified diff. An unavailable comparison explains which declaration blocked it.
 
-The guard first checks without replay. If the standalone file still matches and the verifier found a candidate, it reruns with compiled replay and compares the declarations again. A blocked caller can still be compared to an existing record when the verifier reports its complete specification. It cannot pass the guard. Workspace guards keep replay off.
+The guard first checks without replay. If the standalone file still matches and the verifier found a candidate, it reruns with the CLI's default scalar replay and compares the declarations again. A blocked caller can still be compared to an existing record when the verifier reports its complete specification. It cannot pass the guard. Workspace guards keep replay off.
 
 For example, changing `result == x + 1` to `result >= x` can make the identity implementation pass. The guard rejects the altered guarantee even when Z3 proves it. It also catches removed and added declarations, changed assumptions and changes to a struct's fields. Verification line numbers and the implementation body are deliberately excluded from the record. The comparison checks the verifier's entire emitted specification, without trying to decide whether two formulas are equivalent. Even a strengthening may require re-review.
 
@@ -71,7 +71,7 @@ For a [logical call](../samples/pure.rs) such as `crate::next(x)`, the lock incl
 
 ## 3. Turn a replay into a regression test
 
-For a standalone source file, request a test for every confirmed failure. The lock enables the same comparison before and after replay as the guard. Omitting it here runs standalone verification and replay immediately, without a policy comparison.
+For a standalone file, `regress` requests a test for each confirmed failure. With `--lock`, it checks the file using `--no-replay` first. Only an unchanged specification with a candidate triggers a second check with `--replay`. It compares the declarations again before printing any Rust. Omitting the lock runs standalone verification immediately with the CLI's default scalar replay and no policy comparison.
 
 ```sh
 python3 -I integrations/bridge regress --file samples/invalid.rs --lock /review/approved.json
@@ -86,7 +86,27 @@ python3 -I integrations/bridge regress --root /absolute/project --workspace \
 
 The Cargo command requires a protected workspace lock. It checks the entire workspace without replay and requires a candidate for that exact function. It then asks the verifier to build and run the selected host library with `--replay`. The bridge compares every declaration in the filtered result to the protected record and repeats the full workspace comparison before printing the test. A filtered report cannot approve the workspace. Keep the checkout stable for all three invocations. A malicious build or a race between checks remains outside this protection.
 
-Only a `Disproven` result confirmed by compiled replay can generate a test. The emitter accepts simple ASCII free-function paths and typed integer or boolean literals, including the boundaries of `i128` and `u128`. It rejects out-of-range input and never inserts diagnostics as source text. Candidate-only models, methods, aggregate inputs or outputs, private Cargo functions, binaries and cross-target replays are unsupported.
+Only a `Disproven` result confirmed by compiled replay can generate a test. The emitter accepts simple ASCII free-function paths. Methods, private Cargo functions, binaries, cross-target replay and aggregate return values are unsupported.
+
+### Reconstruct the arguments
+
+The default standalone replay handles integer and Boolean arguments. Both locked regression commands also support fixed arrays, tuples, unit and an immutable reference to an entire argument. Editor checks and ordinary guards use scalar replay for standalone files and disable replay in Cargo workspaces.
+
+Each entry of `replay.arguments` is a typed literal string or an object with exactly one key. Arrays and tuples can nest. Only a top-level argument can use `shared`. For example, this list describes a borrowed array, a pair and unit.
+
+```json
+[{"shared": {"array": ["7u8", "13u8"]}}, {"tuple": ["1u8", "-32768i16"]}, {"tuple": []}]
+```
+
+The emitter reconstructs the call from those values and supplies the Rust punctuation itself.
+
+```rust
+super::adjusted(&[7u8, 13u8], (1u8, -32768i16), ())
+```
+
+An empty tuple becomes `()` and a singleton retains its comma, as in `(7u8,)`. The emitter rejects unknown constructors, extra keys, nested references, mutable references, inconsistent array element types and out-of-range literals. Exact integer checks include the boundaries of `i128` and `u128`. No diagnostic text or arbitrary expression becomes Rust code. The result fields `value` and `z3_unique_result` remain scalar, with `value` set to `null` for a panic.
+
+Each array has at most 256 elements. Each argument starts at depth zero. Descending into an array element, tuple field or shared reference adds one level, up to a maximum depth of 16. The emitter counts all scalars, arrays, tuples and references across a call and rejects more than 1,024 nodes. The JSON Schema checks the constructor shapes and depth. Consumers generating code must also enforce the combined budget, element types and numeric ranges.
 
 ### Read the generated assertion
 
@@ -156,7 +176,7 @@ A stdio server binds to one target, backend and reviewed record at startup. Set 
 
 * Read `provably://reviewed/specification` for the startup snapshot. Clients cannot select an arbitrary resource path, executable, backend or lock.
 * Call `provably_check` with an empty argument object. Inspect the full report, assumptions and comparison. The server sets `isError` on failure. The accepted flag has the same meaning as in the guard command.
-* A standalone target also provides `provably_regressions`. To expose this tool for one Cargo function, the host must add `"--function", "bank-app::lib::bank_app::ledger::next"` at startup. It executes compiled project code and takes no client-supplied arguments. Clients cannot change the selected function. The ordinary `provably_check` call continues to check the entire workspace without Cargo replay.
+* A standalone target also provides `provably_regressions`, which uses the same locked replay procedure and argument types as `regress`. To expose this tool for one Cargo function, the host must add `"--function", "bank-app::lib::bank_app::ledger::next"` at startup. It executes compiled project code and takes no client-supplied arguments. Clients cannot change the selected function. The ordinary `provably_check` call continues to check the entire workspace without Cargo replay.
 * The prompts `provably_repair`, `provably_proof` and `provably_invariant` supply the reviewed record and ask the client to propose a repair, proof step or induction argument. The host handles model interaction and edits. This server has no source-editing tool, remote model or privileged proof path. Review proposed lemmas or invariants separately if they change the baseline. Recheck every proposal through the ordinary verifier.
 
 The bridge uses the Python standard library and newline-delimited JSON-RPC. Connecting an AI client can disclose source details, diagnostics and review records to that client. Review its data-handling policy first.

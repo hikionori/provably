@@ -307,13 +307,18 @@ class Verifier:
     binary: str = "cargo-provably"
 
     def check(
-        self, path: Path | None, *, no_replay: bool = False, replay_function: str | None = None
+        self, path: Path | None, *, replay: bool | None = None, replay_function: str | None = None
     ) -> Run:
-        """A filtered check is solely for opt-in replay of a reviewed Cargo function."""
-        options = ["--no-replay"] if no_replay else []
+        """Preserve the CLI default unless replay is explicitly disabled or requested."""
+        options = []
         if replay_function is not None:
-            require(path is None and not no_replay, "incompatible replay options")
+            require(path is None and replay is None, "incompatible replay options")
             options = ["--replay", "--function", replay_function]
+        elif replay is True:
+            require(path is not None, "Cargo replay requires a fixed function")
+            options = ["--replay"]
+        elif replay is False:
+            options = ["--no-replay"]
         target = "--workspace"
         if path is not None:
             path = source_path(self.root, str(path))
@@ -376,16 +381,19 @@ class Verifier:
             run.configurations()
         return run
 
-    def review(self, path: Path | None, baseline: Json) -> tuple[Run, Json]:
+    def review(
+        self, path: Path | None, baseline: Json, *, regression: bool = False
+    ) -> tuple[Run, Json]:
         """Preflight contracts before executing a candidate. Compare again after replay."""
-        run = self.check(path, no_replay=True)
+        run = self.check(path, replay=False)
         guard = run.guard(baseline)
         if (
             path is not None
             and guard["status"] == "Unchanged"
             and any(candidate(row) for row in run.results)
         ):
-            run = self.check(path)
+            # Only the locked standalone regression action opts into product inputs.
+            run = self.check(path, replay=True if regression else None)
             guard = run.guard(baseline)
         return run, guard
 

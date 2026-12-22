@@ -34,6 +34,50 @@ def literal_type(value: object) -> str | None:
     return kind + width if valid else None
 
 
+# Count every scalar and container, including a top-level shared reference.
+# These bounds match the CLI's concrete replay limits.
+MAX_NODES = 1024
+MAX_DEPTH = 16
+MAX_ARRAY = 256
+
+
+def render_arguments(data: object) -> str:
+    """Reconstruct expressions only from typed leaves and known constructors."""
+    if not isinstance(data, list) or len(data) > MAX_NODES:
+        raise Error("invalid or excessive replay argument list")
+    remaining = MAX_NODES
+
+    def render(value: object, depth: int) -> tuple[str, object]:
+        nonlocal remaining
+        require(depth <= MAX_DEPTH and remaining > 0, "replay argument limit exceeded")
+        remaining -= 1
+        if isinstance(value, str) and (kind := literal_type(value)):
+            return value, kind
+        if not isinstance(value, dict) or len(value) != 1:
+            raise Error("expected one typed literal or replay constructor")
+        [(tag, contents)] = value.items()
+        if tag == "shared":
+            require(depth == 0, "nested replay reference")
+            expression, shape = render(contents, depth + 1)
+            return "&" + expression, ("shared", shape)
+        if tag not in ("array", "tuple") or not isinstance(contents, list):
+            raise Error("invalid replay constructor")
+        require(len(contents) <= remaining, "replay argument limit exceeded")
+        if tag == "array":
+            require(len(contents) <= MAX_ARRAY, "replay array length limit exceeded")
+        elements = [render(part, depth + 1) for part in contents]
+        body = ", ".join(text for text, _ in elements)
+        shapes = tuple(shape for _, shape in elements)
+        if tag == "array":
+            require(all(shape == shapes[0] for shape in shapes), "inconsistent replay array types")
+            return f"[{body}]", ("array", shapes)
+        # The trailing comma distinguishes a one-element tuple from parentheses.
+        comma = "," if len(elements) == 1 else ""
+        return f"({body}{comma})", ("tuple", shapes)
+
+    return ", ".join(render(value, 0)[0] for value in data)
+
+
 def identifier(part: str) -> str:
     # rustc removes raw identifier prefixes when constructing definition paths.
     part = part.removeprefix("r#")
@@ -78,20 +122,18 @@ def regression_tests(run: Run) -> str:
         if run.selection is None:
             target = "super::" + identifier(item["function"])
         name = target.split("::")[-1].removeprefix("r#")
-        require(isinstance(replay, dict), "invalid replay")
-        args = replay.get("arguments")
         require(
-            isinstance(args, list) and all(literal_type(arg) for arg in args),
-            "expected concrete integer or boolean arguments",
+            isinstance(replay, dict) and {"arguments", "outcome", "value"} <= replay.keys(),
+            "invalid replay",
         )
-        call = f"{target}({', '.join(args)})"
-        outcome, value = replay.get("outcome"), replay.get("value")
-        expected = replay.get("z3_unique_result")
+        call = f"{target}({render_arguments(replay['arguments'])})"
+        outcome, value = replay["outcome"], replay["value"]
         require(
             (outcome == "panic" and value is None) or (outcome == "value" and literal_type(value)),
             "unrecognized replay outcome",
         )
-        if expected is not None:
+        if "z3_unique_result" in replay:
+            expected = replay["z3_unique_result"]
             require(
                 literal_type(expected)
                 and (value is None or literal_type(expected) == literal_type(value))
@@ -107,7 +149,7 @@ def regression_tests(run: Run) -> str:
         else:
             stmt = f'assert_ne!({call}, {value}, "reproduced the contract violation");'
         cases.append(f"    #[test]\n    fn regression_{name}() {{\n        {stmt}\n    }}\n")
-    require(cases, "no confirmed scalar counterexample available")
+    require(cases, "no confirmed counterexample with a supported replay")
     return (
         "// Compile with overflow checks. Run the verifier again for the full contract.\n"
         "#[cfg(test)]\nmod provably_regressions {\n" + "\n".join(cases) + "}\n"
@@ -121,7 +163,7 @@ def generate(
         return regression_tests(verifier.check(path))
     if baseline is None:
         raise Error("Cargo replay requires --lock")
-    run, guard = verifier.review(path, baseline)
+    run, guard = verifier.review(path, baseline, regression=True)
     require(guard["status"] == "Unchanged", "reviewed contracts changed or unavailable")
     if path is not None:
         return regression_tests(run)

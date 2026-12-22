@@ -59,7 +59,7 @@ def run() -> int:
         return serve(Lsp(verifier, args.workspace), lsp=True)
     path = source_path(root, args.file) if args.file is not None else None
     if args.mode == "snapshot":
-        data = pretty(verifier.check(path, no_replay=True).specification())
+        data = pretty(verifier.check(path, replay=False).specification())
         with args.lock.open("x", encoding="utf-8") as out:
             out.write(data)
         print(
