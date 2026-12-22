@@ -45,7 +45,7 @@ fn partial_contracts_cannot_discharge_their_own_guards() {
 #[hint(0 / x == 0)] #[ensures(result == x)] fn unused_hint(x:u8)->u8 {x}
 #[ghost(q = x / x)] #[ensures(result == x)] fn unused_ghost(x:u8)->u8 {x}
 #[ensures(x.is_none() && x.unwrap() == 1 || result == 0)] fn none(x:Option<u8>)->u8 {0}
-#[ensures(!x.is_ok() || result == 0 || x.unwrap() == 0)] 
+#[ensures(!x.is_ok() || result == 0 || x.unwrap() == 0)]
 #[ensures(x.unwrap() == x.unwrap())] fn error(x:Result<u8,u8>)->u8 {0}
 "#;
     for mode in ["z3", "antt"] {
