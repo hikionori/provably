@@ -2,9 +2,19 @@
 # Exercise only disposable local prefixes. Precondition: the checkout has
 # completed bootstrap and fetched the locked Rust dependencies.
 set -euo pipefail
+umask 077
+previous=()
+if (($#)); then
+    if [[ $# != 2 || $1 != --previous-bundle ]]; then
+        echo 'Usage: bash scripts/test-install.sh [--previous-bundle TRUSTED_DIRECTORY]' >&2
+        exit 2
+    fi
+    previous=("$(realpath -e -- "$2")")
+    [[ -f ${previous[0]}/INSTALL.sha256 ]] || { echo 'Missing previous bundle manifest' >&2; exit 2; }
+fi
 cd "$(dirname "$0")/.."
 checkout=$PWD
-tmp=$(mktemp -d)
+tmp=$(realpath "$(mktemp -d)")
 trap 'rm -rf -- "$tmp"' EXIT
 prefix="$tmp/private prefix"
 export CARGO_NET_OFFLINE=true
@@ -24,6 +34,7 @@ if RUSTUP_HOME="$tmp/no-toolchain" PROVABLY_OFFLINE=1 bash scripts/bootstrap-dri
     exit 1
 fi
 grep -Fq 'Offline bootstrap needs' "$tmp/compiler.log"
+bash validation/install/compiler.sh
 
 mkdir -p "$tmp/occupied/bin" "$tmp/unmanaged/libexec/provably"
 printf 'keep this file\n' >"$tmp/occupied/bin/cargo-provably"
@@ -35,6 +46,13 @@ ln -s -- elsewhere "$tmp/dangling/bin/provably-driver"
 expect_refusal "$tmp/dangling" 'refusing to overwrite'
 [[ $(readlink "$tmp/dangling/bin/provably-driver") == elsewhere ]]
 
+mkdir -p "$tmp/linked" "$tmp/elsewhere"
+ln -s "$tmp/elsewhere" "$tmp/linked/bin"
+expect_refusal "$tmp/linked" 'unsafe directory'
+[[ -z $(find "$tmp/elsewhere" -mindepth 1 -print -quit) ]]
+mkdir -m 770 "$tmp/shared"
+expect_refusal "$tmp/shared" 'group or world writable directory'
+
 bash scripts/install.sh --offline --prefix "$prefix"
 current="$prefix/libexec/provably/current"
 installed=$(realpath "$current")
@@ -45,6 +63,12 @@ done
 bash scripts/install.sh --offline --prefix "$prefix"
 [[ $(realpath "$current") == "$installed" ]]
 
+bash validation/install/upgrade.sh "$installed" "${previous[@]}"
+
+# Keep discovery independent of commands already in the user's Cargo home.
+mkdir "$tmp/consumer-home"
+ln -s "$(realpath "${CARGO_HOME:-$HOME/.cargo}/registry")" "$tmp/consumer-home/registry"
+export CARGO_HOME="$tmp/consumer-home"
 export PATH="$prefix/bin:$PATH" CARGO_TARGET_DIR="$tmp/target"
 cd "$tmp"
 cargo +nightly-2026-08-15 new --offline --lib --vcs none consumer
