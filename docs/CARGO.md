@@ -116,6 +116,25 @@ Use `--backend antt` for rechecked proofs. To measure a separate consumer, suppl
 
 The JSON includes samples, medians and the nearest-rank 95th percentile in microseconds. Wall time includes process startup and output. Frontend time includes installation checks, Cargo discovery and compilation. Verification time includes symbolic execution and proof work. The benchmark hashes the verifier, installed bundle manifest when present, requested and workspace manifests, lockfile and source files named by verified functions. This bookkeeping happens outside the timed calls. The script rejects drift in those inputs, proof dependencies, obligation counts, target triples, feature lists or pointer widths. These hashes identify the measured inputs without recording every file a build script or procedural macro could read.
 
+### External consumer measurement
+
+The [installation example](INSTALL.md#use-it-in-a-project) produced four obligations for `account::lib::account::withdraw`. The following measurements used a release build of verifier sources at `4d71985`, installed with Cargo checksum freshness, and benchmark script `764735d`. The machine ran `x86_64-unknown-linux-gnu` under a shared four-CPU quota with the pinned nightly, Z3 and AnTT. Cargo was offline. Each backend ran once for warm-up and 11 more times with fresh verification. Times are milliseconds, reported as median / p95. With 11 runs the nearest-rank p95 is the maximum.
+
+| Backend | Wall | Frontend | Verification |
+| --- | ---: | ---: | ---: |
+| Z3 | 230.7 / 327.4 | 213.9 / 299.3 | 13.9 / 26.4 |
+| AnTT and core recheck | 672.9 / 897.1 | 300.6 / 459.5 | 351.7 / 432.6 |
+
+The first Z3 invocation took 3.95 seconds including a dependency build. The AnTT warm-up reused Cargo build products and took 0.55 seconds. These small-function measurements exclude installation time. They provide no timing guarantee for other contracts, machine loads or tool versions. To repeat them after following the installation example, run this from the checkout and substitute the external manifest path.
+
+```sh
+for backend in z3 antt; do
+    CARGO_NET_OFFLINE=true python3 -I scripts/bench.py \
+        --binary "$(command -v cargo-provably)" --manifest-path /path/to/account/Cargo.toml \
+        --function withdraw --backend "$backend" --runs 11
+done
+```
+
 ## Reproduce the Cargo integration tests
 
 The full ignored suite uses the real compiler adapter, both proof backends and a 32-bit Rust standard library. On x86-64 Linux, run these commands from the checkout.
