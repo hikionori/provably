@@ -37,6 +37,7 @@ fn dependencies(body: &Body) -> BTreeSet<String> {
             Term::Call(name, ..) if name != execute::PANIC => Some(name.clone()),
             _ => None,
         })
+        .chain(crate::spec::dependencies(body))
         .collect()
 }
 

@@ -2,6 +2,8 @@
 //! substitute values from the entry, exit or induction point of a function.
 mod eval;
 mod invariants;
+mod logical;
+pub(crate) use logical::dependencies;
 
 use crate::{
     ir::Expr,
@@ -39,6 +41,8 @@ pub struct Specification {
     pub lemma: bool,
     pub decreases: Vec<String>,
     pub loop_invariants: Vec<String>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    definitions: BTreeMap<String, logical::Definition>,
     types: BTreeMap<String, TypeSpec>,
 }
 
@@ -107,6 +111,11 @@ fn marker(s: &str) -> Result<(&str, &str)> {
 
 impl Specification {
     pub fn extract(c: &Crate, b: &Body) -> Result<Self> {
+        let mut s = Self::base(c, b)?;
+        s.bind_logical(c, b)?;
+        Ok(s)
+    }
+    fn base(c: &Crate, b: &Body) -> Result<Self> {
         if let Some(error) = &b.error {
             bail!("unsupported {}: {error}", b.name)
         }

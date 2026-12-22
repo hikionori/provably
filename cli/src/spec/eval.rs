@@ -1,6 +1,6 @@
 //! Type-check every operand before building or simplifying its formula.
 //! The spec language has two scalar sorts, integers and booleans.
-use super::{Checked, Scope, parse};
+use super::{Checked, Scope, logical, parse};
 use crate::{
     ir::{Expr, Op, Sort, bounds},
     memory::{Value, models},
@@ -208,6 +208,59 @@ impl Scope<'_> {
         Ok(right)
     }
 
+    /// Substitute evaluated arguments, retaining the callee's signedness,
+    /// parameter names and contract scope. No Rust expression is spliced.
+    fn logical_call(&self, name: &str, call: &syn::ExprCall, view: View<'_>) -> Result<Value> {
+        ensure!(
+            view.subject.is_none(),
+            "logical calls in type invariants are unsupported"
+        );
+        let def = self
+            .spec
+            .definitions
+            .get(name)
+            .context("unregistered logical dependency")?;
+        let body = &def.signature;
+        ensure!(
+            call.args.len() == body.args,
+            "logical call arity mismatch for {name}"
+        );
+        let mut args = Vec::with_capacity(body.args);
+        for (expr, ty) in call.args.iter().zip(&body.locals[1..]) {
+            let e = expect(self.eval(expr, view)?, sort(ty)?)?;
+            view.require(crate::memory::range(
+                ty,
+                self.krate.pointer_width,
+                e.clone(),
+            )?)?;
+            args.push(Value::Scalar(e, ty.clone()));
+        }
+        let scope = Scope {
+            krate: self.krate,
+            body,
+            spec: &def.spec,
+            args: &args,
+            old: self.old,
+            now: self.now,
+            result: None,
+        };
+        for (_, requirement) in scope.entry()? {
+            view.require(requirement)?;
+        }
+        let value = scope.eval(
+            &parse(&def.expression)?,
+            View::new(def.spec.signed, view.guards),
+        )?;
+        let ty = &body.locals[0];
+        let e = expect(value, sort(ty)?)?;
+        view.require(crate::memory::range(
+            ty,
+            self.krate.pointer_width,
+            e.clone(),
+        )?)?;
+        Ok(Value::Scalar(e, ty.clone()))
+    }
+
     /// Return a binding, preserving reference identity until the caller
     /// decides whether an explicit dereference is legal.
     fn lookup(&self, name: &str, view: View<'_>) -> Result<Value> {
@@ -401,6 +454,11 @@ impl Scope<'_> {
                 result
             }
             E::Call(f) => {
+                if let Some(name) = logical::resolve(f) {
+                    return self
+                        .logical_call(&name, f, view)
+                        .with_context(|| format!("logical call crate::{name}"));
+                }
                 let E::Path(p) = &*f.func else {
                     bail!("unsupported contract call")
                 };
