@@ -65,7 +65,7 @@ impl Scope<'_> {
             Ok(spec)
         };
         match value {
-            Value::Unit | Value::Scalar(..) => (),
+            Value::Unit | Value::Scalar(..) | Value::Product(Ty::Sequence(..), _) => (),
             Value::Product(Ty::Tuple(_) | Ty::Array(..), fields) => {
                 for (i, field) in fields.iter().enumerate() {
                     self.visit(field, &format!("{path}.{i}"), guard, out)?;

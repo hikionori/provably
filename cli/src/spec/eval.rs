@@ -3,7 +3,7 @@
 use super::{Scope, parse};
 use crate::{
     ir::{Expr, Op, Sort, bounds},
-    memory::Value,
+    memory::{Value, models},
     mir_data::{Place, Ty},
 };
 use anyhow::{Context, Result, bail, ensure};
@@ -15,6 +15,7 @@ struct View<'a> {
     signed: bool,
     old: bool,
     induction: bool,
+    ghost: bool,
     subject: Option<&'a Value>,
     index: Option<(&'a str, i128)>,
 }
@@ -85,6 +86,28 @@ fn binary(op: &BinOp, lhs: Value, rhs: Value, signed: bool) -> Result<Value> {
 }
 
 impl Scope<'_> {
+    fn ghost(&self, name: &str, clause: &str) -> Result<Value> {
+        let view = View {
+            signed: self.spec.signed,
+            old: true,
+            ghost: true,
+            ..View::default()
+        };
+        let value = self
+            .eval(&parse(clause)?, view)
+            .with_context(|| format!("invalid ghost {name}"))?;
+        let (_, ty) = value.scalar().context("expected scalar ghost value")?;
+        sort(&ty)?;
+        Ok(value)
+    }
+
+    pub fn validate_ghosts(&self) -> Result<()> {
+        for (name, definition) in &self.spec.ghosts {
+            self.ghost(name, definition)?;
+        }
+        Ok(())
+    }
+
     pub fn predicate(&self, s: &str) -> Result<Expr> {
         let view = View {
             signed: self.spec.signed,
@@ -145,6 +168,10 @@ impl Scope<'_> {
                 "result unavailable in old or at a loop"
             );
             return Ok(self.result.context("result in precondition")?.clone());
+        }
+        if let Some(clause) = self.spec.ghosts.get(name) {
+            ensure!(!view.ghost, "nested ghost reference {name}");
+            return self.ghost(name, clause);
         }
         if view.induction && !view.old {
             let mut matches = self
@@ -238,53 +265,21 @@ impl Scope<'_> {
             },
             E::Binary(b) => binary(&b.op, value(&b.left)?, value(&b.right)?, view.signed)?,
             E::MethodCall(m) if m.turbofish.is_none() => {
-                let receiver = value(&m.receiver)?;
+                let args = m.args.iter().map(value).collect::<Result<Vec<_>>>()?;
                 let method = m.method.to_string();
-                match (&receiver, method.as_str(), m.args.len()) {
-                    (Value::Product(Ty::Array(_, n), _), "len", 0) => int(Expr::Int(*n as i128)),
-                    (Value::Enum(Ty::Adt(name), tag, payloads), op, n) => {
-                        let option = name.starts_with("core::option::Option<");
-                        let result = name.starts_with("core::result::Result<");
-                        let variant = match (op, n) {
-                            ("is_some", 0) | ("unwrap_or", 1) if option => "Some",
-                            ("is_none", 0) if option => "None",
-                            ("is_ok", 0) | ("unwrap_or", 1) if result => "Ok",
-                            ("is_err", 0) if result => "Err",
-                            _ => bail!("unsupported enum predicate {op}"),
-                        };
-                        let (index, shape) = self
-                            .krate
-                            .adts
-                            .iter()
-                            .find(|a| a.name == *name)
-                            .and_then(|a| {
-                                a.variants
-                                    .iter()
-                                    .enumerate()
-                                    .find(|(_, v)| v.name == variant)
-                            })
-                            .context("missing enum variant")?;
-                        let hit = tag
-                            .clone()
-                            .binary(Op::Eq, Expr::Int(shape.discriminant.parse()?));
-                        if op == "unwrap_or" {
-                            let ty = &shape.fields.first().context("missing variant field")?.1;
-                            let fallback = expect(value(&m.args[0])?, sort(ty)?)?;
-                            let output = if hit == Expr::Bool(false) {
-                                fallback
-                            } else {
-                                let field = payloads
-                                    .get(index)
-                                    .and_then(|f| f.first())
-                                    .context("missing variant payload")?;
-                                hit.ite(field.expr()?, fallback)
-                            };
-                            Value::Scalar(output, ty.clone())
-                        } else {
-                            boolean(hit)
-                        }
-                    }
-                    _ => bail!("unsupported specification method {method}"),
+                if let E::MethodCall(get) = &*m.receiver
+                    && get.method == "get"
+                    && get.turbofish.is_none()
+                    && get.args.len() == 1
+                {
+                    models::get(
+                        &value(&get.receiver)?,
+                        number(&get.args[0])?,
+                        &method,
+                        &args,
+                    )?
+                } else {
+                    models::method(self.krate, &value(&m.receiver)?, &method, &args)?
                 }
             }
             E::Call(f) => {
@@ -342,6 +337,10 @@ impl Scope<'_> {
                             "expected index name"
                         );
                         let id = i.ident.unraw().to_string();
+                        ensure!(
+                            !self.spec.ghosts.contains_key(&id) && id != "result",
+                            "index shadows a ghost or result"
+                        );
                         let all = name == "forall";
                         let mut fold = Expr::Bool(all);
                         for n in lo..hi {

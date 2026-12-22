@@ -11,6 +11,9 @@ use crate::{
 use anyhow::{Context, Result, bail, ensure};
 use std::{collections::BTreeSet, sync::Arc};
 
+pub(crate) mod models;
+pub use models::model;
+
 const MAX_ARRAY: usize = 256;
 const MAX_NODES: usize = 1024;
 const MAX_DEPTH: usize = 32;
@@ -142,6 +145,7 @@ fn validate(krate: &Crate, ty: &Ty, depth: usize, budget: &mut usize) -> Result<
             }
         }
         Ty::Ref(..) => bail!("unsupported escaping or nested reference"),
+        Ty::Sequence(..) => bail!("sequences require a shared reference argument"),
         Ty::Unsupported(reason) => bail!("unsupported type: {reason}"),
     }
     Ok(())
@@ -237,7 +241,9 @@ fn allocate(
                 Value::Enum(ty.clone(), tag, variants)
             }
         }
-        Ty::Ref(..) | Ty::Unsupported(_) => bail!("unsupported value type {ty:?}"),
+        Ty::Ref(..) | Ty::Sequence(..) | Ty::Unsupported(_) => {
+            bail!("unsupported value type {ty:?}")
+        }
     })
 }
 
@@ -356,7 +362,13 @@ impl Memory {
             let ty = &body.locals[i + 1];
             slots[i + 1] = if let Ty::Ref(t, mutable) = ty {
                 let slot = slots.len();
-                slots.push(fresh_value(krate, t, name, fresh, facts)?);
+                let v = if matches!(t.as_ref(), Ty::Sequence(..)) {
+                    ensure!(!mutable, "unsupported mutable sequence");
+                    models::sequence(krate, t, name, fresh, facts)?
+                } else {
+                    fresh_value(krate, t, name, fresh, facts)?
+                };
+                slots.push(v);
                 Value::Ref(Address { slot, path: vec![] }, *mutable)
             } else {
                 fresh_value(krate, ty, name, fresh, facts)?
@@ -625,7 +637,7 @@ impl Memory {
     /// Specification indexing requires a separate bounds check by the caller.
     pub fn index(&self, v: &Value, i: Expr) -> Result<Value> {
         let Value::Product(Ty::Array(..), values) = self.deref(v)? else {
-            bail!("expected array")
+            bail!("expected fixed array, use .get(i).unwrap_or(default) on a slice or vector")
         };
         if let Expr::Int(n) = i {
             values
