@@ -30,7 +30,7 @@ impl<'ast> Visit<'ast> for SourceCheck {
         // Every attribute must be consumed by prepare at a supported site.
         // Do not rely on the spelling of cfg, which can use a raw identifier.
         self.1 += 1;
-        if matches!(a.style, syn::AttrStyle::Inner(_)) {
+        if matches!(a.style, syn::AttrStyle::Inner(_)) && !a.path().is_ident("doc") {
             self.0 = true;
         }
     }
@@ -141,7 +141,50 @@ fn marker(a: &Attribute) -> Result<String> {
     Ok(format!("#[doc={text:?}]"))
 }
 
-pub fn prepare(src: &str) -> Result<String> {
+/// rustc reports 1-based Unicode scalar columns. The prepared source has
+/// identical line numbers but attributes and imports can change a column.
+#[derive(Clone, Copy)]
+struct Position {
+    line: usize,
+    column: usize,
+}
+
+impl Position {
+    fn advance(&mut self, text: &str) {
+        for c in text.chars() {
+            if c == '\n' {
+                self.line += 1;
+                self.column = 1;
+            } else {
+                self.column += 1;
+            }
+        }
+    }
+}
+
+struct Prepared {
+    text: String,
+    // Each entry maps the start of an unchanged region to its original
+    // column. Newlines reset both columns and need no additional records.
+    anchors: Vec<(Position, usize)>,
+}
+
+impl Prepared {
+    fn column(&self, line: usize, col: usize) -> usize {
+        let i = self
+            .anchors
+            .partition_point(|(p, _)| (p.line, p.column) <= (line, col));
+        if i > 0 {
+            let (p, original) = self.anchors[i - 1];
+            if p.line == line {
+                return original + (col - p.column);
+            }
+        }
+        col
+    }
+}
+
+fn prepare(src: &str) -> Result<Prepared> {
     // syn discards the UTF-8 BOM before computing span byte offsets.
     let src = src.strip_prefix('\u{feff}').unwrap_or(src);
     ensure!(
@@ -150,8 +193,10 @@ pub fn prepare(src: &str) -> Result<String> {
     );
     let file = syn::parse_file(src)?;
     ensure!(
-        file.shebang.is_none() && file.attrs.is_empty() && !file.items.is_empty(),
-        "expected a nonempty file without crate attributes"
+        file.shebang.is_none()
+            && file.attrs.iter().all(|a| a.path().is_ident("doc"))
+            && !file.items.is_empty(),
+        "expected a nonempty file without non-documentation crate attributes"
     );
     let mut check = SourceCheck(false, 0);
     check.visit_file(&file);
@@ -160,7 +205,7 @@ pub fn prepare(src: &str) -> Result<String> {
         "unsupported macro or conditional compilation in standalone mode"
     );
     let mut changes = vec![];
-    let mut attrs = vec![];
+    let mut attrs = file.attrs.iter().collect::<Vec<_>>();
     for item in &file.items {
         match item {
             Item::Use(u)
@@ -234,24 +279,50 @@ pub fn prepare(src: &str) -> Result<String> {
         changes.push((a.span().byte_range(), marker(a)?));
     }
     changes.sort_by_key(|(r, _)| r.start);
-    let mut result = src.to_string();
-    for (range, mut replacement) in changes.into_iter().rev() {
-        let old = result.get(range.clone()).context("invalid source range")?;
+    let mut text = String::with_capacity(src.len());
+    let mut original = Position { line: 1, column: 1 };
+    let mut generated = original;
+    let mut anchors = Vec::with_capacity(changes.len());
+    let mut previous = 0;
+    for (range, mut replacement) in changes {
+        let prefix = src
+            .get(previous..range.start)
+            .context("overlapping source edits")?;
+        let old = src.get(range.clone()).context("invalid source range")?;
         replacement.push_str(&"\n".repeat(old.matches('\n').count()));
-        result.replace_range(range, &replacement);
+        text.push_str(prefix);
+        text.push_str(&replacement);
+        original.advance(prefix);
+        generated.advance(prefix);
+        original.advance(old);
+        generated.advance(&replacement);
+        ensure!(
+            original.line == generated.line,
+            "contract rewrite changed line numbers"
+        );
+        anchors.push((generated, original.column));
+        previous = range.end;
     }
-    Ok(result)
+    text.push_str(&src[previous..]);
+    Ok(Prepared { text, anchors })
 }
 
 pub fn load(path: &Path) -> Result<(Crate, String)> {
-    let src = prepare(&fs::read_to_string(path)?)?;
+    let prepared = prepare(&fs::read_to_string(path)?)?;
     let temp = tempfile::tempdir()?;
     let file = temp.path().join("subject.rs");
-    fs::write(&file, &src)?;
-    let mut c = driver::file(&file)?;
+    fs::write(&file, &prepared.text)?;
+    let mut c = driver::file(&file).map_err(|e| {
+        anyhow::anyhow!(
+            "{}",
+            format!("{e:#}").replace(&*file.to_string_lossy(), &path.to_string_lossy())
+        )
+    })?;
     let mut functions = 0;
     let remap = |s: &mut Span| {
         if Path::new(&s.file) == file {
+            s.column = prepared.column(s.line, s.column);
+            s.end_column = prepared.column(s.end_line, s.end_column);
             s.file = path.display().to_string()
         }
     };
@@ -272,7 +343,7 @@ pub fn load(path: &Path) -> Result<(Crate, String)> {
     }
     ensure!(functions > 0, "missing functions");
     c.source = path.display().to_string();
-    Ok((c, src))
+    Ok((c, prepared.text))
 }
 
 #[cfg(test)]
@@ -281,7 +352,7 @@ mod tests {
     #[test]
     fn preserves_bodies_and_lines() {
         let src = "use provably::prelude::*;\n#[ensures(\nresult == α)]\nfn f(α:u8)->u8 {α}";
-        let out = prepare(src).unwrap();
+        let out = prepare(src).unwrap().text;
         assert_eq!(out.lines().count(), src.lines().count());
         assert!(out.ends_with("fn f(α:u8)->u8 {α}"));
         assert!(out.contains("provably:ensures(result == α)"));
@@ -289,7 +360,7 @@ mod tests {
     #[test]
     fn preserve_primitive_enum_repr_only() {
         let src = "#[repr(i128)] enum Signed { Low = i128::MIN, High = i128::MAX }";
-        assert_eq!(prepare(src).unwrap(), src);
+        assert_eq!(prepare(src).unwrap().text, src);
         for s in [
             "#[repr(C)] enum M { A }",
             "#[repr(u64, align(8))] enum M { A }",
@@ -302,10 +373,29 @@ mod tests {
     }
 
     #[test]
+    fn original_columns_after_marker_edits() {
+        for src in [
+            "#[requires(α > 4)] #[ensures(result == α)] fn f(α:u8)->u8 {α + 1}",
+            "use provably::prelude::*; #[ensures(\nresult == α)] fn f(α:u8)->u8 {α + 1}",
+            "//! module notes\r\n#[ensures(result == α)] fn f(α:u8)->u8 {α + 1}",
+            "#[doc=\"example\"] #[ensures(result == α)] fn f(α:u8)->u8 {α + 1}",
+        ] {
+            let out = prepare(src).unwrap();
+            let marker = |s: &str| {
+                let line = s.lines().last().unwrap();
+                line.split_once("α + 1").unwrap().0.chars().count() + 1
+            };
+            let col = marker(&out.text);
+            assert_eq!(out.column(src.lines().count(), col), marker(src), "{src}");
+            assert_eq!(out.column(src.lines().count(), col + 5), marker(src) + 5);
+        }
+    }
+    #[test]
     fn refuses_unprocessed_context() {
         for s in [
             "",
             "include!(\"some.rs\");",
+            "#![doc=\"provably:ensures(true)\"] fn f(){}",
             "#[cfg(test)] fn f(){}",
             "use other::prelude::*;",
         ] {
