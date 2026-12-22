@@ -396,3 +396,19 @@ fn cargo_cannot_hide_a_failing_instance_in_an_unannotated_closure() {
     assert_eq!(bad["status"], "Unknown");
     assert_eq!(bad["counterexample"]["x"], "255");
 }
+
+#[test]
+#[ignore = "requires the compiler adapter and Z3"]
+fn recursive_reference_layouts_do_not_block_independent_verification() {
+    let report = verify(
+        r#"
+        struct Node<T:'static> { value:T, next:Option<&'static Node<Option<T>>> }
+        #[ensures(result==node.value)] fn read(node:&Node<u8>)->u8{node.value}
+        #[ensures(result==x)] fn independent(x:u8)->u8{x}
+    "#,
+        "z3",
+        false,
+    );
+    assert_eq!(row(&report, "read")["status"], "Unsupported");
+    assert_eq!(row(&report, "independent")["status"], "Proven");
+}

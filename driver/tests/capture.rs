@@ -902,3 +902,27 @@ fn inclusive_next_matches_compiled_rust_even_on_the_wrapping_step() {
         }
     }
 }
+
+#[test]
+fn recursively_changing_reference_fields_stop_at_the_unsupported_boundary() {
+    let k = case(
+        r#"
+        struct Node<T: 'static> {
+            value:T,
+            next:Option<&'static Node<Option<T>>>,
+        }
+        fn read(node:&Node<u8>)->u8{node.value}
+        fn independent(x:u8)->u8{x}
+    "#,
+    );
+    let nodes: Vec<_> = k
+        .adts
+        .iter()
+        .filter(|a| a.name.starts_with("Node<"))
+        .collect();
+    assert_eq!(nodes.len(), 1);
+    let fields = &nodes[0].variants[0].fields;
+    assert_eq!(fields[0].1, Ty::Int("u8".into()));
+    assert!(matches!(&fields[1].1,Ty::Unsupported(reason) if reason.contains("reference")));
+    body(&k, "independent");
+}

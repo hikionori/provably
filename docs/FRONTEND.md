@@ -233,7 +233,10 @@ annotated function boundary, possibly inside another product or an active
 enum variant. There it follows the ordinary entry and exit invariant rules.
 Dropping a generic argument with a user destructor, modeling nested reference
 fields, or importing a mutable owner's layout through a generic parameter
-remains unsupported. Invariants refer to `self` and its fields. Const parameter
+remains unsupported. The adapter stops at a reference field before following
+its pointee. A recursive declaration such as `Node<T>` containing
+`&Node<Option<T>>` therefore produces a finite unsupported field description.
+Invariants refer to `self` and its fields. Const parameter
 names are visible in function contracts only.
 
 ### Inherited obligations

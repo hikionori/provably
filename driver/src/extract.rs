@@ -464,18 +464,7 @@ impl<'tcx> Context<'tcx> {
                     let fields = v
                         .fields
                         .iter()
-                        .map(|f| {
-                            let ty = tcx
-                                .try_normalize_erasing_regions(
-                                    ty::TypingEnv::fully_monomorphized(),
-                                    f.ty(tcx, args),
-                                )
-                                .map(|t| self.ty(t))
-                                .unwrap_or_else(|_| {
-                                    Ty::Unsupported("unresolved field type".into())
-                                });
-                            (f.name.to_string(), ty)
-                        })
+                        .map(|f| (f.name.to_string(), self.field_type(f, args)))
                         .collect();
                     variants.push(Variant {
                         name: v.name.to_string(),
@@ -499,6 +488,22 @@ impl<'tcx> Context<'tcx> {
             }
             _ => Ty::Unsupported(t.to_string()),
         }
+    }
+
+    fn field_type(&mut self, f: &ty::FieldDef, args: ty::GenericArgsRef<'tcx>) -> Ty {
+        let tcx = self.tcx;
+        let Ok(t) = tcx
+            .try_normalize_erasing_regions(ty::TypingEnv::fully_monomorphized(), f.ty(tcx, args))
+        else {
+            return Ty::Unsupported("unresolved field type".into());
+        };
+        // The value model rejects references within aggregates. Stop before
+        // expanding their pointees. For example Node<T> can contain
+        // &Node<Option<T>>, which never repeats a concrete layout.
+        if t.walk().any(|a| a.as_type().is_some_and(|t| t.is_ref())) {
+            return Ty::Unsupported("reference inside an aggregate field".into());
+        }
+        self.ty(t)
     }
 
     fn operand(&mut self, o: &Operand<'tcx>) -> Result<Op> {
