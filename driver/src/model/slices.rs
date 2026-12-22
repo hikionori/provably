@@ -105,8 +105,7 @@ fn indexed(locals: &[Ty], p: &Place) -> Option<(Ty, bool, Vec<Op>)> {
 
 /// Convert slice projections to checked borrows. Retain the actual write as
 /// a dereferenced assignment so loop analysis observes every mutation.
-pub fn lower(body: &mut Body) -> Result<()> {
-    super::update::lower(body)?;
+pub(super) fn lower(body: &mut Body) -> Result<()> {
     for block in &mut body.blocks {
         let mut output = vec![];
         for mut assignment in std::mem::take(&mut block.assigns) {

@@ -335,10 +335,15 @@ fn target_width_is_independent_of_host() {
     let dir = tempfile::tempdir().unwrap();
     let k = capture(
         dir.path(),
-        "pub fn maximum()->usize{usize::MAX}",
+        r#"
+            pub fn maximum()->usize{usize::MAX}
+            pub fn next(mut iter:std::ops::RangeInclusive<isize>)->Option<isize>{iter.next()}
+        "#,
         &["--target=i686-unknown-linux-gnu"],
     );
     assert_eq!(k.pointer_width, 32);
+    assert!(values(&k,"next").any(|v| matches!(v,Rvalue::Binary(op,_,Op::Const(n,Ty::Int(ty))) if op=="Eq" && ty=="isize" && *n==i32::MAX.to_string())));
+    assert!(values(&k,"next").any(|v| matches!(v,Rvalue::Use(Op::Const(n,Ty::Int(ty))) if ty=="isize" && *n==i32::MIN.to_string())));
     assert_eq!(k.target, "i686-unknown-linux-gnu");
     assert_eq!(k.host_target, k.target == case("fn probe() {}").target);
     assert_eq!(
@@ -371,9 +376,9 @@ mod range_fixture;
 /// Execute the emitted transition on concrete 8-bit inputs. This deliberately
 /// interprets fields, branch targets and checked increments in the capture,
 /// so a mutation such as returning the updated start changes the result.
-fn step(b: &Body, start: i16, end: i16, max: i16) -> (Option<i16>, i16) {
-    let mut values = vec![[None; 2]; b.locals.len()];
-    values[1] = [Some(start), Some(end)];
+fn step(b: &Body, start: i16, end: i16, max: i16, exhausted: bool) -> (Option<i16>, i16, bool) {
+    let mut values = vec![[None; 3]; b.locals.len()];
+    values[1] = [Some(start), Some(end), Some(i16::from(exhausted))];
     let slot = |p: &Place| match p.projection.as_slice() {
         [] => 0,
         [Proj::Field(i)] => *i,
@@ -382,7 +387,8 @@ fn step(b: &Body, start: i16, end: i16, max: i16) -> (Option<i16>, i16) {
     let mut pc = 0;
     for _ in 0..b.blocks.len() {
         let bb = &b.blocks[pc];
-        let eval = |o: &Op, values: &[[Option<i16>; 2]]| match o {
+        let eval = |o: &Op, values: &[[Option<i16>; 3]]| match o {
+            Op::Const(n, Ty::Bool) => Some(i16::from(n.parse::<bool>().unwrap())),
             Op::Const(n, _) => Some(n.parse::<i16>().unwrap()),
             Op::Copy(p) | Op::Move(p) => values[p.local][slot(p)],
         };
@@ -390,6 +396,10 @@ fn step(b: &Body, start: i16, end: i16, max: i16) -> (Option<i16>, i16) {
             let val = |o: &Op| eval(o, &values).unwrap();
             let result = match &a.value {
                 Rvalue::Use(o) => eval(o, &values),
+                Rvalue::Unary(op, o) if op == "Not" => Some(i16::from(val(o) == 0)),
+                Rvalue::Binary(op, l, r) if op == "BitAnd" => Some(val(l) & val(r)),
+                Rvalue::Binary(op, l, r) if op == "Le" => Some(i16::from(val(l) <= val(r))),
+                Rvalue::Binary(op, l, r) if op == "Eq" => Some(i16::from(val(l) == val(r))),
                 Rvalue::Binary(op, l, r) if op == "Lt" => Some(i16::from(val(l) < val(r))),
                 Rvalue::Binary(op, l, r) if op == "AddWithOverflow" => {
                     let sum = val(l) + val(r);
@@ -401,7 +411,7 @@ fn step(b: &Body, start: i16, end: i16, max: i16) -> (Option<i16>, i16) {
                     Some(val(&fields[0]))
                 }
                 Rvalue::Aggregate(tag, fields) if tag == "tuple" && fields.len() == 2 => {
-                    let fields = [eval(&fields[0], &values), eval(&fields[1], &values)];
+                    let fields = [eval(&fields[0], &values), eval(&fields[1], &values), None];
                     values[a.dest.local] = fields;
                     continue;
                 }
@@ -423,7 +433,10 @@ fn step(b: &Body, start: i16, end: i16, max: i16) -> (Option<i16>, i16) {
             }
             Term::Return => {
                 assert_eq!(values[1][1], Some(end));
-                return (values[0][0], values[0][1].unwrap());
+                if matches!(b.locals[0], Ty::Tuple(_)) {
+                    assert_eq!(values[0][1], values[1][0]);
+                }
+                return (values[0][0], values[1][0].unwrap(), values[1][2] == Some(1));
             }
             other => panic!("unexpected terminator {other:?}"),
         }
@@ -440,14 +453,14 @@ fn integer_next_matches_compiled_rust_for_all_8_bit_ranges() {
         for end in 0..=u8::MAX {
             let (next, cursor) = range_fixture::next_u8(start..end);
             assert_eq!(
-                step(unsigned, start.into(), end.into(), 255),
-                (next.map(i16::from), cursor.into())
+                step(unsigned, start.into(), end.into(), 255, false),
+                (next.map(i16::from), cursor.into(), false)
             );
             let (start, end) = (start as i8, end as i8);
             let (next, cursor) = range_fixture::next_i8(start..end);
             assert_eq!(
-                step(signed, start.into(), end.into(), 127),
-                (next.map(i16::from), cursor.into())
+                step(signed, start.into(), end.into(), 127, false),
+                (next.map(i16::from), cursor.into(), false)
             );
         }
     }
@@ -460,6 +473,9 @@ fn for_loops_use_only_std_integer_ranges_and_respect_shadowing() {
         fn count(n:usize)->usize {let mut k=0;for _ in 0..n{k+=1;} k}
         fn shadow(iter:u8)->u8 {let mut k=0;for _ in 0..iter{k+=1;} k}
         fn inclusive(n:u8){for _ in 0..=n{}}
+        fn inclusive_char(n:char){for _ in 'a'..=n{}}
+        fn escaped_inclusive(r:&mut std::ops::RangeInclusive<u8>)->Option<u8>{r.next()}
+        fn inclusive_rev(n:u8){for _ in (0..=n).rev(){}}
         fn letters(n:char){for _ in 'a'..n{}}
         fn escaped(r:&mut std::ops::Range<u8>)->Option<u8>{r.next()}
         struct Range {start:u8,end:u8}
@@ -487,7 +503,16 @@ fn for_loops_use_only_std_integer_ranges_and_respect_shadowing() {
             .iter()
             .all(|n| n.as_deref() != Some("iter"))
     );
-    for unsupported in ["inclusive", "letters", "escaped", "fake"] {
+    assert!(terms(&k, "inclusive").all(|t| !matches!(t, Term::Call(..))));
+    assert!(values(&k,"inclusive").any(|v|matches!(v,Rvalue::Aggregate(tag,args) if tag=="adt:0" && args.len()==3 && args[2]==Op::Const("false".into(),Ty::Bool))));
+    for unsupported in [
+        "inclusive_char",
+        "escaped_inclusive",
+        "inclusive_rev",
+        "letters",
+        "escaped",
+        "fake",
+    ] {
         let b = k.bodies.iter().find(|b| b.name == unsupported).unwrap();
         assert!(b.error.is_some(), "unexpected model for {unsupported}");
     }
@@ -833,4 +858,47 @@ fn unsupported_generic_shapes_and_dormant_invariants_are_explicit() {
     );
     assert!(!result.status.success());
     assert!(String::from_utf8_lossy(&result.stderr).contains("no concrete contract boundary"));
+}
+
+#[test]
+fn inclusive_next_matches_compiled_rust_even_on_the_wrapping_step() {
+    use std::ops::RangeInclusive;
+    fn check<T>(b: &Body, start: T, end: T, max: T, compiled: fn(RangeInclusive<T>) -> Option<T>)
+    where
+        T: Copy + Into<i16> + std::fmt::Debug + PartialOrd,
+        RangeInclusive<T>: Iterator<Item = T>,
+    {
+        let mut range = start..=end;
+        let next = compiled(range.clone());
+        assert_eq!(next, range.next());
+        let (out, cursor, exhausted) = step(b, start.into(), end.into(), max.into(), false);
+        assert_eq!(out, next.map(Into::into));
+        assert_eq!(cursor, (*range.start()).into());
+        assert_eq!(exhausted || cursor > end.into(), range.is_empty());
+        assert_eq!(
+            step(b, cursor, end.into(), max.into(), exhausted).0,
+            range.next().map(Into::into)
+        );
+    }
+    let k = case(include_str!("fixtures/range.rs"));
+    let signed = body(&k, "next_inclusive_i8");
+    let unsigned = body(&k, "next_inclusive_u8");
+    for start in 0..=u8::MAX {
+        for end in 0..=u8::MAX {
+            check(
+                unsigned,
+                start,
+                end,
+                u8::MAX,
+                range_fixture::next_inclusive_u8,
+            );
+            check(
+                signed,
+                start as i8,
+                end as i8,
+                i8::MAX,
+                range_fixture::next_inclusive_i8,
+            );
+        }
+    }
 }

@@ -396,7 +396,7 @@ impl<'tcx> Context<'tcx> {
             )?);
         }
         ranges.finish(body);
-        model::slices::lower(body)
+        model::lower(body)
     }
 
     fn ty(&mut self, t: ty::Ty<'tcx>) -> Ty {
@@ -424,7 +424,7 @@ impl<'tcx> Context<'tcx> {
                     .lang_items()
                     .result_ok_variant()
                     .is_some_and(|ok| tcx.parent(ok) == did);
-                if !(did.is_local() || is_option || is_result || range::element(tcx, t).is_some())
+                if !(did.is_local() || is_option || is_result || range::supported(tcx, t))
                     || def.is_unsafe_cell()
                     || !t.is_freeze(tcx, ty::TypingEnv::fully_monomorphized())
                 {
@@ -440,6 +440,7 @@ impl<'tcx> Context<'tcx> {
                             "core::option::Option"
                                 | "core::result::Result"
                                 | "core::ops::range::Range"
+                                | "core::ops::range::RangeInclusive"
                         )
                     )
                 {
@@ -722,7 +723,9 @@ impl<'tcx> Context<'tcx> {
                         span: span.clone(),
                     });
                     Term::Goto(target.ok_or("primitive call without return")?.as_usize())
-                } else if let Some(modeled) = ranges.lower(&mut assigns, &span, &term.kind)? {
+                } else if let Some(modeled) =
+                    ranges.lower(&mut assigns, &span, &term.kind, |op| self.operand(op))?
+                {
                     modeled
                 } else if panic && target.is_none() {
                     Term::Call(

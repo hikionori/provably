@@ -4,7 +4,7 @@
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeMap, path::PathBuf};
 
-pub const VERSION: u32 = 8;
+pub const VERSION: u32 = 9;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Crate {
@@ -19,7 +19,7 @@ pub struct Crate {
     pub adts: Vec<Adt>,
 }
 
-/// Public, monomorphic free functions and direct scalar calls. Rustc's
+/// Public, monomorphic free functions and direct structural calls. Rustc's
 /// strict version hash (SVH) changes when the crate or upstream code changes.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Linkage {

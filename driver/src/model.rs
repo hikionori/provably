@@ -3,13 +3,19 @@
 //! library type, must remain a normal dependency.
 pub(crate) mod slices;
 mod update;
-use crate::mir_data::Ty;
+use crate::mir_data::{Body, Ty};
 use rustc_hir::attrs::lang_items::LangItem;
 use rustc_middle::{
     mir,
     ty::{self, TyCtxt},
 };
 use rustc_span::sym;
+
+/// Make every collection mutation explicit before resolving indexed places.
+pub fn lower(body: &mut Body) -> Result<(), String> {
+    update::lower(body)?;
+    slices::lower(body)
+}
 
 fn global(tcx: TyCtxt<'_>, allocator: Option<ty::Ty<'_>>) -> bool {
     allocator.is_some_and(|t| matches!(*t.kind(),ty::Adt(def,_) if !def.did().is_local() && tcx.is_lang_item(def.did(),LangItem::GlobalAlloc)))

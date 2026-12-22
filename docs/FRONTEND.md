@@ -116,15 +116,15 @@ signed boundaries, overflow and division edges, target-dependent constants,
 and rejection of compiler errors, ambiguous settings and stale output files.
 These test extraction. The CLI's separate tests check the actual verifier.
 
-## Half-open integer ranges
+## Half-open and inclusive integer ranges
 
-A `for` loop over `start..end` in the pinned compiler normally calls
-`IntoIterator::into_iter` and then repeatedly calls `Iterator::next`. The
-adapter recognizes those methods and the concrete range by compiler language
-items. The range must be the standard two-field `Range<T>`, where `T` is a
-primitive integer. The adapter checks field names, order, type, return type and
-the actual `Option` variants. User iterators, characters and inclusive or
-unbounded ranges are outside this model.
+A `for` loop over `start..end` or `start..=end` in the pinned compiler
+normally calls `IntoIterator::into_iter` and then repeatedly calls
+`Iterator::next`. The adapter recognizes those methods and the concrete
+range by compiler language items. It requires standard `Range<T>` or
+`RangeInclusive<T>` of primitive integers, checks field names, order, item
+and output types and verifies the actual `Option` variants. User iterators,
+characters, reversed iterators and unbounded ranges are outside this model.
 
 The following facts about the pinned Rust standard library are trusted.
 
@@ -136,6 +136,16 @@ The following facts about the pinned Rust standard library are trusted.
   Otherwise it returns `None` with the cursor unchanged.
   [Primitive stepping](https://github.com/rust-lang/rust/blob/d453bdd8f092d099bc336f0bda4163f809ad18e0/library/core/src/iter/range.rs#L244-L271)
   is valid when that increment is in range.
+* [RangeInclusive::new](https://github.com/rust-lang/rust/blob/d453bdd8f092d099bc336f0bda4163f809ad18e0/library/core/src/ops/range.rs#L387-L398)
+  sets the private `exhausted` flag to false. In this pinned implementation
+  [RangeInclusive::next](https://github.com/rust-lang/rust/blob/d453bdd8f092d099bc336f0bda4163f809ad18e0/library/core/src/iter/range.rs#L1526-L1539)
+  returns `None` without changing the iterator if `exhausted || start > end`.
+  Otherwise it yields the old `start` and computes
+  [the overflowing successor](https://github.com/rust-lang/rust/blob/d453bdd8f092d099bc336f0bda4163f809ad18e0/library/core/src/iter/range.rs#L344-L355).
+  When `start == MAX`, the new state is `(MIN, end, true)`. Every other
+  nonempty step gives `(start + 1, end, false)`. Thus yielding the endpoint
+  below `MAX` leaves `start > end` and the flag remains false. The adapter
+  branches on the target type's maximum before any checked increment.
 
 The [lowering](../driver/src/range.rs) emits ordinary comparison, branch,
 aggregate and field assignments, plus a checked increment and explicit safety
@@ -144,12 +154,19 @@ contiguous chain of unnamed references with a single definition and use each,
 ending at the directly owned range. Normal loop invariant and termination
 requirements still apply. With a single unambiguous generated iterator, a
 loop specification can refer to `iter.start` and `iter.end` at the header.
-The loop's item binding is populated after that point.
+For inclusive ranges the logical cursor also exposes `iter.exhausted`. These
+details describe the pinned implementation only. The public standard library
+leaves the endpoints unspecified after exhaustion. The loop's item binding is
+populated after the header.
 
-A regression test interprets the emitted step and compares the result and final
-cursor to compiled Rust for all 65,536 unsigned and 65,536 signed 8-bit pairs.
-This differential check exercises the translation. The tests do not establish
-a theorem about all standard library implementations or widths.
+[The inclusive sample](../samples/inclusive.rs) uses a conditional
+termination measure and a 16-bit count. The range `0u8..=255` contains 256
+values. A test narrows the count to `u8` and replays the overflow at 255.
+Separate regression tests interpret each kind of emitted step and compare
+it to compiled Rust for all 65,536 unsigned and 65,536 signed 8-bit pairs.
+The inclusive comparison also checks emptiness and the second step. These
+checks exercise the translation. The induction proofs still require invariant
+initiation, preservation and descent for every reachable iteration.
 
 ## Sequence and enum operations
 

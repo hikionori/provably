@@ -12,14 +12,24 @@ use rustc_middle::{
 
 type Result<T> = std::result::Result<T, String>;
 
-/// Only core::ops::Range of primitive integers can use this model.
+struct RangeLayout<'tcx> {
+    item: ty::Ty<'tcx>,
+    inclusive: bool,
+}
+
+pub fn supported<'tcx>(tcx: TyCtxt<'tcx>, t: ty::Ty<'tcx>) -> bool {
+    layout(tcx, t).is_some()
+}
+
+/// Only core::ops::{Range, RangeInclusive} of primitive integers use this model.
 /// Verify the field order before constructing direct field projections.
-pub fn element<'tcx>(tcx: TyCtxt<'tcx>, t: ty::Ty<'tcx>) -> Option<ty::Ty<'tcx>> {
+fn layout<'tcx>(tcx: TyCtxt<'tcx>, t: ty::Ty<'tcx>) -> Option<RangeLayout<'tcx>> {
     let ty::Adt(def, args) = *t.kind() else {
         return None;
     };
+    let inclusive = tcx.is_lang_item(def.did(), LangItem::RangeInclusiveStruct);
     if def.did().is_local()
-        || !tcx.is_lang_item(def.did(), LangItem::Range)
+        || !(inclusive || tcx.is_lang_item(def.did(), LangItem::Range))
         || !def.is_struct()
         || def.has_dtor(tcx)
     {
@@ -28,7 +38,11 @@ pub fn element<'tcx>(tcx: TyCtxt<'tcx>, t: ty::Ty<'tcx>) -> Option<ty::Ty<'tcx>>
     let item = args.types().next()?;
     let fields = &def.non_enum_variant().fields;
     if !item.is_integral()
-        || fields.len() != 2
+        || fields.len() != if inclusive { 3 } else { 2 }
+        || (inclusive
+            && !fields.iter().nth(2).is_some_and(|f| {
+                f.name.as_str() == "exhausted" && f.ty(tcx, args).skip_norm_wip().is_bool()
+            }))
         || !fields
             .iter()
             .zip(["start", "end"])
@@ -36,7 +50,7 @@ pub fn element<'tcx>(tcx: TyCtxt<'tcx>, t: ty::Ty<'tcx>) -> Option<ty::Ty<'tcx>>
     {
         return None;
     }
-    Some(item)
+    Some(RangeLayout { item, inclusive })
 }
 
 fn option_tags<'tcx>(
@@ -82,6 +96,14 @@ impl<'tcx> Visitor<'tcx> for Uses {
             self.0[local.as_usize()] += 1;
         }
     }
+}
+
+struct Step<'tcx> {
+    layout: RangeLayout<'tcx>,
+    tags: (String, String),
+    iter: usize,
+    dst: usize,
+    next: usize,
 }
 
 pub struct Expansion<'a, 'tcx> {
@@ -173,6 +195,7 @@ impl<'a, 'tcx> Expansion<'a, 'tcx> {
         assigns: &mut Vec<Assign>,
         span: &Span,
         term: &TerminatorKind<'tcx>,
+        mut operand: impl FnMut(&Operand<'tcx>) -> Result<Op>,
     ) -> Result<Option<Term>> {
         let TerminatorKind::Call {
             func,
@@ -188,18 +211,53 @@ impl<'a, 'tcx> Expansion<'a, 'tcx> {
             return Ok(None);
         };
         let tcx = self.tcx;
+        if did.is_local() {
+            return Ok(None);
+        }
+        if tcx.is_lang_item(did, LangItem::RangeInclusiveNew) {
+            let target_ty = destination.ty(&self.mir.local_decls, tcx).ty;
+            let Some(RangeLayout {
+                item,
+                inclusive: true,
+            }) = layout(tcx, target_ty)
+            else {
+                return Ok(None);
+            };
+            let [lo, hi] = args.as_ref() else {
+                return Err("invalid RangeInclusive::new arity".into());
+            };
+            if generics.types().next() != Some(item)
+                || lo.node.ty(&self.mir.local_decls, tcx) != item
+                || hi.node.ty(&self.mir.local_decls, tcx) != item
+            {
+                return Err("invalid RangeInclusive::new signature".into());
+            }
+            let dst = destination
+                .as_local()
+                .ok_or("unsupported RangeInclusive destination projection")?;
+            assigns.push(Assign {
+                dest: local(dst.as_usize()),
+                value: Rvalue::Aggregate(
+                    "adt:0".into(),
+                    vec![
+                        operand(&lo.node)?,
+                        operand(&hi.node)?,
+                        Op::Const("false".into(), Ty::Bool),
+                    ],
+                ),
+                span: span.clone(),
+            });
+            return Ok(Some(Term::Goto(target.as_usize())));
+        }
         let Some(method @ (LangItem::IntoIterIntoIter | LangItem::IteratorNext)) =
             tcx.as_lang_item(did)
         else {
             return Ok(None);
         };
-        if did.is_local() {
-            return Ok(None);
-        }
         let Some(range) = generics.types().next() else {
             return Ok(None);
         };
-        let Some(item) = element(tcx, range) else {
+        let Some(layout) = layout(tcx, range) else {
             return Ok(None);
         };
         let [arg] = args.as_ref() else {
@@ -234,8 +292,34 @@ impl<'a, 'tcx> Expansion<'a, 'tcx> {
         if !matches!(*from.kind(),ty::Ref(_,t,m) if t==range && m.is_mut()) {
             return Err("invalid integer Range receiver".into());
         }
-        let (none, some) = option_tags(tcx, to, item)?;
+        let tags = option_tags(tcx, to, layout.item)?;
         let iter = self.receiver(assigns, src, range)?;
+        Ok(Some(self.step(
+            assigns,
+            span,
+            Step {
+                layout,
+                tags,
+                iter,
+                dst,
+                next,
+            },
+        )))
+    }
+
+    fn step(&mut self, assigns: &mut Vec<Assign>, span: &Span, step: Step<'tcx>) -> Term {
+        let Step {
+            layout: RangeLayout { item, inclusive },
+            tags: (none, some),
+            iter,
+            dst,
+            next,
+        } = step;
+        let assign = |dest, value| Assign {
+            dest,
+            value,
+            span: span.clone(),
+        };
         let start = field(iter, 0);
         let end = field(iter, 1);
         let integer = Ty::Int(item.to_string());
@@ -248,12 +332,33 @@ impl<'a, 'tcx> Expansion<'a, 'tcx> {
             span: span.clone(),
         };
 
-        // start < end implies that start + 1 is in range. Still expose the
-        // obligation explicitly for the verifier, including signed boundaries.
+        // For an inclusive range, exhausted marks a previous overflow.
+        // A non-overflowing final step instead leaves start > end.
         assigns.push(assign(
             local(test),
-            Rvalue::Binary("Lt".into(), Op::Copy(start.clone()), Op::Copy(end)),
+            Rvalue::Binary(
+                if inclusive { "Le" } else { "Lt" }.into(),
+                Op::Copy(start.clone()),
+                Op::Copy(end),
+            ),
         ));
+        if inclusive {
+            let live = self.fresh(Ty::Bool);
+            assigns.push(assign(
+                local(live),
+                Rvalue::Unary("Not".into(), Op::Copy(field(iter, 2))),
+            ));
+            assigns.push(assign(
+                local(test),
+                Rvalue::Binary(
+                    "BitAnd".into(),
+                    Op::Copy(local(test)),
+                    Op::Move(local(live)),
+                ),
+            ));
+        }
+        // Blocks first..=first+2 handle an empty range or a checked
+        // successor. An inclusive range also tests for MAX before stepping.
         self.blocks.push(block(
             vec![assign(local(dst), Rvalue::Aggregate(none, vec![]))],
             Term::Goto(next),
@@ -264,7 +369,7 @@ impl<'a, 'tcx> Expansion<'a, 'tcx> {
                 Rvalue::Binary(
                     "AddWithOverflow".into(),
                     Op::Copy(start.clone()),
-                    Op::Const("1".into(), integer),
+                    Op::Const("1".into(), integer.clone()),
                 ),
             )],
             Term::Assert(
@@ -278,16 +383,58 @@ impl<'a, 'tcx> Expansion<'a, 'tcx> {
             vec![
                 assign(
                     local(dst),
-                    Rvalue::Aggregate(some, vec![Op::Copy(start.clone())]),
+                    Rvalue::Aggregate(some.clone(), vec![Op::Copy(start.clone())]),
                 ),
-                assign(start, Rvalue::Use(Op::Move(field(checked, 0)))),
+                assign(start.clone(), Rvalue::Use(Op::Move(field(checked, 0)))),
             ],
             Term::Goto(next),
         ));
-        Ok(Some(Term::Switch(
-            Op::Move(local(test)),
-            vec![("0".into(), first)],
-            first + 1,
-        )))
+        let present = if inclusive {
+            let (size, signed) = item.int_size_and_signed(self.tcx);
+            let (min, max) = if signed {
+                (
+                    size.signed_int_min().to_string(),
+                    size.signed_int_max().to_string(),
+                )
+            } else {
+                ("0".to_string(), size.unsigned_int_max().to_string())
+            };
+            let at_max = self.fresh(Ty::Bool);
+            self.blocks.push(block(
+                vec![assign(
+                    local(at_max),
+                    Rvalue::Binary(
+                        "Eq".into(),
+                        Op::Copy(start.clone()),
+                        Op::Const(max, integer.clone()),
+                    ),
+                )],
+                Term::Switch(
+                    Op::Move(local(at_max)),
+                    vec![("0".into(), first + 1)],
+                    first + 4,
+                ),
+            ));
+            // The pinned Step::forward_overflowing(MAX, 1) returns
+            // (MIN, true). No overflowing + is executed in the verifier.
+            self.blocks.push(block(
+                vec![
+                    assign(
+                        local(dst),
+                        Rvalue::Aggregate(some, vec![Op::Copy(start.clone())]),
+                    ),
+                    assign(start, Rvalue::Use(Op::Const(min, integer))),
+                    assign(
+                        field(iter, 2),
+                        Rvalue::Use(Op::Const("true".into(), Ty::Bool)),
+                    ),
+                ],
+                Term::Goto(next),
+            ));
+            first + 3
+        } else {
+            first + 1
+        };
+        Term::Switch(Op::Move(local(test)), vec![("0".into(), first)], present)
     }
 }
