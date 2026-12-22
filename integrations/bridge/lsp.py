@@ -32,21 +32,29 @@ def position(text: str, span: Json) -> Json:
 def diagnostic(row: Json, text: str, span: Json) -> Json:
     status = row["status"]
     severity = {"Proven": 3, "Disproven": 1, "InternalError": 1}.get(status, 2)
-    assurance = row.get("backend") or "verifier"
+    assurance = f"{row['mode']}, {row['backend']}, {row['provenance']}"
     if row.get("level"):
         assurance += ", " + row["level"]
     details = [f"{status} {row['function']} ({assurance})", row["message"]]
-    if row.get("counterexample") is not None:
-        label = "Replayed" if row.get("replay") else "Candidate"
-        details.append(f"{label} inputs {row['counterexample']}")
     replay = row.get("replay")
-    if isinstance(replay, dict) and replay.get("z3_unique_result") is not None:
-        details.append(f"Unique contract result for this input (Z3) {replay['z3_unique_result']}")
-    if row.get("assumptions"):
-        details.append(f"Assumptions {row['assumptions']}")
-    invariants = (row.get("specification") or {}).get("invariants")
-    if invariants:
-        details.append(f"Type invariants {invariants}")
+    if row.get("counterexample") is not None:
+        label = "Replayed" if replay else "Candidate (unconfirmed)"
+        details.append(f"{label} inputs {row['counterexample']}")
+    if replay:
+        details.append(
+            "Compiled replay panicked"
+            if replay["outcome"] == "panic"
+            else f"Compiled replay returned {replay['value']}"
+        )
+        if replay.get("z3_unique_result") is not None:
+            details.append(f"Unique contract result for this input (Z3) {replay['z3_unique_result']}")
+    spec = row["specification"]
+    if spec.get("requires"):
+        details.append(f"Preconditions {spec['requires']}")
+    if spec.get("assumes"):
+        details.append(f"Trusted assumptions (#[assumes]) {spec['assumes']}")
+    if spec.get("invariants"):
+        details.append(f"Type invariants {spec['invariants']}")
     if row.get("dependencies"):
         details.append(f"Dependencies {row['dependencies']}")
     if row.get("level") == "L2":
@@ -55,6 +63,7 @@ def diagnostic(row: Json, text: str, span: Json) -> Json:
         "source": "Provably",
         "code": row["code"],
         "severity": severity,
+        "data": {"mode": row["mode"], "provenance": row["provenance"]},
         "message": "\n".join(details),
         "range": position(text, span),
     }
@@ -160,16 +169,7 @@ class Lsp:
                 issues = []
                 rows = by_path.get(path, [])
                 for row in rows:
-                    spec = row.get("specification") or {}
-                    if (
-                        row["status"] != "Proven"
-                        or row.get("assumptions")
-                        or spec.get("invariants")
-                        or row.get("level") == "L2"
-                    ):
-                        issues.append(
-                            diagnostic(row, self.documents[key].text, row.get("span") or {})
-                        )
+                    issues.append(diagnostic(row, self.documents[key].text, row.get("span") or {}))
                 if key == uri:
                     if elsewhere:
                         issues.append(
@@ -182,10 +182,13 @@ class Lsp:
                         issues.append(problem("The verifier returned no results for this document"))
                 self.publish(key, issues)
             here = len(by_path.get(paths[uri], []))
+            proven = result.proven and here > 0
             return {
-                "proven": result.proven and here > 0,
+                "proven": proven,
                 "results": here,
                 "backend": result.backend,
+                "mode": result.mode,
+                "provenance": result.results[0]["provenance"] if proven else None,
             }
         except (Error, OSError, ValueError, TypeError) as exc:
             if self.workspace:

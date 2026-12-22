@@ -8,16 +8,22 @@ from lsp import Lsp
 from mcp import Mcp
 from regressions import cargo_path, generate, selected
 from transport import serve
-from verification import Error, Verifier, load_lock, pretty, require, source_path
+from verification import (
+    BACKENDS, LEGACY_MODES, Error, Verifier, load_lock, pretty, require, source_path,
+)
 
 
 def run() -> int:
     parser = argparse.ArgumentParser(prog="python3 -I integrations/bridge")
     common = argparse.ArgumentParser(add_help=False)
     common.add_argument("--root", type=Path, default=Path.cwd(), help="trusted project root")
-    common.add_argument("--backend", choices=("z3", "antt"), default="z3")
+    policy = common.add_mutually_exclusive_group()
+    policy.add_argument(
+        "--mode", choices=BACKENDS, help="fast (bridge default), strict or hybrid verification"
+    )
+    policy.add_argument("--backend", choices=LEGACY_MODES, help="legacy alias for fast or strict")
     common.add_argument("--timeout", type=int, default=120, help="wall time per check in seconds")
-    commands = parser.add_subparsers(dest="mode", required=True)
+    commands = parser.add_subparsers(dest="action", required=True)
     for name, help_text in [
         ("lsp", "serve versioned diagnostics for saved Rust documents over stdio"),
         ("mcp", "serve a fixed reviewed verification target over stdio"),
@@ -51,14 +57,14 @@ def run() -> int:
     root = args.root.resolve(strict=True)
     require(root.is_dir() and args.timeout > 0, "expected project directory and positive timeout")
     binary = "cargo-provably"
-    if args.mode == "lsp" and args.verifier:
+    if args.action == "lsp" and args.verifier:
         require(args.verifier.is_absolute(), "verifier path must be absolute")
         binary = str(args.verifier)
-    verifier = Verifier(root, args.backend, args.timeout, binary)
-    if args.mode == "lsp":
+    verifier = Verifier(root, args.mode or args.backend or "z3", args.timeout, binary)
+    if args.action == "lsp":
         return serve(Lsp(verifier, args.workspace), lsp=True)
     path = source_path(root, args.file) if args.file is not None else None
-    if args.mode == "snapshot":
+    if args.action == "snapshot":
         data = pretty(verifier.check(path, replay=False).specification())
         with args.lock.open("x", encoding="utf-8") as out:
             out.write(data)
@@ -67,7 +73,7 @@ def run() -> int:
             file=sys.stderr,
         )
         return 0
-    if args.mode == "regress" and path is None:
+    if args.action == "regress" and path is None:
         require(args.function and args.lock, "Cargo replay requires --function and --lock")
 
     # Read before running user code. MCP clients cannot request a different target or lock.
@@ -76,7 +82,11 @@ def run() -> int:
         target = path.relative_to(root).as_posix() if path else "--workspace"
         require(baseline["target"] == target, "target differs from the reviewed baseline")
         require(
-            baseline.get("backend") == args.backend, "backend differs from the reviewed baseline"
+            baseline.get("backend") == verifier.backend, "backend differs from the reviewed baseline"
+        )
+        require(
+            baseline.get("mode", LEGACY_MODES[verifier.backend]) == verifier.mode,
+            "mode differs from the reviewed baseline",
         )
     function = getattr(args, "function", None)
     if function is not None:
@@ -84,18 +94,18 @@ def run() -> int:
             raise Error("--function requires --workspace and --lock")
         cargo_path(function)
         selected(baseline["declarations"], function)
-    if args.mode == "regress":
+    if args.action == "regress":
         sys.stdout.write(generate(verifier, path, baseline, function))
         return 0
     if baseline is None:
         raise Error("missing review record")
-    if args.mode == "mcp":
+    if args.action == "mcp":
         return serve(Mcp(verifier, path, baseline, function), lsp=False)
 
     result, guard = verifier.review(path, baseline)
-    accepted = result.proven and guard["status"] == "Unchanged"
-    sys.stdout.write(pretty({"accepted": accepted, "guard": guard, "verification": result.report}))
-    return 0 if accepted else 1
+    decision = result.decision(guard)
+    sys.stdout.write(pretty(decision))
+    return 0 if decision["accepted"] else 1
 
 
 if __name__ == "__main__":

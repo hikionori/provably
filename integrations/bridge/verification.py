@@ -12,6 +12,8 @@ from pathlib import Path
 from typing import Any
 
 Json = dict[str, Any]
+BACKENDS = {"fast": "z3", "strict": "antt", "hybrid": "antt"}
+LEGACY_MODES = {"z3": "fast", "antt": "strict"}
 CODES = {
     "PV0000": "Proven",
     "PV0001": "Disproven",
@@ -100,10 +102,14 @@ def execute(command: list[str], root: Path, timeout: int) -> tuple[Json, int]:
 @dataclass(frozen=True)
 class Run:
     report: Json
-    backend: str
+    mode: str
     target: str
     root: Path
     selection: str | None = None
+
+    @property
+    def backend(self) -> str:
+        return BACKENDS[self.mode]
 
     @property
     def results(self) -> list[Json]:
@@ -112,6 +118,14 @@ class Run:
     @property
     def proven(self) -> bool:
         return all(item["status"] == "Proven" for item in self.results)
+
+    def decision(self, guard: Json) -> Json:
+        return {
+            "accepted": self.proven and guard["status"] == "Unchanged",
+            "mode": self.mode,
+            "guard": guard,
+            "verification": self.report,
+        }
 
     def validate_dependencies(self):
         rows = {row["function"]: row for row in self.results}
@@ -275,6 +289,7 @@ class Run:
         record: Json = {
             "version": 1,
             "backend": self.backend,
+            "mode": self.mode,
             "target": self.target,
             "declarations": [entries[key] for key in sorted(entries)],
         }
@@ -286,6 +301,10 @@ class Run:
         try:
             require(self.selection is None, "a filtered check cannot validate a workspace")
             current = self.specification(comparing=True)
+            # Legacy records identify exactly one mode per backend. In particular,
+            # an AnTT record without a mode never authorizes hybrid verification.
+            if "mode" not in baseline and LEGACY_MODES[self.backend] == self.mode:
+                del current["mode"]
         except Error as exc:
             return {"status": "Unavailable", "reason": str(exc)}
         diff = "".join(
@@ -302,9 +321,94 @@ class Run:
 @dataclass(frozen=True)
 class Verifier:
     root: Path
-    backend: str
+    selector: str
     timeout: int
     binary: str = "cargo-provably"
+
+    @property
+    def mode(self) -> str:
+        return LEGACY_MODES.get(self.selector, self.selector)
+
+    @property
+    def backend(self) -> str:
+        return BACKENDS[self.mode]
+
+    @property
+    def proof(self) -> str:
+        return "SolverVerified" if self.mode == "fast" else "KernelChecked"
+
+    def validate_evidence(self, row: Json, replay_allowed: bool):
+        """Require the requested assurance on every row, including dependencies."""
+        status = row["status"]
+        require(
+            row.get("mode") == self.mode,
+            f"missing or incorrect verification mode (expected {self.mode})",
+        )
+        require(row.get("backend") == self.backend, "wrong proof backend")
+        require(row.get("cached") is False, "expected a fresh check")
+        require(
+            row.get("artifact") is None and "evidence_level" not in row,
+            "unexpected evidence artifact on an ordinary check",
+        )
+        spec = row.get("specification")
+        require(
+            isinstance(spec, dict)
+            and all(
+                isinstance(spec.get(k), list) and all(isinstance(v, str) for v in spec[k])
+                for k in ("requires", "assumes", "invariants")
+            )
+            and row.get("assumptions") == spec["requires"] + spec["assumes"],
+            f"missing specification or inconsistent assumptions for {row['function']}",
+        )
+        model, replay = row.get("counterexample"), row.get("replay")
+        if model is not None:
+            require(
+                status in {"Unknown", "Disproven"}
+                and isinstance(model, dict)
+                and all(isinstance(value, str) for value in model.values()),
+                "unexpected or malformed counterexample",
+            )
+        expected = status
+        if status == "Proven":
+            expected = self.proof
+        elif status == "Disproven":
+            expected = "ConcreteCounterexample"
+            require(
+                replay_allowed
+                and model is not None
+                and isinstance(replay, dict)
+                and isinstance(replay.get("arguments"), list)
+                and "value" in replay
+                and (
+                    (replay.get("outcome") == "panic" and replay["value"] is None)
+                    or (replay.get("outcome") == "value" and isinstance(replay["value"], str))
+                ),
+                "no confirmed counterexample from an authorized replay",
+            )
+        elif candidate(row):
+            expected = "UnconfirmedCandidate"
+        require(replay is None or status == "Disproven", "unexpected replay on unconfirmed result")
+        require(status == "Proven" or row.get("level") is None, "unexpected level on a non-proof")
+        require(
+            row.get("provenance") == expected,
+            f"missing or incorrect provenance (expected {expected})",
+        )
+
+        # Hybrid checks can stop before screening, e.g. on a blocked dependency.
+        # UNKNOWN screen answers are allowed if the kernel still checked all goals.
+        screened = self.mode == "hybrid" and (status == "Proven" or model is not None)
+        if "screening" in row or screened:
+            screen = row.get("screening")
+            counts = ("sat", "unsat", "unknown")
+            require(
+                self.mode == "hybrid"
+                and isinstance(screen, dict)
+                and all(type(screen.get(k)) is int and screen[k] >= 0 for k in counts)
+                and type(row.get("obligations")) is int
+                and sum(screen[k] for k in counts) == row["obligations"]
+                and (status != "Proven" or screen["sat"] == 0),
+                "missing or inconsistent hybrid screening",
+            )
 
     def check(
         self, path: Path | None, *, replay: bool | None = None, replay_function: str | None = None
@@ -331,8 +435,8 @@ class Verifier:
                 str(path) if path else target,
                 "--format",
                 "json",
-                "--backend",
-                self.backend,
+                "--backend" if self.selector in LEGACY_MODES else "--mode",
+                self.selector,
                 "--no-cache",
                 *options,
             ],
@@ -357,26 +461,26 @@ class Verifier:
                 and CODES.get(row["code"]) == row["status"],
                 "invalid verification result",
             )
-            if row["status"] in {"Proven", "Disproven", "Unknown"}:
-                require(row.get("backend") == self.backend, "wrong proof backend")
-                require(row.get("cached") is False, "expected a fresh check")
+            self.validate_evidence(
+                row,
+                (path is not None and replay is not False) or replay_function == row["function"],
+            )
             if row["status"] == "Proven":
                 require(row["function"], "missing proven function name")
                 require(row.get("level") in ("L2", "L3", "L4"), "unknown static assurance level")
                 require(
-                    row.get("counterexample") is None and row.get("replay") is None,
-                    "successful proof contradicts reported counterexample",
-                )
-                require(
                     type(row.get("obligations")) is int and row["obligations"] > 0,
                     "missing proof obligations",
                 )
-        run = Run(report, self.backend, target, self.root, replay_function)
+        run = Run(report, self.mode, target, self.root, replay_function)
+        run.validate_dependencies()
+        expected = 0 if run.proven else 1
+        if any(row["status"] in {"Blocked", "Unsupported", "InternalError"} for row in results):
+            expected = 2
         require(
-            code in (0, 1, 2) and run.proven == (code == 0),
+            code == expected,
             f"unexpected verifier exit {code} for these diagnostic statuses",
         )
-        run.validate_dependencies()
         if run.proven:
             run.configurations()
         return run

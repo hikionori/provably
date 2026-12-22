@@ -15,7 +15,9 @@ jobs:
   verification:
     if: github.event_name == 'workflow_dispatch' || !github.event.pull_request.draft
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    # The cold Linux runner builds the full proof tools, runs both profiles
+    # with real backends, then installs a fresh bundle for the consumer tests.
+    timeout-minutes: 90
     env:
       PROVABLY_DRIVER: ${{ github.workspace }}/driver/target/release/provably-driver
       Z3: ${{ github.workspace }}/target/tools/z3/bin/z3
@@ -65,8 +67,8 @@ jobs:
         run: |
           cargo provably doctor
           printf '%s  %s\n' "$DIGEST" "$RUNNER_TEMP/reviewed.json" | sha256sum --check --strict
-          python3 -I integrations/bridge guard --file samples/valid.rs --backend z3 --lock "$RUNNER_TEMP/reviewed.json"
-          cargo provably check samples/valid.rs --backend antt --format sarif > "$RUNNER_TEMP/provably.sarif"
+          python3 -I integrations/bridge guard --file samples/valid.rs --mode fast --lock "$RUNNER_TEMP/reviewed.json"
+          cargo provably check samples/valid.rs --mode hybrid --format sarif > "$RUNNER_TEMP/provably.sarif"
           python3 -I - "$RUNNER_TEMP/provably.sarif" <<'PY'
           import json, sys
           with open(sys.argv[1]) as report:
@@ -74,6 +76,10 @@ jobs:
           assert data["version"] == "2.1.0"
           assert data["runs"][0]["results"] == []
           assert data["runs"][0]["properties"]["proven"] == 4
+          proofs = data["runs"][0]["properties"]["verification"]
+          assert len(proofs) == 4 and all(
+              p["mode"] == "hybrid" and p["provenance"] == "KernelChecked" for p in proofs
+          )
           PY
 
       - name: Check Rust workspace and compiler adapter
@@ -86,7 +92,17 @@ jobs:
           RUSTDOCFLAGS="-D warnings" cargo doc --manifest-path driver/Cargo.toml --no-deps --locked --document-private-items
           cargo test --manifest-path driver/Cargo.toml --locked -- --include-ignored
           cargo test --workspace --locked -- --include-ignored
-          cargo test --workspace --release --locked
+          cargo test --manifest-path driver/Cargo.toml --release --locked -- --include-ignored
+          cargo test --workspace --release --locked -- --include-ignored
+
+      - name: Compare compiled Rust with independent specifications and proof obligations
+        run: |
+          cargo build --workspace --release --locked
+          python3 -IB validation/correspondence/scalar/test_reference.py
+          python3 -IB validation/correspondence/state/test_state.py
+          python3 -IB validation/correspondence/scalar/run.py --check-results
+          python3 -IB validation/correspondence/state/study.py --output "$RUNNER_TEMP/state.json"
+          cmp "$RUNNER_TEMP/state.json" validation/correspondence/state/results.json
 
       - name: Check all reviewed sample functions on both backends
         run: python3 -I scripts/test-samples.py

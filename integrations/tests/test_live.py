@@ -12,6 +12,7 @@ import unittest
 BRIDGE = Path(__file__).resolve().parents[1] / "bridge"
 sys.path.insert(0, str(BRIDGE))
 from transport import frame  # noqa: E402
+from verification import Verifier  # noqa: E402
 
 BAD = """
 #[provably::requires(x < 255)]
@@ -62,7 +63,40 @@ class Live(unittest.TestCase):
         self.assertEqual(drift["guard"]["status"], "Changed")
         self.assertEqual({r["status"] for r in drift["verification"]["results"]}, {"Proven"})
         self.source.write_text(FIXED)
-        self.assertTrue(json.loads(self.bridge("guard", *self.options))["accepted"])
+        repaired = json.loads(self.bridge("guard", *self.options, "--mode", "fast"))
+        self.assertTrue(repaired["accepted"])
+        self.assertEqual({r["provenance"] for r in repaired["verification"]["results"]},
+                         {"SolverVerified"})
+
+    def test_hybrid_keeps_a_fixed_mode_across_review_replay_and_repair(self):
+        args = [*self.options, "--mode", "hybrid"]
+        self.bridge("snapshot", *args)
+        lock = (self.root / "reviewed.json").read_bytes()
+        self.assertEqual(json.loads(lock)["mode"], "hybrid")
+        self.bridge("guard", *self.options, "--backend", "antt", expected=2)
+        check = Verifier(self.root, "hybrid", 120)
+        preflight = check.check(self.source, replay=False)
+        self.assertTrue(all(
+            r["status"] == "Unknown" and r["provenance"] == "UnconfirmedCandidate"
+            and r["screening"]["sat"] and r["replay"] is None
+            for r in preflight.results
+        ))
+        failed = json.loads(self.bridge("guard", *args, expected=1))
+        self.assertFalse(failed["accepted"])
+        self.assertTrue(all(
+            r["provenance"] == "ConcreteCounterexample" and r["replay"]
+            for r in failed["verification"]["results"]
+        ))
+        self.assertIn("regression_next", self.bridge("regress", *args))
+        self.source.write_text(FIXED)
+        result = json.loads(self.bridge("guard", *args))
+        self.assertTrue(result["accepted"])
+        self.assertTrue(all(
+            r["mode"] == "hybrid" and r["provenance"] == "KernelChecked"
+            and r["screening"]["sat"] == 0
+            for r in result["verification"]["results"]
+        ))
+        self.assertEqual((self.root / "reviewed.json").read_bytes(), lock)
 
     def test_compile_and_replay_generated_tests(self):
         self.bridge("snapshot", *self.options)
@@ -196,6 +230,11 @@ pub fn unsigned_edge(y: u128) -> u128 { y }
         replies = self.bridge("mcp", *self.options, data=data).splitlines()
         checked = json.loads(replies[1])["result"]["structuredContent"]
         self.assertFalse(checked["accepted"])
+        self.assertEqual(checked["mode"], "fast")
+        self.assertTrue(all(
+            item["provenance"] == "ConcreteCounterexample"
+            for item in checked["verification"]["results"]
+        ))
         self.assertEqual(
             [item["status"] for item in checked["verification"]["results"]],
             ["Disproven", "Disproven"],
@@ -227,6 +266,10 @@ pub fn unsigned_edge(y: u128) -> u128 { y }
         self.assertEqual(params["version"], 13)
         self.assertEqual([d["code"] for d in params["diagnostics"]], ["PV0001", "PV0001"])
         self.assertTrue(all("Replayed" in d["message"] for d in params["diagnostics"]))
+        self.assertTrue(all(
+            d["data"] == {"mode": "fast", "provenance": "ConcreteCounterexample"}
+            for d in params["diagnostics"]
+        ))
         self.assertTrue(
             all("Unique contract result" in d["message"] for d in params["diagnostics"])
         )
@@ -268,7 +311,9 @@ pub fn consumer() -> u8 { next(7) }
         rows = {r["function"]: r for r in bad["verification"]["results"]}
         prefix = "bank-app::lib::bank_app::ledger::"
         self.assertEqual(rows[prefix + "consumer"]["status"], "Blocked")
+        self.assertEqual(rows[prefix + "consumer"]["provenance"], "Blocked")
         self.assertEqual(rows[prefix + "next"]["status"], "Unknown")
+        self.assertEqual(rows[prefix + "next"]["provenance"], "UnconfirmedCandidate")
         self.assertIsNone(rows[prefix + "next"]["replay"])
         self.assertEqual(rows[prefix + "next"]["dependencies"], [prefix + "identity"])
         reference = rows[prefix + "next"]["specification"]["definitions"]["ledger::identity"]
@@ -466,6 +511,9 @@ impl Storage {
         result = json.loads(self.bridge("guard", *args))
         self.assertTrue(result["accepted"])
         self.assertEqual(result["verification"]["results"][0]["backend"], "antt")
+        strict = json.loads(self.bridge("guard", *self.options, "--mode", "strict"))
+        self.assertEqual(strict["mode"], "strict")
+        self.assertEqual(strict["verification"]["results"][0]["provenance"], "KernelChecked")
         self.bridge("guard", *self.options, expected=2)
 
 

@@ -7,7 +7,7 @@ const path = require("node:path");
 const test = require("node:test");
 const vm = require("node:vm");
 
-function extension(trusted) {
+function extension(trusted, settings = { backend: "antt" }) {
     const state = { messages: [], started: 0 };
     const folder = { uri: { toString: () => "file:///repo", scheme: "file", fsPath: "/repo" } };
     const vscode = {
@@ -16,7 +16,7 @@ function extension(trusted) {
             workspaceFolders: [folder],
             getWorkspaceFolder: () => folder,
             getConfiguration: () => ({ get: key => ({
-                backend: "antt", workspace: true, executable: "/tools/cargo-provably",
+                ...settings, workspace: true, executable: "/tools/cargo-provably",
             })[key] }),
         },
         window: {
@@ -35,7 +35,10 @@ function extension(trusted) {
         async sendRequest(method, params) {
             assert.equal(method, "provably/check");
             assert.equal(params.textDocument.uri, "file:///repo/util.rs");
-            return { proven: true, results: 2, backend: "antt" };
+            return {
+                proven: true, results: 2, backend: "antt",
+                mode: settings.mode || "strict", provenance: "KernelChecked",
+            };
         }
         async stop() { state.started--; }
     }
@@ -58,6 +61,27 @@ test("does not launch tools in an untrusted folder", async () => {
     await api.activate(context);
     assert.equal(state.started, 0);
     assert.equal(state.server, undefined);
+});
+
+test("passes a single mode and displays the checked evidence", async () => {
+    for (const mode of ["fast", "strict", "hybrid", undefined]) {
+        const { api, context, state } = extension(true, { mode });
+        await api.activate(context);
+        assert.deepEqual([...state.server.args].slice(5, 7), ["--mode", mode || "fast"]);
+        assert(!state.server.args.includes("--backend"));
+        if (mode === "hybrid") {
+            await state["provably.check"]();
+            assert.match(state.messages.pop(), /hybrid mode .*KernelChecked/);
+        }
+        await api.deactivate();
+    }
+});
+
+test("conflicting legacy and mode settings cannot downgrade verification", async () => {
+    const { api, context, state } = extension(true, { mode: "fast", backend: "antt" });
+    await api.activate(context);
+    assert.equal(state.started, 0);
+    assert.match(state.messages.pop(), /only one of provably.mode and provably.backend/);
 });
 
 test("uses the configured backend, refuses dirty files, and stops its client", async () => {

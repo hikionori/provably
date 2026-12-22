@@ -16,6 +16,9 @@ from transport import frame  # noqa: E402
 from regressions import cargo_path, regression_tests, render_arguments  # noqa: E402
 from verification import Error, Verifier, parse, source_path  # noqa: E402
 
+CANDIDATE = dict(status="Unknown", code="PV0002", level=None, provenance="UnconfirmedCandidate")
+REPRODUCED = dict(status="Disproven", code="PV0001", level=None, provenance="ConcreteCounterexample")
+
 CLI_FIXTURE = """#!/usr/bin/env python3
 import json, sys
 from pathlib import Path
@@ -51,6 +54,8 @@ class Bridge(unittest.TestCase):
             "status": "Proven",
             "code": "PV0000",
             "backend": "z3",
+            "mode": "fast",
+            "provenance": "SolverVerified",
             "level": "L3",
             "dependencies": [],
             "span": {"file": str(self.path), "line": 1, "column": 5},
@@ -120,13 +125,16 @@ class Bridge(unittest.TestCase):
         self.call("guard", *self.options, "--backend", "antt", expected=2)
 
     def test_failures_do_not_block_spec_review_or_permit_approval(self):
-        self.row.update(status="Disproven", code="PV0001")
+        original = self.row.copy()
+        # The snapshot and guard preflight request --no-replay.
+        self.row.update(CANDIDATE, counterexample={"x": "0"})
         self.write_report(1)
         self.call("snapshot", *self.options)
         result = parse(self.call("guard", *self.options, expected=1))
         self.assertFalse(result["accepted"])
         self.assertEqual(result["guard"]["status"], "Unchanged")
-        self.row.update(status="Proven", code="PV0000")
+        self.row.clear()
+        self.row.update(original)
         self.write_report()
         self.assertTrue(parse(self.call("guard", *self.options))["accepted"])
 
@@ -148,12 +156,19 @@ class Bridge(unittest.TestCase):
         ]:
             with self.subTest(key=key):
                 self.row["specification"][key] = value
+                if key in {"requires", "assumes"}:
+                    self.row["assumptions"] = value
                 diff = self.verifier_run().guard(baseline)
                 self.assertEqual(diff["status"], "Changed")
                 self.assertIn(key, diff["diff"])
                 self.row.update(deepcopy(original))
         self.row["assumptions"] = ["unchecked"]
-        self.assertEqual(self.verifier_run().guard(baseline)["status"], "Changed")
+        with self.assertRaisesRegex(Error, "assumptions"):
+            self.verifier_run()
+        self.row["specification"]["assumes"] = ["unchecked"]
+        changed = self.verifier_run().guard(baseline)
+        self.assertEqual(changed["status"], "Changed")
+        self.assertIn("assumptions", changed["diff"])
         self.row.update(original)
         self.report["results"].reverse()
         self.assertEqual(self.verifier_run().guard(baseline)["status"], "Unchanged")
@@ -195,6 +210,93 @@ class Bridge(unittest.TestCase):
         )
         self.call("guard", *self.options, expected=2)
 
+    def test_modes_bind_reviews_and_legacy_backends_are_unambiguous(self):
+        path = self.root / "reviewed.json"
+        for mode, backend, proof in [
+            ("fast", "z3", "SolverVerified"),
+            ("strict", "antt", "KernelChecked"),
+            ("hybrid", "antt", "KernelChecked"),
+        ]:
+            with self.subTest(mode=mode):
+                self.row.update(mode=mode, backend=backend, provenance=proof)
+                if mode == "hybrid":
+                    self.row["screening"] = {"sat": 0, "unsat": 0, "unknown": 1}
+                self.write_report()
+                args = [*self.options, "--mode", mode]
+                self.call("snapshot", *args)
+                lock = parse(path.read_bytes())
+                self.assertEqual((lock["mode"], lock["backend"]), (mode, backend))
+                result = parse(self.call("guard", *args))
+                self.assertTrue(result["accepted"])
+                self.assertEqual(result["mode"], mode)
+                self.assertIn("--mode", self.history()[-1])
+                self.assertNotIn("--backend", self.history()[-1])
+                before = self.history()
+                self.call("guard", *args, "--backend", backend, expected=2)
+                other = "strict" if mode != "strict" else "hybrid"
+                for action in ("guard", "regress", "mcp"):
+                    self.call(action, *self.options, "--mode", other, expected=2)
+                self.assertEqual(self.history(), before)
+                del lock["mode"]
+                path.write_text(json.dumps(lock))
+                if mode == "hybrid":
+                    self.call("guard", *args, expected=2)
+                    self.assertEqual(self.history(), before)
+                else:
+                    self.call("guard", *args)
+                    self.call("guard", *self.options, "--backend", backend)
+                self.assertEqual(parse(path.read_bytes()), lock)
+                path.unlink()
+
+    def test_hybrid_never_accepts_wrong_or_incomplete_dependency_evidence(self):
+        screen = {"sat": 0, "unsat": 1, "unknown": 0}
+        self.row.update(
+            mode="hybrid", backend="antt", provenance="KernelChecked", screening=screen,
+            dependencies=["helper"], level="L4",
+        )
+        helper = dict(deepcopy(self.row), function="helper", level="L3", dependencies=[])
+        check = Verifier(self.root, "hybrid", 10, self.verifier.binary)
+        for bad in [
+            dict(helper, mode="strict"),
+            dict(helper, provenance="SolverVerified"),
+            dict(helper, screening=dict(screen, sat=1, unsat=0)),
+            dict(helper, screening=dict(screen, unsat=True)),
+            dict(helper, screening=dict(screen, unknown=-1, unsat=2)),
+            dict(helper, screening=dict(screen, unsat=0)),
+            dict(helper, cached=True),
+            dict(helper, artifact="old", evidence_level="L5"),
+            *[{k: v for k, v in helper.items() if k != field}
+              for field in ("mode", "provenance", "screening")],
+        ]:
+            self.report["results"] = [self.row, bad]
+            self.write_report()
+            with self.subTest(helper=bad), self.assertRaises(Error):
+                check.check(self.path)
+
+    def test_candidate_and_compiled_replay_cannot_be_interchanged(self):
+        replay = {"arguments": ["1u8"], "outcome": "value", "value": "0u8"}
+        candidate = dict(self.row, **CANDIDATE, counterexample={"x": "1"})
+        confirmed = dict(candidate, **REPRODUCED, replay=replay)
+        for bad in [
+            dict(candidate, provenance="Unknown"),
+            dict(candidate, provenance="ConcreteCounterexample"),
+            dict(candidate, counterexample=None),
+            dict(candidate, replay=replay),
+            dict(confirmed, provenance="UnconfirmedCandidate"),
+            dict(confirmed, counterexample=None),
+            dict(confirmed, replay=None),
+            dict(confirmed, replay=dict(replay, outcome="panic")),
+        ]:
+            self.report["results"] = [bad]
+            self.write_report(1)
+            with self.subTest(row=bad), self.assertRaises(Error):
+                self.verifier.check(self.path)
+        self.report["results"] = [confirmed]
+        self.write_report(1)
+        self.call("snapshot", *self.options, expected=2)
+        self.assertFalse((self.root / "reviewed.json").exists())
+        self.assertFalse(self.verifier.check(self.path).proven)
+
     def test_exit_status_and_schema_checks(self):
         original = deepcopy(self.report)
         for report, code in [
@@ -217,6 +319,10 @@ class Bridge(unittest.TestCase):
                 0,
             ),
             (dict(original, results=[dict(self.row, backend="antt")]), 0),
+            (dict(original, results=[dict(self.row, provenance="KernelChecked")]), 0),
+            (dict(original, results=[dict(self.row, artifact="old")]), 0),
+            (dict(original, results=[dict(self.row, evidence_level="L5")]), 0),
+            (dict(original, results=[dict(self.row, screening={})]), 0),
             (dict(original, results=[dict(self.row, level="L1")]), 0),
             (dict(original, results=[dict(self.row, open_goals=[{"index": 0}])]), 0),
             (dict(original, results=[dict(self.row, level="bounded")]), 0),
@@ -273,7 +379,7 @@ class Bridge(unittest.TestCase):
         helper.update(dependencies=["omitted"])
         with self.assertRaisesRegex(Error, "missing dependency for helper"):
             self.verifier_run()
-        helper.update(status="Blocked", code="PV0004")
+        helper.update(status="Blocked", code="PV0004", level=None, provenance="Blocked")
         self.write_report(1)
         with self.assertRaisesRegex(Error, "missing dependency for f"):
             self.verifier.check(self.path)
@@ -325,7 +431,7 @@ class Bridge(unittest.TestCase):
             self.verifier_run()
 
     def test_regression_generation_requires_sanitized_replay(self):
-        self.row.update(status="Disproven", code="PV0001", counterexample={"x": "255"})
+        self.row.update(REPRODUCED, counterexample={"x": "255"})
         self.write_report(1)
         with self.assertRaisesRegex(Error, "no confirmed"):
             regression_tests(self.verifier.check(self.path))
@@ -407,13 +513,12 @@ class Bridge(unittest.TestCase):
                 render_arguments([excessive])
 
     def test_structural_replay_only_runs_after_regression_preflight(self):
-        self.row.update(status="Unknown", code="PV0002", counterexample={"x[0]": "7"})
+        self.row.update(CANDIDATE, counterexample={"x[0]": "7"})
         self.write_report(1)
         self.call("snapshot", *self.options)
         replay = dict(
             deepcopy(self.row),
-            status="Disproven",
-            code="PV0001",
+            **REPRODUCED,
             replay={
                 "arguments": [{"shared": {"array": ["7u8"]}}],
                 "outcome": "value",
@@ -432,9 +537,11 @@ class Bridge(unittest.TestCase):
         self.assertIn("--replay", replay_cmd)
         # A changed declaration in the second report must suppress even a valid replay.
         replay["specification"]["requires"] = ["false"]
+        replay["assumptions"] = ["false"]
         (self.root / "replay.json").write_text(json.dumps(payload))
         self.assertEqual(self.call("regress", *self.options, expected=2), b"")
         replay["specification"] = self.row["specification"]
+        replay["assumptions"] = []
         valid = replay["replay"]
         for invalid in [
             dict(valid, arguments=[{"tuple": [{"array": ["0u8);panic!()"]}]}]),
@@ -449,10 +556,11 @@ class Bridge(unittest.TestCase):
                 self.assertEqual(self.call("regress", *self.options, expected=2), b"")
 
     def test_changed_lock_stops_before_executing_a_candidate(self):
-        self.row.update(status="Unknown", code="PV0002", counterexample={"x": "1"})
+        self.row.update(CANDIDATE, counterexample={"x": "1"})
         self.write_report(1)
         self.call("snapshot", *self.options)
         self.row["specification"]["requires"] = ["x == 1"]
+        self.row["assumptions"] = ["x == 1"]
         self.write_report(1)
         self.call("regress", *self.options, expected=2)
         drift = parse(self.call("guard", *self.options, expected=1))
@@ -461,8 +569,8 @@ class Bridge(unittest.TestCase):
 
     def test_unique_expectations_must_be_distinct_well_typed_literals(self):
         self.row.update(
-            status="Disproven",
-            code="PV0001",
+            REPRODUCED,
+            counterexample={"x": "1"},
             replay={"arguments": ["1u8"], "outcome": "value", "value": "0u8"},
         )
         for bad in ["0u8", "-0u8", "1", "true", "256u8", "1u16", "1u8); panic!()", 1]:
@@ -478,8 +586,7 @@ class Bridge(unittest.TestCase):
 
     def cargo_candidate(self):
         self.row.update(
-            status="Unknown",
-            code="PV0002",
+            CANDIDATE,
             counterexample={"x": "1"},
             function="bank-app::lib::bank_app::ledger::f",
         )
@@ -490,8 +597,7 @@ class Bridge(unittest.TestCase):
         self.call("snapshot", *args)
         replay = dict(
             deepcopy(self.row),
-            status="Disproven",
-            code="PV0001",
+            **REPRODUCED,
             replay={
                 "arguments": ["1u8"],
                 "outcome": "value",
@@ -620,6 +726,7 @@ class Bridge(unittest.TestCase):
             ("resources/read", {"uri": "provably://reviewed/specification"}),
             ("resources/read", {"uri": "file:///etc/passwd"}),
             ("bogus", {}),
+            ("tools/call", {"name": "provably_check", "arguments": {"mode": "hybrid"}}),
         ]
         data = b"".join(
             json.dumps({"jsonrpc": "2.0", "id": i, "method": m, "params": p}).encode() + b"\n"
@@ -637,9 +744,13 @@ class Bridge(unittest.TestCase):
         self.assertIn("provably_proof", str(messages[4]))
         self.assertIn("result == x", str(messages[5]))
         self.assertIn("inductive", str(messages[5]))
+        self.assertIn("SolverVerified", str(messages[5]))
+        self.assertIn("UnconfirmedCandidate", str(messages[5]))
         self.assertIn("result == x", str(messages[6]))
         self.assertIn("error", messages[7])
         self.assertEqual(messages[8]["error"]["code"], -32601)
+        self.assertIn("error", messages[9])
+        self.assertEqual(len(self.history()), 2)
 
     def lsp(self, requests, *options):
         def encode(method, params, ident=None):
@@ -697,6 +808,7 @@ class Bridge(unittest.TestCase):
             function="book::lib::book::jobs::next",
             status="Unknown",
             code="PV0002",
+            provenance="Unknown",
             level=None,
             span=dict(self.row["span"], file=str(helper)),
         )
@@ -742,7 +854,7 @@ class Bridge(unittest.TestCase):
         self.assertEqual(len(self.history()), 1)
 
     def test_lsp_utf16_and_edit_invalidation(self):
-        self.row.update(status="Unknown", code="PV0002", counterexample={"x": "15"})
+        self.row.update(CANDIDATE, counterexample={"x": "15"})
         self.write_report(1)
         doc = {"uri": self.path.as_uri()}
         item = dict(doc, version=1, text=self.path.read_text())
@@ -762,6 +874,8 @@ class Bridge(unittest.TestCase):
         self.assertEqual(issue["range"]["start"], {"line": 0, "character": 4})
         self.assertEqual(issue["range"]["end"], {"line": 0, "character": 6})
         self.assertIn("Candidate", issue["message"])
+        self.assertIn("UnconfirmedCandidate", issue["message"])
+        self.assertNotIn("Replayed", issue["message"])
         self.assertEqual(cleared["params"]["diagnostics"], [])
         self.assertEqual(cleared["params"]["version"], 2)
         self.assertIn("save this buffer", dirty["params"]["diagnostics"][0]["message"])

@@ -12,9 +12,17 @@ async function activate(context) {
     for (const folder of vscode.workspace.workspaceFolders ?? []) {
         if (folder.uri.scheme !== "file") continue;
         const settings = vscode.workspace.getConfiguration("provably", folder.uri);
+        const mode = settings.get("mode");
+        const backend = settings.get("backend");
+        if (mode && backend) {
+            vscode.window.showWarningMessage(
+                `Provably skipped ${folder.uri.fsPath}. Set only one of provably.mode and provably.backend, then reload.`,
+            );
+            continue;
+        }
         const args = [
             "-I", context.asAbsolutePath("bridge"), "lsp", "--root", folder.uri.fsPath,
-            "--backend", settings.get("backend", "z3"),
+            ...(backend ? ["--backend", backend] : ["--mode", mode || "fast"]),
         ];
         if (settings.get("workspace", false)) args.push("--workspace");
         if (executable) args.push("--verifier", executable);
@@ -47,9 +55,9 @@ async function activate(context) {
             textDocument: { uri: doc.uri.toString(), version },
         });
         if (doc.version !== version || doc.isClosed || vscode.window.activeTextEditor?.document !== doc) return;
-        if (result.proven) {
+        if (result.proven && result.provenance) {
             return vscode.window.showInformationMessage(
-                `Provably checked ${result.results} result(s) with ${result.backend}. See Problems for assumptions.`,
+                `Provably checked ${result.results} result(s) in ${result.mode} mode (${result.backend}, ${result.provenance}). See Problems for assumptions.`,
             );
         }
         return vscode.window.showWarningMessage("Provably could not verify this file. See Problems.");

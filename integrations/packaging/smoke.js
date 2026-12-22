@@ -41,11 +41,13 @@ exports.run = async () => {
     await expectDiagnostics(uri, "PV0001", 2);
     const failures = vscode.languages.getDiagnostics(uri).filter(d => d.source === "Provably");
     assert(failures.some(d => d.message.includes("Unique contract result for this input (Z3)")));
+    assert(failures.every(d => d.message.includes("ConcreteCounterexample")));
 
     const edit = new vscode.WorkspaceEdit();
     const range = new vscode.Range(document.positionAt(0), document.positionAt(document.getText().length));
     edit.replace(uri, range, [
         "#[provably::requires(x < 255)]",
+        "#[provably::assumes(x <= 200)]",
         "#[provably::ensures(result == x + 1)]",
         "pub fn increment(x: u8) -> u8 { x + 1 }",
         "",
@@ -53,5 +55,8 @@ exports.run = async () => {
     assert(await vscode.workspace.applyEdit(edit));
     assert(await document.save());
     await expectDiagnostics(uri, "PV0000", 1);
+    const [proof] = vscode.languages.getDiagnostics(uri).filter(d => d.source === "Provably");
+    assert.match(proof.message, /fast, z3, SolverVerified/);
+    assert.match(proof.message, /Trusted assumptions .*x <= 200/);
     fs.writeFileSync(path.join(root, "passed"), vscode.version);
 };

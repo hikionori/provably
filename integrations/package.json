@@ -33,14 +33,28 @@
     "configuration": {
       "title": "Provably",
       "properties": {
+        "provably.mode": {
+          "type": ["string", "null"],
+          "enum": [null, "fast", "strict", "hybrid"],
+          "enumDescriptions": [
+            "Use fast mode unless a legacy backend is set.",
+            "Trust Z3 to check all goals (SolverVerified).",
+            "Require AnTT and independent core rechecking (KernelChecked).",
+            "Screen with Z3 and require the same proof as strict mode (KernelChecked)."
+          ],
+          "default": null,
+          "description": "Verification mode for saved Rust files. Clear provably.backend before selecting a mode and reload the window.",
+          "scope": "resource"
+        },
         "provably.backend": {
-          "type": "string",
+          "type": ["string", "null"],
           "enum": [
+            null,
             "z3",
             "antt"
           ],
-          "default": "z3",
-          "description": "Proof backend. Reload the window after changing this setting.",
+          "default": null,
+          "deprecationMessage": "Use provably.mode. The legacy z3 backend selects fast mode and antt selects strict mode.",
           "scope": "resource"
         },
         "provably.workspace": {
