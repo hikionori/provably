@@ -13,15 +13,24 @@ from verification import (
 )
 
 
+class Once(argparse.Action):
+    """Reject ambiguous policies and targets before running a verifier."""
+
+    def __call__(self, parser, namespace, values, option_string=None):
+        if getattr(namespace, self.dest, None) is not None:
+            parser.error(f"{option_string} can only be specified once")
+        setattr(namespace, self.dest, values)
+
+
 def run() -> int:
     parser = argparse.ArgumentParser(prog="python3 -I integrations/bridge")
     common = argparse.ArgumentParser(add_help=False)
-    common.add_argument("--root", type=Path, default=Path.cwd(), help="trusted project root")
+    common.add_argument("--root", type=Path, action=Once, help="trusted project root")
     policy = common.add_mutually_exclusive_group()
     policy.add_argument(
-        "--mode", choices=BACKENDS, help="fast (bridge default), strict or hybrid verification"
+        "--mode", choices=BACKENDS, action=Once, help="fast (bridge default), strict or hybrid verification"
     )
-    policy.add_argument("--backend", choices=LEGACY_MODES, help="legacy alias for fast or strict")
+    policy.add_argument("--backend", choices=LEGACY_MODES, action=Once, help="legacy alias for fast or strict")
     common.add_argument("--timeout", type=int, default=120, help="wall time per check in seconds")
     commands = parser.add_subparsers(dest="action", required=True)
     for name, help_text in [
@@ -34,27 +43,28 @@ def run() -> int:
         cmd = commands.add_parser(name, parents=[common], help=help_text)
         if name == "lsp":
             cmd.add_argument(
-                "--verifier", type=Path, help="absolute path to trusted cargo-provably"
+                "--verifier", type=Path, action=Once, help="absolute path to trusted cargo-provably"
             )
             cmd.add_argument(
                 "--workspace", action="store_true", help="check workspace on each save"
             )
         else:
             selectors = cmd.add_mutually_exclusive_group(required=True)
-            selectors.add_argument("--file", help="standalone Rust file relative to the root")
+            selectors.add_argument("--file", action=Once, help="standalone Rust file relative to the root")
             selectors.add_argument("--workspace", action="store_true")
             cmd.add_argument(
                 "--lock",
                 type=Path,
+                action=Once,
                 required=name != "regress",
                 help="baseline path relative to cwd",
             )
         if name in ("regress", "mcp"):
             cmd.add_argument(
-                "--function", help="opt in to Cargo replay of this exact reviewed library function"
+                "--function", action=Once, help="opt in to Cargo replay of this exact reviewed library function"
             )
     args = parser.parse_args()
-    root = args.root.resolve(strict=True)
+    root = (args.root or Path.cwd()).resolve(strict=True)
     require(root.is_dir() and args.timeout > 0, "expected project directory and positive timeout")
     binary = "cargo-provably"
     if args.action == "lsp" and args.verifier:

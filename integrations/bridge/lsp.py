@@ -115,8 +115,11 @@ class Lsp:
         paths = {}
         for key in self.documents if self.workspace else [uri]:
             path = self.path(key)
-            disk = path.read_text(encoding="utf-8-sig")
+            # Rust normalizes CRLF once. Python universal newlines would
+            # also turn a bare CR inside a line comment into a new Rust line.
+            disk = path.read_bytes().decode("utf-8-sig").replace("\r\n", "\n")
             buffer = self.documents[key].text.removeprefix("\ufeff").replace("\r\n", "\n")
+            require("\r" not in disk and "\r" not in buffer, "save Rust sources with LF or CRLF endings")
             require(
                 disk == buffer,
                 "save this buffer before checking"

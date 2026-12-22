@@ -17,6 +17,12 @@ python3 -I integrations/bridge guard --file samples/valid.rs --mode fast --lock 
 
 ## Choose a verification mode
 
+Specify each policy, target, root, lock and verifier path at most once.
+Repeated selectors fail before invoking the verifier. Saved documents must
+match the on-disk file. The LSP accepts UTF-8 with an optional byte-order
+mark and LF or CRLF line endings. It rejects a bare carriage return because
+Rust can treat it as part of a line comment.
+
 The bridge and editor keep **fast** as their default for compatibility. The Rust CLI defaults to **strict**. Set the mode explicitly on `snapshot`, `guard`, `regress`, `lsp` and `mcp` to make the intended assurance clear.
 
 | Mode | Successful provenance | What the verifier checks |
