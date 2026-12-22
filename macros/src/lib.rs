@@ -25,10 +25,31 @@ attribute!(ensures);
 attribute!(assumes);
 attribute!(decreases);
 attribute!(loop_invariant);
+attribute!(hint);
+attribute!(frame);
+attribute!(ghost);
+
+macro_rules! flag {
+    ($name:ident) => {
+        #[proc_macro_attribute]
+        pub fn $name(attr:TokenStream,item:TokenStream)->TokenStream{
+            if !attr.is_empty(){
+                return "compile_error!(\"expected a bare marker\");".parse().unwrap();
+            }
+            let text=concat!("provably:",stringify!($name),"()");
+            let mut output:TokenStream=quote!(#[doc = #text]).into();
+            output.extend(item);
+            output
+        }
+    }
+}
+flag!(verify);
+flag!(pure);
+flag!(lemma);
 
 /// Register an invariant for the verification driver. No runtime code is emitted.
 #[proc_macro_derive(Verify, attributes(invariant))]
-pub fn verify(_: TokenStream) -> TokenStream {
+pub fn derive_verify(_: TokenStream) -> TokenStream {
     TokenStream::new()
 }
 

@@ -9,8 +9,10 @@ use crate::{
     mir_data::{Adt, Body, Crate, Ty},
 };
 use anyhow::{Context, Result, bail, ensure};
+use quote::ToTokens;
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
+use syn::ext::IdentExt;
 use syn::{Expr as E, visit::Visit};
 
 /// These fields feed the reviewed specification lock. Include the complete
@@ -23,6 +25,18 @@ pub struct Specification {
     pub assumes: Vec<String>,
     pub invariants: Vec<String>,
     pub signed: bool,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub hints: Vec<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub frames: Vec<String>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub ghosts: BTreeMap<String, String>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub safety: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub pure: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub lemma: bool,
     pub decreases: Vec<String>,
     pub loop_invariants: Vec<String>,
     types: BTreeMap<String, TypeSpec>,
@@ -83,7 +97,11 @@ fn marker(s: &str) -> Result<(&str, &str)> {
     let expr = expr
         .strip_suffix(')')
         .context("unterminated Provably marker")?;
-    parse(expr)?;
+    if matches!(kind, "verify" | "pure" | "lemma") {
+        ensure!(expr.is_empty(), "unexpected arguments to {kind}");
+    } else {
+        parse(expr)?;
+    }
     Ok((kind, expr))
 }
 
@@ -122,6 +140,26 @@ impl Specification {
         for doc in b.docs.iter().filter(|s| s.starts_with("provably:")) {
             let (kind, expr) = marker(doc)?;
             match kind {
+                "verify"=>{s.safety=true;continue}
+                "pure"=>{s.pure=true;continue}
+                "lemma"=>{s.lemma=true;s.pure=true;continue}
+                "ghost"=>{
+                    let E::Assign(assign)=parse(expr)? else{bail!("expected #[ghost(name = expression)]")};
+                    let E::Path(id)=*assign.left else{bail!("expected ghost variable name")};
+                    let name=id.path.get_ident().context("expected ghost variable name")?.unraw().to_string();
+                    ensure!(id.qself.is_none() && name!="result" && name!="self" && !b.arg_names.contains(&name) && !b.local_names.iter().flatten().any(|n|n==&name),"ambiguous ghost variable {name}");
+                    ensure!(s.ghosts.insert(name,assign.right.to_token_stream().to_string()).is_none(),"duplicate ghost name");
+                    continue
+                }
+                "frame"=> {
+                    let mut e=parse(expr)?;
+                    while let E::Field(f) = e { e = *f.base; }
+                    let E::Path(id)=e else{bail!("frame expects a mutable input or a field of one")};
+                    let root=id.path.get_ident().context("invalid frame root")?.unraw().to_string();
+                    ensure!(b.arg_names.iter().enumerate().any(|(i,n)|n==&root && matches!(b.locals[i+1],Ty::Ref(_,true))),"frame requires a mutable reference input");
+                    &mut s.frames
+                }
+                "hint"=>&mut s.hints,
                 "requires" => &mut s.requires,
                 "ensures" => &mut s.ensures,
                 "assumes" => &mut s.assumes,
@@ -132,9 +170,23 @@ impl Specification {
             .push(expr.to_string());
         }
         ensure!(
-            !s.ensures.is_empty() || !s.invariants.is_empty(),
+            s.safety || !s.ensures.is_empty() || !s.invariants.is_empty() || !s.frames.is_empty(),
             "missing #[provably::ensures(...)]"
         );
+        if s.pure {
+            ensure!(
+                !b.locals[1..=b.args]
+                    .iter()
+                    .any(|t| matches!(t, Ty::Ref(_, true))),
+                "pure functions cannot take mutable references"
+            );
+        }
+        if s.lemma {
+            ensure!(
+                b.locals[0] == Ty::Unit && !s.ensures.is_empty(),
+                "a lemma must return unit and state a conclusion"
+            );
+        }
         Ok(s)
     }
 
@@ -145,7 +197,9 @@ impl Specification {
         let mut signed = false;
         match ty {
             Ty::Int(n) => signed = n.starts_with('i'),
-            Ty::Ref(t, _) | Ty::Array(t, _) => signed = self.collect(c, t, depth + 1)?,
+            Ty::Ref(t, _) | Ty::Array(t, _) | Ty::Sequence(t, _) => {
+                signed = self.collect(c, t, depth + 1)?
+            }
             Ty::Tuple(ts) => {
                 for t in ts {
                     signed |= self.collect(c, t, depth + 1)?;
@@ -198,6 +252,7 @@ pub struct Scope<'a> {
 
 impl Scope<'_> {
     pub fn entry(&self) -> Result<Vec<(String, Expr)>> {
+        self.validate_ghosts()?;
         let mut out = self.invariants(false)?;
         for (kind, clauses) in [
             ("requires", &self.spec.requires),
@@ -212,6 +267,26 @@ impl Scope<'_> {
 
     pub fn exit(&self) -> Result<Vec<(String, Expr)>> {
         let mut out = self.invariants(true)?;
+        if self.spec.safety {
+            let value = self.result.context("missing safety return")?;
+            let claim = match value {
+                Value::Scalar(e, ty @ Ty::Int(_)) => {
+                    crate::memory::range(ty, self.krate.pointer_width, e.clone())?
+                }
+                Value::Scalar(e, Ty::Bool) => {
+                    e.clone().binary(crate::ir::Op::Or, e.clone().negate())
+                }
+                Value::Unit => Expr::Bool(true),
+                _ => bail!("unsupported safety-only return type"),
+            };
+            out.push(("checked return domain".to_string(), claim));
+        }
+        for field in &self.spec.frames {
+            out.push((
+                format!("frame ({field})"),
+                self.predicate(&format!("({field}) == old({field})"))?,
+            ));
+        }
         for (i, s) in self.spec.ensures.iter().enumerate() {
             out.push((format!("ensures #{} ({s})", i + 1), self.predicate(s)?));
         }

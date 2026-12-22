@@ -51,6 +51,14 @@ impl State {
     fn assign(&mut self, c: &Crate, p: &mut Problem, a: &crate::mir_data::Assign) -> Result<()> {
         let dest = self.mem.place_ty(c, &a.dest)?;
         let value = match &a.value {
+            Rvalue::Model(kind, operands) => {
+                let mut guards = vec![];
+                let v = crate::memory::model(c, &mut self.mem, kind, operands, &mut guards)?;
+                for (reason, claim) in guards {
+                    self.guard(p, &a.span, &reason, claim)?;
+                }
+                v
+            }
             Rvalue::Use(o) => self.mem.operand(o)?,
             Rvalue::Ref(place, mutable) => self.mem.borrow(place, *mutable)?,
             Rvalue::Discriminant(place) => self.mem.discriminant(c, place)?,
@@ -209,6 +217,7 @@ struct Function<'a> {
     s: &'a Specification,
     entry: Memory,
     registry: &'a Registry<'a>,
+    hypotheses: Vec<Expr>,
 }
 
 impl Function<'_> {
@@ -225,6 +234,10 @@ impl Function<'_> {
             .registry
             .get(name)
             .with_context(|| format!("unverified callee {name}"))?;
+        ensure!(
+            !self.s.pure || s.pure,
+            "pure functions may only call verified pure functions"
+        );
         ensure!(operands.len() == b.args, "incorrect callee arity");
         let args = operands
             .iter()
@@ -292,7 +305,7 @@ impl Function<'_> {
         let initial = State {
             measure: None,
             mem: self.entry.clone(),
-            facts: p.preconditions.clone(),
+            facts: self.hypotheses.clone(),
             seen: vec![],
         };
         let mut work = vec![(0usize, initial)];
@@ -417,6 +430,17 @@ pub fn generate(
     };
     facts.extend(scope.entry()?.into_iter().map(|(_, e)| e));
     p.preconditions = facts;
+    let mut hypotheses = p.preconditions.clone();
+    for hint in &s.hints {
+        let claim = scope.predicate(hint)?;
+        p.goals.push(Goal {
+            kind: format!("proof hint ({hint})"),
+            claim: claim.clone(),
+            span: b.span.clone(),
+            facts: hypotheses.clone(),
+        });
+        hypotheses.push(claim);
+    }
     let inputs = p.vars.len();
     Function {
         c,
@@ -424,6 +448,7 @@ pub fn generate(
         s,
         entry,
         registry,
+        hypotheses,
     }
     .execute(&mut p, max_steps)?;
     p.validate()?;

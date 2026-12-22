@@ -37,6 +37,13 @@ fn marker(a: &Attribute) -> Result<String> {
         .collect::<Vec<_>>()
         .join("::");
     let kind = path.strip_prefix("provably::").unwrap_or(&path);
+    if matches!(kind, "verify" | "pure" | "lemma") {
+        ensure!(
+            matches!(a.meta, syn::Meta::Path(_)),
+            "expected bare marker {kind}"
+        );
+        return Ok(format!("#[doc=\"provably:{kind}()\"]"));
+    }
     if kind == "derive" {
         let list = a.meta.require_list()?.tokens.to_string().replace(' ', "");
         ensure!(
@@ -61,7 +68,15 @@ fn marker(a: &Attribute) -> Result<String> {
     ensure!(
         matches!(
             kind,
-            "requires" | "ensures" | "assumes" | "invariant" | "decreases" | "loop_invariant"
+            "requires"
+                | "ensures"
+                | "assumes"
+                | "invariant"
+                | "decreases"
+                | "loop_invariant"
+                | "hint"
+                | "frame"
+                | "ghost"
         ),
         "unsupported attribute {path} in standalone file"
     );
@@ -94,14 +109,24 @@ pub fn prepare(src: &str) -> Result<String> {
                 changes.push((u.span().byte_range(), String::new()));
             }
             Item::Fn(f) => attrs.extend(&f.attrs),
-            Item::Impl(i)
-                if i.attrs.is_empty() && i.trait_.is_none() && i.generics.params.is_empty() =>
+            Item::Trait(t)
+                if t.attrs.is_empty() && t.unsafety.is_none() && t.auto_token.is_none() =>
             {
+                for method in &t.items {
+                    match method {
+                        syn::TraitItem::Fn(m) => attrs.extend(&m.attrs),
+                        syn::TraitItem::Type(t) if t.attrs.is_empty() => {}
+                        _ => bail!("unsupported trait item"),
+                    }
+                }
+            }
+            Item::Impl(i) if i.attrs.is_empty() && i.unsafety.is_none() => {
                 for method in &i.items {
-                    let syn::ImplItem::Fn(m) = method else {
-                        bail!("unsupported associated item")
-                    };
-                    attrs.extend(&m.attrs);
+                    match method {
+                        syn::ImplItem::Fn(m) => attrs.extend(&m.attrs),
+                        syn::ImplItem::Type(t) if t.attrs.is_empty() => {}
+                        _ => bail!("unsupported associated item"),
+                    }
                 }
             }
             Item::Struct(s) => attrs.extend(&s.attrs),
