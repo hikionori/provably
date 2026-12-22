@@ -286,6 +286,26 @@ fn conclusion(s: &mut String, env: &Encoding<'_>, facts: &[&Expr], claim: &Expr)
     Ok(())
 }
 
+fn premises(g: &Goal) -> Vec<&Expr> {
+    let mut facts = vec![];
+    for fact in &g.facts {
+        flatten(fact, &mut facts);
+    }
+    facts
+}
+
+pub(super) fn candidates(g: &Goal) -> Vec<String> {
+    let mut alternatives = Vec::new();
+    if let Some(j) = premises(g)
+        .iter()
+        .position(|f| matches!(f, Expr::Binary(Op::Eq, ..)))
+    {
+        alternatives.push(format!("simp h{j}"));
+    }
+    alternatives.extend(["omega".to_owned(), "grind".to_owned()]);
+    alternatives
+}
+
 fn declaration(
     s: &mut String,
     vars: &[(String, Sort)],
@@ -293,10 +313,7 @@ fn declaration(
     g: &Goal,
     tactic: Option<Reflection>,
 ) -> Result<()> {
-    let mut facts = Vec::new();
-    for fact in &g.facts {
-        flatten(fact, &mut facts);
-    }
+    let facts = premises(g);
     // Only use a single Nat binder when 0 <= x is itself a top-level conjunct
     // among THIS goal's premises. Keep the premise in the theorem as well.
     let mut nonnegative = vec![false; vars.len()];
@@ -319,12 +336,8 @@ fn declaration(
     if !names.is_empty() {
         write!(s, "({} : ℕ) → ", names.join(" ")).unwrap();
     }
-    let mut equality = None;
     for (j, fact) in facts.iter().enumerate() {
         let p = env.predicate(fact)?;
-        if matches!(p, Proposition::Eq(..)) {
-            equality.get_or_insert(j);
-        }
         write!(s, "{} → ", p.text()).unwrap();
         names.push(format!("h{j}"));
         ensure!(s.len() <= MAX_MODULE, "unsupported: AnTT module size limit");
@@ -332,13 +345,7 @@ fn declaration(
     conclusion(s, &env, &facts, &g.claim)?;
     write!(s, "goal{i} {} =", names.join(" ")).unwrap();
     match tactic {
-        None => {
-            s.push_str(" first_of (");
-            if let Some(j) = equality {
-                write!(s, "simp h{j}, ").unwrap();
-            }
-            s.push_str("omega, grind)\n");
-        }
+        None => writeln!(s, " first_of ({})", candidates(g).join(", ")).unwrap(),
         Some(Reflection::Ring) => s.push_str(" ring ⦃T = ℕ_setting⦄ (reify atoms) tt\n"),
         Some(order) => {
             s.push('\n');
@@ -403,10 +410,7 @@ pub(super) fn fallback(goal: &Goal) -> Option<Reflection> {
     if left.degree != right.degree || left.degree < 2 {
         return None;
     }
-    let mut facts = vec![];
-    for f in &goal.facts {
-        flatten(f, &mut facts);
-    }
+    let facts = premises(goal);
     if facts.len() > 16 {
         return None;
     }

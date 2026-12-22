@@ -383,6 +383,11 @@ fn proof_index_preserves_premises_and_detects_forged_dependencies() {
     );
     let name = "proof-dependencies.json";
     let mut index: Value = serde_json::from_slice(&fs::read(dir.join(name)).unwrap()).unwrap();
+    assert_eq!(index["format"], "provably-proof-index-2");
+    assert_eq!(
+        index["goals"][0]["strategy"],
+        json!({"kind":"first_of","candidates":["omega","grind"],"winner":null})
+    );
     assert_eq!(index["goals"][0]["premises"], index["entry_conditions"]);
     assert_eq!(index["goals"][0]["claim"], index["goals"][1]["premises"][2]);
     assert!(index["definitions"].get("Prim.Native.Nat.◌+◌").is_some());
@@ -636,7 +641,8 @@ fn core_rejects_extra_axioms_truncated_evidence_and_skipped_modules_on_exit_zero
         "kernel: proved\n\".\": 2 modules checked; not checked: 0 files with statements alone, \
          0 second files with the same items;\nchecked: 61 items\n\
          native extensions enabled: nat; items that took an answer from native code: 3\n\n\
-         -- content hash of the statement of \"provably.goal0\": {}; 0 level parameters\n\
+         -- content hash of \"Prim.Native.Nat.ℕ\": {0}\n\
+         -- content hash of the statement of \"provably.goal0\": {0}; 0 level parameters\n\
          -- it rests on 10 other items; items that took an answer from native code: 2; axioms: none\npassed\n",
         "1".repeat(64)
     );
@@ -757,6 +763,10 @@ fn batch_assigns_every_goal_once_and_preserves_scopes_and_statements() {
     let plan = Plan::default();
     let problems = independent_problems();
     let refs = problems.iter().collect::<Vec<_>>();
+    assert_eq!(
+        encoding::candidates(&refs[0].goals[0]),
+        ["simp h1", "omega", "grind"]
+    );
     let combined = encoding::encode(&refs, &plan).unwrap();
     assert_eq!(combined.owners, [(0, 0), (0, 1), (1, 0), (2, 0), (2, 1)]);
     for (i, &(owner, local)) in combined.owners.iter().enumerate() {
@@ -800,6 +810,7 @@ fn kernel_statement_hashes_match_in_batches_and_isolated_checks() {
         );
         let checked = core(&antt, &dir.path().join("core"), &script, count, LIMIT).unwrap();
         let result = checked
+            .text
             .lines()
             .filter(|line| line.starts_with("-- content hash of the statement of "))
             .map(|line| line.split_once(": ").unwrap().1.to_string())
@@ -855,5 +866,36 @@ fn a_partial_refusal_cannot_bypass_the_other_functions_core_check() {
     for group in [vec![&good], vec![&good, &bad], vec![&bad, &good]] {
         let error = batch(&group, missing.path(), LIMIT).unwrap_err();
         assert!(error.to_string().contains("antt-core"), "{error}");
+    }
+}
+
+#[test]
+fn misplaced_summaries_and_conflicting_transitive_digests_are_rejected() {
+    let header =
+        "12 items\nnative extensions enabled: nat; items that took an answer from native code: 1";
+    let statement = |goal, digit: &str| {
+        format!(
+            "-- built in\n-- content hash of \"Prim.Native.Nat.ℕ\": {}\n\
+         -- content hash of the statement of \"provably.goal{goal}\": {}; 0 level parameters",
+            digit.repeat(64),
+            "b".repeat(64)
+        )
+    };
+    let end =
+        "-- it rests on 2 other items; items that took an answer from native code: 1; axioms: none";
+    let parse = |s: &str| provenance::parse(&format!("{header}\n\n{s}\npassed\n"), 2);
+    let a = statement(0, "0");
+    let b = statement(1, "0");
+    let conflict = statement(1, "1");
+    assert!(parse(&format!("{a}\n{end}\n\n{b}\n{end}")).is_ok());
+    for body in [
+        format!("{a}\n{end}\n{end}\n\n{b}"),
+        format!("{a}\n\n{b}\n{end}\n{end}"),
+        format!("{a}\n{end}\n\n{conflict}\n{end}"),
+        format!("{b}\n{end}\n\n{a}\n{end}"),
+        format!("{a}\n{end}\n\n{a}\n{end}"),
+        format!("{a}\n{end}\n\n{b}\n{end}\n\nadditional"),
+    ] {
+        assert!(parse(&body).is_err(), "{body}");
     }
 }

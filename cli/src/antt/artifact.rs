@@ -54,7 +54,7 @@ pub(super) fn save(
     problem: &Problem,
     script: &Script,
     cache: &Path,
-    listing: &str,
+    listing: &provenance::Evidence,
 ) -> Result<()> {
     if dir.try_exists()? {
         ensure!(
@@ -79,7 +79,7 @@ pub(super) fn save(
     fs::write(stage.join("Lib.antt"), &script.source)?;
     fs::write(
         stage.join("proof-dependencies.json"),
-        provenance::index(problem, listing)?,
+        provenance::index(problem, listing, &script.plan)?,
     )?;
     fs::create_dir(stage.join("core"))?;
     for module in script.modules() {

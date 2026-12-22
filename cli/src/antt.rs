@@ -317,7 +317,7 @@ fn core(
     script: &Script,
     count: usize,
     timeout_ms: u64,
-) -> Result<String> {
+) -> Result<provenance::Evidence> {
     let mut cmd = Command::new(antt.join("target/release/antt-core"));
     cmd.args([
         "--allow-native-ext",
@@ -333,7 +333,7 @@ fn core(
     checked_listing(&out, script, count)
 }
 
-fn checked_listing(out: &Output, script: &Script, count: usize) -> Result<String> {
+fn checked_listing(out: &Output, script: &Script, count: usize) -> Result<provenance::Evidence> {
     if out.status.code() == Some(3) {
         bail!(
             "AnTT core resource limit exceeded: {}",
@@ -376,33 +376,10 @@ fn checked_listing(out: &Output, script: &Script, count: usize) -> Result<String
                 .is_some_and(|s| s.starts_with("native extensions enabled: nat;")),
         "unexpected AnTT core checker or module set"
     );
-    let mut statements = text
-        .lines()
-        .filter_map(|l| l.strip_prefix("-- content hash of the statement of "));
-    for i in 0..count {
-        let hash = statements
-            .next()
-            .and_then(|s| s.strip_prefix(&format!("\"provably.goal{i}\": ")))
-            .and_then(|s| s.strip_suffix("; 0 level parameters"))
-            .context("missing AnTT statement hash")?;
-        ensure!(
-            hash.len() == 64 && hash.bytes().all(|b| b.is_ascii_hexdigit()),
-            "malformed AnTT statement hash"
-        );
-    }
-    let mut summaries = text.lines().filter(|s| s.starts_with("-- it rests on "));
-    ensure!(
-        statements.next().is_none()
-            && (0..count).all(|_| summaries
-                .next()
-                .is_some_and(|s| s.ends_with("; axioms: none")))
-            && summaries.next().is_none(),
-        "AnTT core response missing requested statements or using axioms"
-    );
     let (_, listing) = text
         .split_once("\nchecked: ")
         .context("missing AnTT listing")?;
-    Ok(listing.to_owned())
+    provenance::parse(listing, count)
 }
 
 struct Attempt {
@@ -517,7 +494,7 @@ fn recheck_problem(antt: &Path, dir: &Path, timeout_ms: u64, problem: &Problem) 
         "saved AnTT statements or dependencies differ from the fresh check"
     );
     ensure!(
-        index == provenance::index(problem, &saved)?,
+        index == provenance::index(problem, &saved, &script.plan)?,
         "saved proof dependency index differs from rechecked evidence"
     );
     Ok(())

@@ -47,6 +47,18 @@ fn exercise(
     assert_eq!(verified["status"], "Proven");
     let manifest: Value =
         serde_json::from_slice(&fs::read(proof.join("manifest.json")).unwrap()).unwrap();
+    let evidence: Value =
+        serde_json::from_slice(&fs::read(proof.join("proof-dependencies.json")).unwrap()).unwrap();
+    let function = match goals_field {
+        "ring_goals" => "solver.Ring.ring",
+        "linarith_goals" => "solver.Linarith.linarith",
+        "nlinarith_goals" => "solver.Linarith.nlinarith",
+        _ => panic!("unexpected strategy"),
+    };
+    assert_eq!(
+        evidence["goals"][index]["strategy"],
+        json!({"kind":"reflection","function":function})
+    );
     assert_eq!(manifest[goals_field], json!([index]));
     assert_eq!(manifest["axioms"], json!([]));
     assert_eq!(manifest["native_extensions"], json!(["nat"]));
