@@ -1,4 +1,5 @@
 //! Contract markers persist through macro expansion and conditional compilation.
+mod runtime;
 use proc_macro::{Delimiter, Group, TokenStream, TokenTree};
 use quote::quote;
 use syn::{Expr, ItemFn, parse_macro_input};
@@ -77,52 +78,17 @@ pub fn derive_verify(_: TokenStream) -> TokenStream {
 
 /// Opt in to executable checks using ordinary Rust expressions and machine arithmetic.
 /// Place this attribute before all requires/ensures attributes. This mode is for
-/// synchronous functions with immutable Copy inputs and a value return.
+/// synchronous functions with immutable scalar inputs and a scalar result.
 #[proc_macro_attribute]
 pub fn runtime_contracts(attr: TokenStream, item: TokenStream) -> TokenStream {
-    let mut f = parse_macro_input!(item as ItemFn);
-    let mut before = Vec::new();
-    let mut after = Vec::new();
-    if !attr.is_empty() || f.sig.asyncness.is_some() || f.sig.constness.is_some()
-        || f.sig.unsafety.is_some() || f.sig.inputs.iter().any(|arg|!matches!(arg,
-            syn::FnArg::Typed(a) if matches!(&*a.pat,syn::Pat::Ident(i) if i.mutability.is_none() && i.ident!="result" && i.subpat.is_none() && i.by_ref.is_none()))) {
-        return syn::Error::new_spanned(&f.sig,"runtime checks require synchronous functions with immutable named inputs").to_compile_error().into();
+    let f = parse_macro_input!(item as ItemFn);
+    if !attr.is_empty() {
+        return syn::Error::new_spanned(&f.sig, "expected bare runtime_contracts")
+            .to_compile_error()
+            .into();
     }
-    for a in &f.attrs {
-        let Some(segment) = a.path().segments.last() else {
-            continue;
-        };
-        let checks = match segment.ident.to_string().as_str() {
-            "requires" => &mut before,
-            "ensures" => &mut after,
-            _ => continue,
-        };
-        let expr = match a.parse_args::<Expr>() {
-            Ok(e) => e,
-            Err(e) => return e.to_compile_error().into(),
-        };
-        let message = format!(
-            "Provably runtime {} failed: {}",
-            segment.ident,
-            quote!(#expr)
-        );
-        checks.push(quote!(::core::assert!(#expr, "{}", #message);));
+    match runtime::expand(f) {
+        Ok(f) => quote!(#f).into(),
+        Err(e) => e.to_compile_error().into(),
     }
-    if after.is_empty() {
-        return syn::Error::new_spanned(
-            &f.sig,
-            "place runtime_contracts above an ensures attribute",
-        )
-        .to_compile_error()
-        .into();
-    }
-    let body = &f.block;
-    let ret = &f.sig.output;
-    f.block = syn::parse_quote!({
-        #(#before)*
-        let result=(|| #ret #body)();
-        #(#after)*
-        result
-    });
-    quote!(#f).into()
 }

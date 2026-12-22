@@ -39,3 +39,26 @@ fn executable_checks_cover_early_returns_and_entry() {
     assert!(std::panic::catch_unwind(|| runtime(1)).is_err());
     assert!(std::panic::catch_unwind(|| runtime(255)).is_err());
 }
+
+#[runtime_contracts]
+#[provably::requires(n < i16::MAX)]
+#[ensures(result == n + 1)]
+#[ensures(result > n)]
+fn successor(n: i16) -> i16 {
+    n + 1
+}
+
+#[runtime_contracts]
+#[ensures(result == !x)]
+fn invert(x: bool) -> bool {
+    !x
+}
+
+#[test]
+fn checked_runtime_scalar_boundaries() {
+    assert_eq!(successor(i16::MIN), i16::MIN + 1);
+    assert_eq!(successor(i16::MAX - 1), i16::MAX);
+    assert!(std::panic::catch_unwind(|| successor(i16::MAX)).is_err());
+    assert!(invert(false));
+    assert!(!invert(true));
+}
