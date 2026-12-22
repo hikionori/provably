@@ -16,3 +16,15 @@ Versions identify engineering goals. See [implementation status](IMPLEMENTATION_
 | 1.0 Stability | Published semantics and compatibility policy, audited coverage, differential and mutation suites, reproducibility and release checklist |
 
 Prioritize incorrect successes over broader acceptance. Every change needs a positive example, a failing mutation and rejection tests for unsupported neighbors. The branch remains experimental until each gate has specific evidence. Do not publish from this workstream.
+
+## Evaluation order
+
+Use [the current matrix](IMPLEMENTATION_STATUS.md) for the implemented subset
+of each gate. First reproduce the [validation suite](VALIDATION.md), then
+check the [adversarial regressions](ADVERSARIAL_REVIEW.md). Review a proposed
+expansion against the [verification model](VERIFICATION_MODEL.md) and
+[trusted components](TRUST_MODEL.md). A changed compiler or proof tool needs
+fresh compatibility evidence even when all public attributes are unchanged.
+The [release checklist](RELEASE_READINESS.md) tracks stabilization separately
+from feature work. See [migration](MIGRATION.md) before reusing old artifacts
+or reviewed contracts.
