@@ -206,6 +206,12 @@ fn derive_helper_and_signed_variant_layout_come_from_expanded_types() {
         #[derive(helper::Verify)]
         #[invariant(self.used <= self.capacity)]
         pub struct Storage { used:u8, capacity:u8 }
+        macro_rules! counter { ($e:expr) => {
+            #[derive(helper::Verify)]
+            #[invariant(self.value == (2 * $e))]
+            pub struct Counter { pub value:u8 }
+        } }
+        counter!(1 + 1);
         impl Storage { fn allocate(&mut self,n:u8) { let dest=&mut self.used; *dest+=n; } }
         #[repr(i8)] enum Signed { Before=-1, Zero=0 }
         fn optional(x:u8)->Option<u8>{if x>0 {Some(x)}else{None}}
@@ -219,6 +225,12 @@ fn derive_helper_and_signed_variant_layout_come_from_expanded_types() {
         adt("Storage").docs,
         ["provably:invariant(self.used <= self.capacity)"]
     );
+    assert_eq!(
+        adt("Counter").docs[0]
+            .split_whitespace()
+            .collect::<String>(),
+        "provably:invariant(self.value==(2*(1+1)))"
+    );
     assert_eq!(adt("Signed").variants[0].discriminant, "-1");
     assert_eq!(adt("Signed").discriminant_ty, Ty::Int("i8".into()));
     assert!(adt("Dropper").needs_drop);
@@ -227,6 +239,24 @@ fn derive_helper_and_signed_variant_layout_come_from_expanded_types() {
         values(&k, "Storage::allocate")
             .any(|v| matches!(v,Rvalue::Ref(p,true) if p.projection==[Proj::Deref,Proj::Field(0)]))
     );
+}
+
+#[test]
+fn misplaced_function_contract_on_unused_type_is_an_error() {
+    for item in ["struct S(u8);", "enum S { A, B }", "union S { x:u8 }"] {
+        let source = format!(
+            r#"
+            #[doc="provably:ensures(false)"] {item}
+            #[doc="provably:ensures(result == x)"] fn id(x:u8)->u8{{x}}
+        "#
+        );
+        let result = invoke(tempfile::tempdir().unwrap().path(), &source, &[]);
+        assert!(!result.status.success());
+        assert!(
+            String::from_utf8_lossy(&result.stderr)
+                .contains("unsupported function contract on type S")
+        );
+    }
 }
 
 #[test]

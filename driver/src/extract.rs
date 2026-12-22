@@ -1,5 +1,11 @@
 //! Translate rustc's typed MIR. Never recover semantics from pretty-printed MIR.
+extern crate rustc_ast;
+
 use crate::{mir_data::*, model, range};
+use rustc_ast::{
+    token::Delimiter,
+    tokenstream::{TokenStream, TokenTree},
+};
 use rustc_hir::{
     AttrArgs, Attribute, BlockCheckMode, PatKind,
     attrs::lang_items::LangItem,
@@ -21,6 +27,26 @@ use std::{
 };
 
 type Result<T> = std::result::Result<T, String>;
+
+/// Rustc encloses interpolated macro expressions in invisible groups.
+/// Reify these before printing so `2 * $e` for `$e = 1 + 1` still means 4.
+fn explicit_groups(tokens: &TokenStream) -> TokenStream {
+    TokenStream::new(
+        tokens
+            .iter()
+            .map(|tree| match tree {
+                TokenTree::Delimited(span, spacing, delim, inner) => {
+                    let delim = match delim {
+                        Delimiter::Invisible(_) => Delimiter::Parenthesis,
+                        _ => *delim,
+                    };
+                    TokenTree::Delimited(*span, *spacing, delim, explicit_groups(inner))
+                }
+                TokenTree::Token(..) => tree.clone(),
+            })
+            .collect(),
+    )
+}
 
 pub fn krate(tcx: TyCtxt<'_>, cargo: bool) -> Result<Crate> {
     if rustc_interface::util::rustc_version_str() != Some("1.99.0-nightly (d453bdd8f 2026-08-14)") {
@@ -67,6 +93,14 @@ pub fn krate(tcx: TyCtxt<'_>, cargo: bool) -> Result<Crate> {
                 bodies.push(body);
             }
             DefKind::Struct | DefKind::Enum | DefKind::Union => {
+                if cx.docs(did).iter().any(|doc| {
+                    doc.starts_with("provably:") && !doc.starts_with("provably:invariant(")
+                }) {
+                    return Err(format!(
+                        "unsupported function contract on type {}",
+                        cx.name(did)
+                    ));
+                }
                 let supported = !tcx.generics_of(did).requires_monomorphization(tcx)
                     && matches!(
                         cx.ty(tcx.type_of(did).instantiate_identity().skip_norm_wip()),
@@ -212,7 +246,7 @@ impl<'tcx> Context<'tcx> {
                     Attribute::Unparsed(item) if item.path.to_string() == "invariant" => {
                         let args = match &item.args {
                             AttrArgs::Delimited(d) => {
-                                rustc_ast_pretty::pprust::tts_to_string(&d.tokens)
+                                rustc_ast_pretty::pprust::tts_to_string(&explicit_groups(&d.tokens))
                             }
                             _ => String::new(), // The contract parser rejects an empty expression.
                         };
