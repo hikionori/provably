@@ -1,0 +1,104 @@
+# Rust compiler integration
+
+Provably verifies a selected compilation. The compiler adapter obtains typed
+MIR after Rust's analysis, including macro expansion, name resolution, type and
+borrow checking. On Linux x86-64, build the adapter from the checkout with
+
+```sh
+bash scripts/bootstrap-driver.sh
+```
+
+This installs the compiler components for `nightly-2026-08-15` and builds a
+separate locked workspace. Normal Rust applications can depend on the marker
+crate without those components. The CLI looks first at `PROVABLY_DRIVER`,
+then beside the CLI executable, then in the original checkout at
+`driver/target/release/provably-driver`. The CLI uses rustup to locate the
+matching compiler libraries. Rebuild the adapter when updating a checkout.
+
+## Decision and alternatives
+
+* The previous implementation parsed a subset of `rustc --emit=mir` with
+  regular expressions. This format explicitly warns that it is for human
+  consumers and may change without notice. Compiling each function separately
+  also changes name resolution. Keep those tests as a small regression oracle.
+* [syn](https://docs.rs/syn/) is useful for contract syntax and standalone
+  marker preparation. Treating a source expression like `a + b` as an integer
+  operation without type and resolution evidence would miss overloaded calls.
+* [Charon](https://github.com/AeneasVerif/charon/tree/ac765a197d9a88336cc8ffb5d79782616d236996)
+  extracts whole crates into LLBC. It is a strong candidate for future work
+  on generic instantiation, traits and richer borrows. The inspected
+  [manifest](https://github.com/AeneasVerif/charon/blob/ac765a197d9a88336cc8ffb5d79782616d236996/charon/Cargo.toml)
+  defines a stable-consumable library and a compiler-private driver.
+  Its [toolchain](https://github.com/AeneasVerif/charon/blob/ac765a197d9a88336cc8ffb5d79782616d236996/rust-toolchain)
+  uses nightly-2026-11-25. The upstream project describes its API as beta.
+  The comparison is based on source review. We did not build Charon.
+* The pinned compiler includes
+  [rustc_public](https://github.com/rust-lang/rust/blob/d453bdd8f092d099bc336f0bda4163f809ad18e0/compiler/rustc_public/src/lib.rs).
+  Its stated goal is a versioned API for verification tools. The API remains
+  unpublished and subject to breaking changes. We also need HIR information
+  for helper attributes and binding identity.
+* A small [rustc_driver](https://github.com/rust-lang/rust/blob/d453bdd8f092d099bc336f0bda4163f809ad18e0/compiler/rustc_driver_impl/src/lib.rs)
+  callback can obtain both HIR and typed MIR on the original proof toolchain.
+  The approach couples only the adapter to compiler-private APIs. Exercising
+  both direct compiler and Cargo invocations confirmed this on the pinned
+  nightly. A future compiler update requires rerunning the translation tests
+  and reviewing the compiler's MIR changes.
+
+## Boundaries
+
+The adapter runs on a standalone crate with markers prepared by the CLI or as
+Cargo's workspace wrapper. A fresh output path doubles as a dump directory
+argument, forcing the selected check units through the wrapper without a
+verification-specific cfg. The adapter passes unrelated compiler invocations
+through, excludes host link units and checks effective overflow and MIR
+optimization settings. It uses `TyCtxt::optimized_mir` at MIR optimization
+level zero. Mandatory compiler transformations and dead code removal can still
+occur. The proof concerns the resulting operational behavior. It makes no
+claim about unselected features, unused macro branches, other build profiles
+or all syntactic constructs in the source.
+
+After compilation succeeds, the adapter creates a new file with the versioned
+[exchange format](../cli/src/mir_data.rs). A pre-existing destination is an
+error. It includes the crate root, target pointer width, definitions, control
+flow, locations and any per-function lowering errors. Locations use one-based
+lines and character columns with exclusive ends. The adapter uses expanded
+doc markers and the `invariant` derive helper. All such specifications are user
+input. Check them independently. Only trusted projects, macros, build scripts,
+Rust toolchains and locally installed adapters should be used.
+
+* Local calls require a function definition in this crate. The adapter obtains
+  the compiler's resolved identity, uses untrimmed paths, rejects duplicate
+  display names and prefixes external calls with `::`. A panic is recognized
+  by the compiler's language item identity. General trait and indirect dispatch
+  is unsupported.
+* Return storage is local 0. The next locals hold arguments. Debug names are
+  optional and do not drive evaluation. Only unique, unprojected mappings
+  with a single HIR binding are exported for local specifications. Ambiguous
+  or stripped names cannot justify an invariant. Debug names alone do not
+  establish that a local is initialized or in scope.
+* Signed constants use signed decimal values. Integer switch cases use raw
+  unsigned bit patterns at the discriminant's width. Thus the i8 value
+  `-1` appears as `255` in a switch. The compiler supplies the machine width,
+  including for cross compilation.
+* The normal successor of a compiler arithmetic or bounds assertion carries
+  the condition and expected bit. Verification must justify that edge.
+  Unwinding is outside the supported model. Compiler storage bookkeeping for
+  values is omitted under Rust's definite initialization and borrow checks.
+  Other unknown operations result in explicit errors. The execution engine
+  can reject more constructs than the adapter encodes.
+
+## Tests
+
+```sh
+cargo fmt --manifest-path driver/Cargo.toml --check
+cargo clippy --manifest-path driver/Cargo.toml --all-targets --locked -- -D warnings
+cargo test --manifest-path driver/Cargo.toml --locked
+# Optional cross-target test. No 32-bit linker required.
+rustup target add i686-unknown-linux-gnu --toolchain nightly-2026-08-15
+cargo test --manifest-path driver/Cargo.toml --locked -- --include-ignored
+```
+
+The suite checks signatures, calls and shadowing, macro-expanded contracts,
+signed boundaries, overflow and division edges, target-dependent constants,
+and rejection of compiler errors, ambiguous settings and stale output files.
+These test extraction. The CLI's separate tests check the actual verifier.
