@@ -1,11 +1,11 @@
 //! Translate rustc's typed MIR. Never recover semantics from pretty-printed MIR.
 extern crate rustc_ast;
-
-use crate::{mir_data::*, model, range};
 use rustc_ast::{
     token::Delimiter,
     tokenstream::{TokenStream, TokenTree},
 };
+mod instances;
+use crate::{mir_data::*, model, range};
 use rustc_hir::{
     AttrArgs, Attribute, BlockCheckMode, PatKind,
     attrs::lang_items::LangItem,
@@ -69,6 +69,7 @@ pub fn krate(tcx: TyCtxt<'_>, cargo: bool) -> Result<Crate> {
     let mut cx = Context {
         tcx,
         adts: BTreeMap::new(),
+        instances: instances::Instances::default(),
         seen: BTreeMap::new(),
         functions: tcx
             .hir_crate_items(())
@@ -78,7 +79,7 @@ pub fn krate(tcx: TyCtxt<'_>, cargo: bool) -> Result<Crate> {
             .collect(),
     };
     let mut bodies = Vec::new();
-    let mut names = BTreeSet::new();
+    let mut templates = Vec::new();
     for local in tcx.hir_crate_items(()).definitions() {
         let did = local.to_def_id();
         if cargo {
@@ -86,11 +87,11 @@ pub fn krate(tcx: TyCtxt<'_>, cargo: bool) -> Result<Crate> {
         }
         match tcx.def_kind(did) {
             DefKind::Fn | DefKind::AssocFn => {
-                let body = cx.body(local);
-                if !names.insert(body.name.clone()) {
-                    return Err(format!("duplicate resolved function name {}", body.name));
+                if cx.template(did) {
+                    templates.push(local);
+                } else {
+                    bodies.push(cx.body(local, None));
                 }
-                bodies.push(body);
             }
             DefKind::Struct | DefKind::Enum | DefKind::Union => {
                 if cx.docs(did).iter().any(|doc| {
@@ -123,6 +124,7 @@ pub fn krate(tcx: TyCtxt<'_>, cargo: bool) -> Result<Crate> {
             _ => {}
         }
     }
+    cx.finish_instances(templates, &mut bodies)?;
     Ok(Crate {
         version: VERSION,
         source,
@@ -138,6 +140,7 @@ pub fn krate(tcx: TyCtxt<'_>, cargo: bool) -> Result<Crate> {
 struct Context<'tcx> {
     tcx: TyCtxt<'tcx>,
     functions: HashSet<DefId>,
+    instances: instances::Instances<'tcx>,
     adts: BTreeMap<String, Adt>,
     seen: BTreeMap<String, ty::Ty<'tcx>>,
 }
@@ -284,11 +287,13 @@ impl<'tcx> Context<'tcx> {
         }
     }
 
-    fn body(&mut self, local: LocalDefId) -> Body {
+    fn body(&mut self, local: LocalDefId, instance: Option<(String, ty::Instance<'tcx>)>) -> Body {
         let tcx = self.tcx;
         let did = local.to_def_id();
         let mut body = Body {
-            name: self.name(did),
+            name: instance
+                .as_ref()
+                .map_or_else(|| self.name(did), |(name, _)| name.clone()),
             docs: self.docs(did),
             span: self.span(tcx.def_span(did)),
             args: 0,
@@ -298,11 +303,20 @@ impl<'tcx> Context<'tcx> {
             blocks: vec![],
             error: None,
         };
-        body.error = self.translate(local, &mut body).err();
+        let instance = instance.map(|(_, inst)| inst);
+        body.error = self
+            .inherit(did, &mut body, instance)
+            .and_then(|_| self.translate(local, &mut body, instance))
+            .err();
         body
     }
 
-    fn translate(&mut self, local: LocalDefId, body: &mut Body) -> Result<()> {
+    fn translate(
+        &mut self,
+        local: LocalDefId,
+        body: &mut Body,
+        instance: Option<ty::Instance<'tcx>>,
+    ) -> Result<()> {
         let tcx = self.tcx;
         let did = local.to_def_id();
         let node = tcx.hir_node_by_def_id(local);
@@ -327,21 +341,42 @@ impl<'tcx> Context<'tcx> {
         if sig.header.is_async() || sig.decl.c_variadic() {
             return Err("async and variadic functions are unsupported".into());
         }
-        if tcx.trait_of_assoc(did).is_some() || tcx.trait_impl_of_assoc(did).is_some() {
-            return Err("trait functions require verified dispatch".into());
+        if tcx.trait_of_assoc(did).is_some() {
+            return Err("unsupported trait default method".into());
         }
-        if tcx.generics_of(did).requires_monomorphization(tcx) {
-            return Err("generic body requires instantiation".into());
-        }
-        let mir = tcx.optimized_mir(did);
+        let mono;
+        let mir = if let Some(inst) = instance {
+            let original = tcx.instance_mir(inst.def).clone();
+            mono = inst
+                .try_instantiate_mir_and_normalize_erasing_regions(
+                    tcx,
+                    ty::TypingEnv::fully_monomorphized(),
+                    ty::EarlyBinder::bind(tcx, original),
+                )
+                .map_err(|_| "unable to normalize concrete MIR")?;
+            &mono
+        } else if tcx.generics_of(did).requires_monomorphization(tcx) {
+            return Err("generic template has no supported concrete instance or an unsupported specialization".into());
+        } else {
+            tcx.optimized_mir(did)
+        };
         if mir.arg_count != body.args || body.arg_names.len() != body.args {
             return Err("compiler argument count mismatch".into());
         }
+        self.discover(mir);
         body.locals = mir.local_decls.iter().map(|d| self.ty(d.ty)).collect();
+        if tcx.trait_impl_of_assoc(did).is_some()
+            && body.locals[1..=body.args]
+                .iter()
+                .any(|t| self.has_input_invariant(t, &mut BTreeSet::new()))
+        {
+            return Err("input invariants may strengthen trait preconditions".into());
+        }
         body.local_names = info.names(mir);
         let mut ranges = range::Expansion::new(tcx, mir);
         for block in mir.basic_blocks.iter() {
-            body.blocks.push(self.block(mir, block, &mut ranges)?);
+            body.blocks
+                .push(self.block(mir, block, &mut ranges, instance.is_some())?);
         }
         ranges.finish(body);
         Ok(())
@@ -539,6 +574,7 @@ impl<'tcx> Context<'tcx> {
         mir: &mir::Body<'tcx>,
         b: &mir::BasicBlockData<'tcx>,
         ranges: &mut range::Expansion<'_, 'tcx>,
+        specialized: bool,
     ) -> Result<Block> {
         let mut assigns = Vec::new();
         for st in &b.statements {
@@ -561,6 +597,20 @@ impl<'tcx> Context<'tcx> {
         let term = match &term.kind {
             TerminatorKind::Return => Term::Return,
             TerminatorKind::Unreachable => Term::Unreachable,
+            // After specialization rustc can retain a cleanup-only resume
+            // even for scalar arguments. Every call or assertion preceding
+            // unwinding must be proved safe. Reaching resume is an error.
+            TerminatorKind::UnwindResume
+                if specialized
+                    && b.is_cleanup
+                    && mir.local_decls.iter().all(|decl| {
+                        !decl
+                            .ty
+                            .needs_drop(self.tcx, ty::TypingEnv::fully_monomorphized())
+                    }) =>
+            {
+                Term::Unreachable
+            }
             TerminatorKind::Goto { target } => Term::Goto(target.as_usize()),
             TerminatorKind::SwitchInt { discr, targets } => Term::Switch(
                 self.operand(discr)?,
@@ -590,7 +640,7 @@ impl<'tcx> Context<'tcx> {
                 ..
             } => {
                 let ty = func.ty(&mir.local_decls, self.tcx);
-                let ty::FnDef(did, _) = *ty.kind() else {
+                let ty::FnDef(did, params) = *ty.kind() else {
                     return Err("indirect call".into());
                 };
                 // A local direct call must refer to an entry in the registry,
@@ -620,6 +670,13 @@ impl<'tcx> Context<'tcx> {
                         span: span.clone(),
                     });
                     Term::Goto(next.as_usize())
+                } else if let Some(value) = self.primitive(mir, &term.kind)? {
+                    assigns.push(Assign {
+                        dest: place(*destination)?,
+                        value,
+                        span: span.clone(),
+                    });
+                    Term::Goto(target.ok_or("primitive call without return")?.as_usize())
                 } else if let Some(modeled) = ranges.lower(&mut assigns, &span, &term.kind)? {
                     modeled
                 } else if panic && target.is_none() {
@@ -630,13 +687,13 @@ impl<'tcx> Context<'tcx> {
                         None,
                     )
                 } else {
-                    if self.tcx.trait_of_assoc(did).is_some()
-                        || self.tcx.trait_impl_of_assoc(did).is_some()
-                    {
-                        return Err(format!("unsupported trait dispatch to {}", self.name(did)));
-                    }
                     Term::Call(
-                        self.name(did),
+                        self.callee(
+                            did,
+                            params
+                                .no_bound_vars()
+                                .ok_or("unsupported late bound argument")?,
+                        )?,
                         args.iter()
                             .map(|a| self.operand(&a.node))
                             .collect::<Result<_>>()?,
@@ -647,7 +704,16 @@ impl<'tcx> Context<'tcx> {
             }
             TerminatorKind::Drop {
                 place: p, target, ..
-            } => Term::Drop(place(*p)?, target.as_usize()),
+            } => {
+                // Generic MIR retains drop glue for T even when the resolved
+                // instance is a scalar. Destroying such a scalar is a no-op.
+                let ty = p.ty(&mir.local_decls, self.tcx).ty;
+                if specialized && p.projection.is_empty() && (ty.is_integral() || ty.is_bool()) {
+                    Term::Goto(target.as_usize())
+                } else {
+                    Term::Drop(place(*p)?, target.as_usize())
+                }
+            }
             other => return Err(format!("unsupported terminator {other:?}")),
         };
         Ok(Block {

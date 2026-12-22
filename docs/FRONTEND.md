@@ -163,3 +163,81 @@ A call on a user-defined type does not acquire a model by being named `len`.
 A fallback operation that might run a destructor cannot use the pure
 `unwrap_or` model. The set of callable methods and restrictions on supported
 contracts are further limited by the executor.
+
+## Concrete generic and trait dispatch
+
+[The generic example](../samples/generics.rs) calls `larger` with `u8` and
+`i16`, `first` with the array length 4, and a generic `advance` function
+with a trait bound and associated type. Check it with
+
+```sh
+cargo run --locked -p cargo-provably -- check samples/generics.rs
+cargo test --locked -p cargo-provably --test generics -- --include-ignored
+```
+
+The results are scoped to the displayed instances. For example,
+`larger::<u8>` establishes a theorem over all pairs of `u8` inputs under that
+instance's preconditions. It confers no guarantee for `larger::<u16>`, for
+all types implementing `Ord`, or for consumers outside this compilation.
+
+### Instance discovery
+
+1. Collect local functions and trait declarations from the active HIR.
+   Start with ordinary bodies, including uncalled concrete trait overrides.
+2. Collect direct local calls in their monomorphic MIR. Use rustc's
+   [instance resolution](https://github.com/rust-lang/rust/blob/d453bdd8f092d099bc336f0bda4163f809ad18e0/compiler/rustc_middle/src/ty/instance.rs)
+   to resolve the exact method definition or generic function and arguments.
+   For a trait call the resolved implementation must refer back to the selected
+   declaration. Reject compiler shims, virtual dispatch and trait defaults.
+3. Queue each accepted instance once. Require primitive integer or boolean
+   type parameters and concrete `usize` const parameters. Record each const
+   as a ghost bound to its known mathematical value. The ordinary ghost
+   checks reject competing names. Erase lifetime arguments as rustc does in
+   code generation. Instantiate and normalize MIR, including associated types,
+   using the compiler's own representation. Repeat discovery for nested calls.
+4. Check the concrete bodies independently. Emit an unsupported entry for an
+   annotated template with no observed instance, unsupported arguments, or
+   instances exceeding the limit of 256 per compilation. Conflicting function
+   identities are an error. The set of calls observed in the supported MIR can
+   be smaller than the set of types used in source code, for example in
+   closures, unselected features or unsupported functions.
+
+### Inherited obligations
+
+Local abstract method declarations provide contracts to every local override.
+An unimplemented annotated declaration remains unsupported. Each overriding
+method must retain the inherited argument names, preconditions, postconditions,
+frames and purity. Implementation postconditions add goals. Implementation
+preconditions become entry proof goals under the inherited assumptions. They
+cannot reduce the domain on which the body must succeed. For example, the
+`u8` implementation of `Tick` checks that `self < 255` implies `self <= 254`.
+Changing the latter to `self < 10` makes the proof fail and blocks the caller.
+
+The adapter rejects trait-method assumptions, implementation ghosts that could
+change inherited name resolution, and input type invariants that could
+strengthen a precondition. Results name individual implementation methods.
+A successful call through one implementation conveys no claim for other
+implementations or an entire trait. Rechecking failed promises through a
+different caller must still fail. The tests cover same-spelled inherent
+methods, failed uncalled overrides, pure methods calling ordinary helpers,
+and nested calls with different outcomes by specialization.
+
+### Primitive operations
+
+After instantiation, primitive operators can remain trait calls. Only rustc
+language items with the expected method, operand types, result type and
+resolved implementation in `core` receive a model. The assumptions are the
+pinned compiler's
+[primitive arithmetic](https://github.com/rust-lang/rust/blob/d453bdd8f092d099bc336f0bda4163f809ad18e0/library/core/src/ops/arith.rs)
+and [comparison](https://github.com/rust-lang/rust/blob/d453bdd8f092d099bc336f0bda4163f809ad18e0/library/core/src/cmp.rs)
+implementations. The verifier generates its usual range and division safety
+goals for addition, subtraction, multiplication, division and remainder.
+The comparison model supports integer equality and ordering plus boolean
+equality. User-defined overloads cannot receive these models.
+
+Generic MIR may retain a drop of an unprojected scalar after specialization.
+Such drops have no effect. Cleanup-only resume blocks are treated as
+unreachable obligations only in specialized bodies whose locals require no
+destructors. The normal call or assertion preceding unwinding must still be
+proved safe. This does not model panic recovery, destructors or arbitrary
+unwinding.

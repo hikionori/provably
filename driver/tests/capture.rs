@@ -272,7 +272,7 @@ fn unsupported_bodies_are_retained_with_errors() {
         fn generic<T>(x:T)->T{x}
         trait Service {fn apply(x:u8)->u8{x}}
         struct S;
-        impl Service for S { fn apply(x:u8)->u8{0} }
+        impl Service for S {}
         fn dispatch(x:u8)->u8{S::apply(x)}
     "#,
     );
@@ -547,4 +547,154 @@ fn same_spelled_user_adts_do_not_acquire_library_models() {
     "#,
     );
     assert!(matches!(&body(&k, "spoof").locals[1], Ty::Unsupported(_)));
+}
+
+#[test]
+fn nested_specializations_are_distinct_and_use_typed_mir() {
+    let k = case(
+        r#"
+        fn identity<T>(x:T)->T{x}
+        fn relay<T>(x:T)->T{identity(x)}
+        fn signed(x:i16)->i16{identity(x)}
+        fn flag(x:bool)->bool{relay(x)}
+        fn byte(x:u8)->u8{relay(relay(x))}
+        #[doc="provably:ensures(result == N)"]
+        fn size<const N:usize>(a: [u8;N])->usize{N}
+        fn four(a:[u8;4])->usize{size(a)}
+    "#,
+    );
+    for (name, ty) in [
+        ("identity::<i16>", Ty::Int("i16".into())),
+        ("identity::<u8>", Ty::Int("u8".into())),
+        ("identity::<bool>", Ty::Bool),
+    ] {
+        let b = body(&k, name);
+        assert_eq!(b.locals[0], ty);
+        assert_eq!(b.locals[1], ty);
+    }
+    assert!(terms(&k, "relay::<u8>").any(|t| matches!(t,Term::Call(n,..) if n=="identity::<u8>")));
+    assert_eq!(
+        k.bodies.iter().filter(|b| b.name == "relay::<u8>").count(),
+        1
+    );
+    assert!(
+        body(&k, "size::<4>")
+            .docs
+            .iter()
+            .any(|s| s == "provably:ghost(N = 4)")
+    );
+    assert_eq!(
+        body(&k, "size::<4>").locals[1],
+        Ty::Array(Box::new(Ty::Int("u8".into())), 4)
+    );
+}
+
+#[test]
+fn specialization_failures_do_not_hide_unsupported_types_or_abstract_methods() {
+    let k = case(
+        r#"
+        fn unused<T: Copy>(x:T)->T{x}
+        fn id<T>(x:T)->T{x}
+        fn ok(x:u8)->u8{id(x)}
+        fn rejected(x:f32)->f32{id(x)}
+        fn byte<const N:u8>()->u8{N}
+        fn call()->u8{byte::<7>()}
+        trait Abstract { fn f(x:u8)->u8; }
+        trait Dyn { fn f(&self)->u8; }
+        impl Dyn for u8 {fn f(&self)->u8{*self}}
+        fn dyn_call(d:&dyn Dyn)->u8{d.f()}
+    "#,
+    );
+    body(&k, "id::<u8>");
+    for name in [
+        "unused",
+        "id",
+        "rejected",
+        "byte",
+        "call",
+        "Abstract::f",
+        "Dyn::f",
+        "dyn_call",
+    ] {
+        let b = k.bodies.iter().find(|b| b.name == name).unwrap();
+        assert!(b.error.is_some(), "missing explicit failure for {name}");
+    }
+}
+
+#[test]
+fn trait_obligations_follow_the_exact_implementation_including_uncalled_methods() {
+    let k = case(
+        r#"
+        trait Step {
+            #[doc="provably:pure()"]
+            #[doc="provably:requires(x < 255)"]
+            #[doc="provably:ensures(result > x)"]
+            fn f(x:u8)->u8;
+        }
+        struct A;
+        struct B;
+        struct C;
+        impl Step for A {
+            #[doc="provably:requires(x < 10)"]
+            #[doc="provably:ensures(result == x + 1)"]
+            fn f(x:u8)->u8 {x+1}
+        }
+        impl Step for B {fn f(x:u8)->u8 {0}}
+        impl Step for C {fn f(renamed:u8)->u8 {0}}
+        impl A {fn f(x:u8)->u8{x}}
+        fn same(x:u8)->u8{A::f(x)}
+        fn selected(x:u8)->u8{<A as Step>::f(x)}
+    "#,
+    );
+    assert!(terms(&k, "same").any(|t| matches!(t,Term::Call(n,..) if n=="A::f")));
+    assert!(terms(&k, "selected").any(|t| matches!(t,Term::Call(n,..) if n=="<A as Step>::f")));
+    assert_eq!(
+        body(&k, "<A as Step>::f").docs,
+        [
+            "provably:hint(x < 10)",
+            "provably:ensures(result == x + 1)",
+            "provably:pure()",
+            "provably:requires(x < 255)",
+            "provably:ensures(result > x)"
+        ]
+    );
+    assert_eq!(body(&k, "<B as Step>::f").docs.len(), 3);
+    let mismatched = k
+        .bodies
+        .iter()
+        .find(|b| b.name == "<C as Step>::f")
+        .unwrap();
+    assert!(
+        mismatched
+            .error
+            .as_ref()
+            .unwrap()
+            .contains("argument names")
+    );
+    assert!(!k.bodies.iter().any(|b| b.name == "Step::f"));
+}
+
+#[test]
+fn primitive_operator_models_reject_overloads() {
+    let k = case(
+        r#"
+        fn sum<T:std::ops::Add<Output=T>>(x:T,y:T)->T{x+y}
+        fn larger<T:Ord+Copy>(x:T,y:T)->T{if x>y{x}else{y}}
+        fn signed(x:i8,y:i8)->i8{sum(x,y)}
+        fn unsigned(x:u64,y:u64)->u64{larger(x,y)}
+        struct Evil(u8);
+        impl std::ops::Add for Evil {type Output=Self;fn add(self,other:Self)->Self{other}}
+        fn overloaded(x:Evil,y:Evil)->Evil{x+y}
+    "#,
+    );
+    assert!(values(&k, "sum::<i8>").any(|v| matches!(v,Rvalue::Binary(op,..) if op=="Add")));
+    assert!(values(&k, "larger::<u64>").any(|v| matches!(v,Rvalue::Binary(op,..) if op=="Gt")));
+    assert!(
+        k.bodies
+            .iter()
+            .find(|b| b.name == "overloaded")
+            .unwrap()
+            .error
+            .is_some()
+    );
 }
