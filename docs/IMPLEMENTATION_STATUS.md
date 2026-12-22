@@ -26,3 +26,12 @@ The CLI now selects the compiler adapter by default. The text interpreter is iso
 Both real backends agreed with compiled Rust on the 42-function corpus and 84 mutants (39 panics and 45 wrong returns). The induction tests rejected changes to invariants, increments, descent and the range bound. Debug workspace tests and Clippy passed. On this host, 15 release runs of withdraw after warmup with caching disabled measured median proof times of 335 ms (AnTT with core) and 13 ms (Z3), with about 26 ms frontend time. Timing depends on concurrent load. This checkpoint still needs a full integrated release and ignored suite.
 
 The remaining gates include generic and trait instantiation, richer collection models, validated proof workflows and stabilization. The current induction rule admits one natural loop with no opaque mutation, excludes nested loops and handles only direct self-recursion with a proved decreasing measure. Mathematical termination excludes stack and allocator exhaustion.
+
+## Wider inputs, induction and review checkpoint
+
+- Both backends passed the 128-bit arithmetic, cast and replay fixtures, the proof helper examples and the earlier differential corpus. The first integrated debug run with ignored tests enabled passed 91 tests before the latest additions.
+- Compiler expansion identity and explicit token grouping corrected two contract transport bugs. The second [adversarial review](ADVERSARIAL_REVIEW.md) includes the previously successful wrong implementation and its correct counterpart. All five contract transport and sequence regression groups passed.
+- A fresh AnTT export can now be compared with a selected compiler capture using --against. The stored problem alone is not evidence for a modified program. JSON and SARIF reports include target coverage.
+- The first remote workflow was canceled by the repository owner while installing AnTT. No hosted CI pass is claimed. Verification runs locally. The workflow skips draft PRs and can run on readiness or manual dispatch.
+
+Next verify generic and trait dispatch, extend the library models, rerun the full test matrix and update this checkpoint. Open issues include the scope of unverified generic instantiations, prefix-limited collection access and consistency of target-specific replay.
