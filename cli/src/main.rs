@@ -190,6 +190,7 @@ fn check(args: &Args) -> Result<Run> {
     let mut root = None;
     let mut source = None;
     let mut targets = vec![];
+    let mut features = Vec::new();
     let opts = args.options();
     let cfg = if let Some(path) = &args.file {
         ensure!(
@@ -208,6 +209,7 @@ fn check(args: &Args) -> Result<Run> {
         let (krate, src) = source::load(path)?;
         source = Some(src);
         targets.push((String::new(), krate));
+        features.push(Vec::new());
         project::Config::default()
     } else {
         let project = project::discover(&opts)?;
@@ -216,8 +218,9 @@ fn check(args: &Args) -> Result<Run> {
             crates.len() == project.targets.len(),
             "missing Cargo target capture"
         );
-        for (t, c) in project.targets.iter().zip(crates) {
+        for (t, c) in project.targets.into_iter().zip(crates) {
             targets.push((format!("{}::{}::{}::", t.package, t.kind, t.name), c));
+            features.push(t.features);
         }
         root = Some(project.root);
         project.config
@@ -347,6 +350,8 @@ fn check(args: &Args) -> Result<Run> {
             .collect::<Vec<_>>();
         coverage.push(diagnostics::Coverage {
             target,
+            target_triple: c.target.clone(),
+            features: features[i].clone(),
             pointer_width: c.pointer_width,
             discovered: c.bodies.len(),
             annotated,

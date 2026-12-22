@@ -115,6 +115,9 @@ pub enum Format {
 #[derive(Debug, Serialize)]
 pub struct Coverage {
     pub target: String,
+    /// Compiler-reported target and features of this Cargo unit after resolution.
+    pub target_triple: String,
+    pub features: Vec<String>,
     pub pointer_width: u8,
     pub discovered: usize,
     pub annotated: usize,
