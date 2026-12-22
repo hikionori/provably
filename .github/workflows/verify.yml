@@ -86,6 +86,15 @@ jobs:
           cargo test --workspace --locked -- --include-ignored
           cargo test --workspace --release --locked
 
+      - name: Check the ledger tutorial and a guarded repair
+        run: |
+          manifest=examples/ledger/Cargo.toml
+          cargo fmt --all --manifest-path "$manifest" --check
+          cargo clippy --locked --all-features --all-targets --workspace --manifest-path "$manifest" -- -D warnings
+          cargo test --locked --all-features --workspace --manifest-path "$manifest"
+          cargo provably check --locked --workspace --manifest-path "$manifest" --coverage
+          python3 -I scripts/test-ledger.py
+
       - name: Install offline and verify an independent Rust consumer
         run: bash scripts/test-install.sh
 

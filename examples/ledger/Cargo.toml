@@ -1,0 +1,11 @@
+[workspace]
+members = ["account", "payments"]
+resolver = "3"
+
+[workspace.dependencies]
+provably = { path = "../.." }
+
+[workspace.metadata.provably]
+timeout-ms = 30000
+max-steps = 256
+jobs = 2
