@@ -22,7 +22,7 @@ use std::{
 
 type Result<T> = std::result::Result<T, String>;
 
-pub fn krate(tcx: TyCtxt<'_>) -> Result<Crate> {
+pub fn krate(tcx: TyCtxt<'_>, cargo: bool) -> Result<Crate> {
     if rustc_interface::util::rustc_version_str() != Some("1.99.0-nightly (d453bdd8f 2026-08-14)") {
         return Err("compiler adapter requires nightly-2026-08-15".into());
     }
@@ -55,6 +55,9 @@ pub fn krate(tcx: TyCtxt<'_>) -> Result<Crate> {
     let mut names = BTreeSet::new();
     for local in tcx.hir_crate_items(()).definitions() {
         let did = local.to_def_id();
+        if cargo {
+            cx.check_marker_origin(local)?;
+        }
         match tcx.def_kind(did) {
             DefKind::Fn | DefKind::AssocFn => {
                 let body = cx.body(local);
@@ -154,6 +157,37 @@ impl HirInfo {
 }
 
 impl<'tcx> Context<'tcx> {
+    // Cargo markers carry macro expansion provenance, even when the user
+    // renames the imported macro. Plain rustdoc metadata must never create
+    // a precondition that narrows the proof domain.
+    fn check_marker_origin(&self, local: LocalDefId) -> Result<()> {
+        let tcx = self.tcx;
+        for attr in tcx.hir_attrs(tcx.local_def_id_to_hir_id(local)) {
+            if let Some(doc) = attr.doc_str()
+                && let Some(text) = doc.as_str().strip_prefix("provably:")
+            {
+                let origin = attr.span().ctxt().outer_expn_data();
+                if let Some((kind, _)) = text.split_once('(')
+                    && let Some(id) = origin.macro_def_id
+                    && !id.is_local()
+                    && matches!(tcx.def_kind(id), DefKind::Macro(_))
+                    && tcx.crate_name(id.krate).as_str() == "provably_macros"
+                    && tcx
+                        .opt_item_name(id)
+                        .is_some_and(|name| name.as_str() == kind)
+                {
+                    continue;
+                }
+                let s = self.span(attr.span());
+                return Err(format!(
+                    "{}:{}:{}: unsupported reserved documentation prefix provably: (expected a Provably attribute)",
+                    s.file, s.line, s.column
+                ));
+            }
+        }
+        Ok(())
+    }
+
     fn name(&self, id: DefId) -> String {
         let path = with_no_trimmed_paths!(with_no_visible_paths!(self.tcx.def_path_str(id)));
         if id.is_local() {

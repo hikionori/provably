@@ -65,9 +65,13 @@ After compilation succeeds, the adapter creates a new file with the versioned
 error. It includes the crate root, target pointer width, definitions, control
 flow, locations and any per-function lowering errors. Locations use one-based
 lines and character columns with exclusive ends. The adapter uses expanded
-doc markers and the `invariant` derive helper. All such specifications are user
-input. Check them independently. Only trusted projects, macros, build scripts,
-Rust toolchains and locally installed adapters should be used.
+doc markers and the `invariant` derive helper. In Cargo mode, the compiler's
+expansion site must point to the corresponding external `provably_macros`
+definition. A rustdoc comment cannot introduce a precondition. Renamed
+imports work because the check uses the macro's definition name. Standalone
+mode uses the CLI's own marker preparation. A compiler definition name does
+not authenticate a dependency's contents. Review specifications and use
+trusted projects, macros, build scripts, toolchains and adapters.
 
 * Local calls require a function definition in this crate. The adapter obtains
   the compiler's resolved identity, uses untrimmed paths, rejects duplicate

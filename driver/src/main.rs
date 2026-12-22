@@ -23,8 +23,10 @@ use std::{
     process::{Command, ExitCode},
 };
 
-#[derive(Default)]
-struct Capture(Option<Result<mir_data::Crate, String>>);
+struct Capture {
+    cargo: bool,
+    result: Option<Result<mir_data::Crate, String>>,
+}
 
 impl Callbacks for Capture {
     fn after_expansion<'tcx>(&mut self, _: &Compiler, tcx: TyCtxt<'tcx>) -> Compilation {
@@ -35,7 +37,7 @@ impl Callbacks for Capture {
             let key = Symbol::intern("PROVABLY_OUTPUT");
             let mut deps = tcx.sess.env_depinfo.borrow_mut();
             if deps.iter().any(|(name, _)| *name == key) {
-                self.0 = Some(Err(
+                self.result = Some(Err(
                     "PROVABLY_OUTPUT is reserved for verifier captures".into()
                 ));
             }
@@ -45,7 +47,8 @@ impl Callbacks for Capture {
     }
 
     fn after_analysis<'tcx>(&mut self, _: &Compiler, tcx: TyCtxt<'tcx>) -> Compilation {
-        self.0.get_or_insert_with(|| extract::krate(tcx));
+        self.result
+            .get_or_insert_with(|| extract::krate(tcx, self.cargo));
         Compilation::Continue
     }
 }
@@ -123,9 +126,12 @@ fn run() -> Result<ExitCode, String> {
             .map_err(|e| e.to_string())?;
         return Ok(ExitCode::from(status.code().unwrap_or(1) as u8));
     };
-    let mut capture = Capture::default();
+    let mut capture = Capture {
+        cargo: Path::new(&output).is_dir(),
+        result: None,
+    };
     rustc_driver::run_compiler(&args, &mut capture);
-    let krate = capture.0.ok_or("compiler did not produce MIR")??;
+    let krate = capture.result.ok_or("compiler did not produce MIR")??;
     let json = serde_json::to_vec(&krate).map_err(|e| e.to_string())?;
     fs::File::create_new(&path)
         .and_then(|mut f| f.write_all(&json))
