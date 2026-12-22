@@ -127,8 +127,11 @@ fn optional(x: u16) -> u16 { x }
     }
 
     fn check(&self, args: &[&str], success: bool) -> Vec<Value> {
-        let out = self
-            .command()
+        Self::check_with(&mut self.command(), args, success)
+    }
+
+    fn check_with(cmd: &mut Command, args: &[&str], success: bool) -> Vec<Value> {
+        let out = cmd
             .args(["check", "--format", "json", "--backend", "z3"])
             .args(args)
             .output()
@@ -194,6 +197,42 @@ fn cache_rechecks_dependencies_and_tracks_mutated_modules() {
     ws.cache = ws.root.join("target/fake-home");
     assert!(ws.check(&[], true).iter().all(|r| r["cached"] == false));
     assert!(!ws.cache.join("provably-z3-v1").exists());
+}
+
+#[test]
+#[ignore = "requires the pinned driver and Z3"]
+fn non_incremental_binary_requires_its_checked_library() {
+    let ws = Workspace::new();
+    fs::write(
+        ws.root.join("ledger/src/main.rs"),
+        r#"fn main() { forward(0); }
+#[provably::ensures(result == x)]
+fn forward(x: u8) -> u8 { ledger::bank::leaf(x) }
+"#,
+    )
+    .unwrap();
+    // Exercise the CI compiler configuration even on incremental developer builds.
+    let check = |args: &[&str], success| {
+        Workspace::check_with(ws.command().env("CARGO_INCREMENTAL", "0"), args, success)
+    };
+    let select = ["--function", "forward"];
+    let rows = check(&select, true);
+    assert_eq!(rows.len(), 2, "{rows:?}");
+    let caller = report(&rows, "ledger::bin::ledger::forward");
+    assert_eq!(caller["status"], "Proven");
+    assert_eq!(caller["dependencies"][0], "ledger::lib::ledger::bank::leaf");
+    assert_eq!(report(&rows, "::leaf")["status"], "Proven");
+
+    let missing = check(&["--bin", "ledger", "--function", "forward"], false);
+    assert_eq!(report(&missing, "::forward")["status"], "Blocked");
+    fs::write(
+        ws.root.join("ledger/src/bank.rs"),
+        BANK.replace("{ x }", "{ 0 }"),
+    )
+    .unwrap();
+    let broken = check(&select, false);
+    assert_ne!(report(&broken, "::leaf")["status"], "Proven");
+    assert_eq!(report(&broken, "::forward")["status"], "Blocked");
 }
 
 #[test]

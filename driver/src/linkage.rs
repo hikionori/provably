@@ -7,7 +7,10 @@ use rustc_hir::{
 };
 use rustc_middle::ty::{self, TyCtxt};
 
-pub struct Capture(Linkage);
+pub struct Capture {
+    cargo: bool,
+    link: Linkage,
+}
 
 /// Structural values have identical meaning in every selected crate. Exclude
 /// named layouts and references inside values, including escaping borrows.
@@ -62,27 +65,32 @@ fn signature(tcx: TyCtxt<'_>, did: DefId) -> Option<Vec<Ty>> {
 impl Capture {
     pub fn new(tcx: TyCtxt<'_>, cargo: bool) -> Self {
         let mut link = Linkage::default();
-        if cargo {
+        // A non-incremental binary may have no HIR owner hashes. Asking
+        // rustc for its local crate hash in that case panics. Libraries
+        // that emit Rust metadata always have these hashes on this pin.
+        if cargo && tcx.needs_hir_hash() {
             link.svh = tcx.crate_hash(LOCAL_CRATE).to_hex();
         }
-        Self(link)
+        Self { cargo, link }
     }
 
     pub fn export(&mut self, tcx: TyCtxt<'_>, did: DefId, body: &Body) -> Result<(), String> {
-        if self.0.svh.is_empty()
+        if self.link.svh.is_empty()
             || !signature(tcx, did).is_some_and(|sig| body.locals.get(..=body.args) == Some(&sig))
         {
             return Ok(());
         }
         let hash = tcx.def_path_hash(did).0.to_hex();
-        if self.0.exports.insert(hash, body.name.clone()).is_some() {
+        if self.link.exports.insert(hash, body.name.clone()).is_some() {
             return Err("ambiguous exported definition hash".into());
         }
         Ok(())
     }
 
     pub fn callee(&mut self, tcx: TyCtxt<'_>, did: DefId, path: String) -> Result<String, String> {
-        if self.0.svh.is_empty() {
+        // A binary still imports the exact library selected by rustc,
+        // regardless of whether the binary itself has an export hash.
+        if !self.cargo {
             return Ok(path);
         }
         let Some(rmeta) = &tcx.used_crate_source(did.krate).rmeta else {
@@ -100,7 +108,7 @@ impl Capture {
             signature,
         };
         let entry = self
-            .0
+            .link
             .imports
             .entry(key.clone())
             .or_insert_with(|| info.clone());
@@ -111,6 +119,6 @@ impl Capture {
     }
 
     pub fn finish(self) -> Linkage {
-        self.0
+        self.link
     }
 }

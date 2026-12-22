@@ -72,10 +72,22 @@ separate consumer compilation from proof latency. The
 fixes and specific regression files. It was an internal engineering review.
 No independent external audit has taken place.
 
-The first hosted workflow was canceled by the repository owner during AnTT
-installation. Draft updates skip the job. The workflow is configured for a
-ready pull request or manual dispatch. No hosted run was restarted as part of
-this work.
+## Hosted verification
+
+The initial workflow was canceled during AnTT installation and draft updates
+skipped verification. Once PR #1 left draft, [the run at
+`1977efc`](https://github.com/hikionori/provably/actions/runs/51033104317/job/157561913428)
+passed installation and the proof smoke test. Two Cargo tests then failed
+while capturing the `math-cli` binary. Both failures reproduced locally with
+`CI=true` and separately with `CARGO_INCREMENTAL=0`.
+
+The adapter now checks whether rustc prepared local HIR hashes before asking
+for the crate hash. It records library imports independently. Both failing
+tests passed locally with incremental compilation on and off. The additional
+`non_incremental_binary_requires_its_checked_library` regression checks a
+successful call, an unselected library and a broken dependency. The counts
+above describe the earlier local matrix. See [PR checks](https://github.com/hikionori/provably/pull/1/checks)
+for the current hosted result.
 
 ## Baseline at 2ab8076
 
