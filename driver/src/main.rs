@@ -25,6 +25,7 @@ use std::{
 
 struct Capture {
     cargo: bool,
+    replay: Option<String>,
     result: Option<Result<mir_data::Crate, String>>,
 }
 
@@ -36,9 +37,12 @@ impl Callbacks for Capture {
         if let Ok(path) = env::var("PROVABLY_OUTPUT") {
             let key = Symbol::intern("PROVABLY_OUTPUT");
             let mut deps = tcx.sess.env_depinfo.borrow_mut();
-            if deps.iter().any(|(name, _)| *name == key) {
+            if deps
+                .iter()
+                .any(|(name, _)| *name == key || name.as_str() == "PROVABLY_REPLAY_FUNCTION")
+            {
                 self.result = Some(Err(
-                    "PROVABLY_OUTPUT is reserved for verifier captures".into()
+                    "PROVABLY_OUTPUT and PROVABLY_REPLAY_FUNCTION are reserved for verifier captures".into()
                 ));
             }
             deps.insert((key, Some(Symbol::intern(&path))));
@@ -47,10 +51,43 @@ impl Callbacks for Capture {
     }
 
     fn after_analysis<'tcx>(&mut self, _: &Compiler, tcx: TyCtxt<'tcx>) -> Compilation {
-        self.result
-            .get_or_insert_with(|| extract::krate(tcx, self.cargo));
+        self.result.get_or_insert_with(|| {
+            if let Some(requested) = &self.replay
+                && !public_host_function(tcx, requested)
+            {
+                return Err("Cargo replay requires a public, host-target free function".into());
+            }
+            extract::krate(tcx, self.cargo)
+        });
         Compilation::Continue
     }
+}
+
+// Replay only names a public function through its real module path. In
+// particular, reject associated items, private modules and reexport aliases.
+fn public_host_function(tcx: TyCtxt<'_>, requested: &str) -> bool {
+    use rustc_hir::def::DefKind;
+    use rustc_middle::ty::print::{with_no_trimmed_paths, with_no_visible_paths};
+    if tcx.sess.target != tcx.sess.host {
+        return false;
+    }
+    tcx.hir_crate_items(()).definitions().any(|local| {
+        let id = local.to_def_id();
+        if tcx.def_kind(id) != DefKind::Fn
+            || !tcx.visibility(id).is_public()
+            || with_no_trimmed_paths!(with_no_visible_paths!(tcx.def_path_str(id))) != requested
+        {
+            return false;
+        }
+        let mut parent = tcx.parent(id);
+        while !parent.is_crate_root() {
+            if tcx.def_kind(parent) != DefKind::Mod || !tcx.visibility(parent).is_public() {
+                return false;
+            }
+            parent = tcx.parent(parent);
+        }
+        true
+    })
 }
 
 fn target_output(output: &Path, args: &[String]) -> Result<Option<PathBuf>, String> {
@@ -87,9 +124,10 @@ fn target_output(output: &Path, args: &[String]) -> Result<Option<PathBuf>, Stri
             }
         }
     }
-    // A workspace member can also be built for the host as a proc macro
-    // or dependency of a build script. Only capture the check unit.
-    if linking {
+    // Normal verification only captures check units. A separate opt-in
+    // replay build captures a library being linked into its own rlib.
+    let replay = env::var_os("PROVABLY_REPLAY_FUNCTION").is_some();
+    if linking != replay || (replay && (!is_lib || is_bin)) {
         return Ok(None);
     }
     let name = if is_bin {
@@ -128,6 +166,7 @@ fn run() -> Result<ExitCode, String> {
     };
     let mut capture = Capture {
         cargo: Path::new(&output).is_dir(),
+        replay: env::var("PROVABLY_REPLAY_FUNCTION").ok(),
         result: None,
     };
     rustc_driver::run_compiler(&args, &mut capture);

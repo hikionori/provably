@@ -154,6 +154,10 @@ fn missing_or_ambiguous_requests_never_succeed() -> Result<()> {
             ..base.clone()
         },
         Options {
+            target: Some("x86_64-unknown-linux-gnu.json".into()),
+            ..base.clone()
+        },
+        Options {
             bin: Some("missing".into()),
             ..base.clone()
         },
@@ -208,10 +212,12 @@ fn invalid_or_zero_limits_are_diagnostics() {
 fn incomplete_builds_or_mismatched_evidence_are_rejected() -> Result<()> {
     assert!(artifacts(b"").is_err());
     assert!(artifacts(br#"{"reason":"build-finished","success":false}"#).is_err());
-    let (dir, opts) = workspace()?;
+    let (dir, mut opts) = workspace()?;
+    opts.target = Some("x86_64-unknown-linux-gnu".into());
     let p = discover(&opts)?;
     let target = &p.targets[0];
     let mut art = Artifact {
+        filenames: vec![],
         package_id: target.package_id.clone(),
         manifest_path: target.manifest.clone(),
         target: CargoTarget {
@@ -241,6 +247,8 @@ fn incomplete_builds_or_mismatched_evidence_are_rejected() -> Result<()> {
         name: "wrong_name".to_owned(),
         version: crate::mir_data::VERSION,
         pointer_width: 64,
+        target: "x86_64-unknown-linux-gnu".into(),
+        host_target: true,
         bodies: vec![],
         adts: vec![],
     };
@@ -250,6 +258,10 @@ fn incomplete_builds_or_mismatched_evidence_are_rejected() -> Result<()> {
     krate.source = target.manifest.display().to_string();
     fs::write(&captured, serde_json::to_vec(&krate)?)?;
     assert!(reject(&art).contains("root differs"));
+    krate.source = target.src.display().to_string();
+    krate.target = "i686-unknown-linux-gnu".to_owned();
+    fs::write(&captured, serde_json::to_vec(&krate)?)?;
+    assert!(reject(&art).contains("differs from requested --target"));
     Ok(())
 }
 

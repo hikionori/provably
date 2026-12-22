@@ -79,6 +79,7 @@ pub struct Target {
     pub features: Vec<String>,
     package_id: String,
     kinds: Vec<String>,
+    requested_target: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -153,8 +154,8 @@ pub fn workspace_root(options: &Options) -> Result<PathBuf> {
     Ok(metadata(options)?.workspace_root)
 }
 
-fn check(options: &Options) -> Command {
-    let mut cmd = cargo(options, "check");
+fn selected_command(options: &Options, action: &str) -> Command {
+    let mut cmd = cargo(options, action);
     if options.workspace {
         cmd.arg("--workspace");
     }
@@ -191,6 +192,21 @@ pub fn discover(options: &Options) -> Result<Project> {
         !options.lib || options.bin.is_none(),
         "choose either --lib or --bin"
     );
+    if let Some(target) = &options.target {
+        let targets = run(Command::new("rustup").args([
+            "run",
+            driver::TOOLCHAIN,
+            "rustc",
+            "--print",
+            "target-list",
+        ]))?;
+        ensure!(
+            std::str::from_utf8(&targets)?
+                .lines()
+                .any(|name| name == target),
+            "unsupported --target {target:?}. Select a built-in target of the pinned compiler"
+        );
+    }
     let meta = metadata(options)?;
     if let Some(name) = &options.package {
         ensure!(
@@ -199,7 +215,7 @@ pub fn discover(options: &Options) -> Result<Project> {
         );
     }
     let graph: Graph = serde_json::from_slice(&run(
-        check(options).args(["-Zunstable-options", "--unit-graph"])
+        selected_command(options, "check").args(["-Zunstable-options", "--unit-graph"])
     )?)
     .context("invalid Cargo unit graph")?;
     ensure!(graph.version == 1, "unsupported Cargo unit graph version");
@@ -263,6 +279,7 @@ pub fn discover(options: &Options) -> Result<Project> {
             features: unit.features.clone(),
             package_id: package.id.clone(),
             kinds: t.kind.clone(),
+            requested_target: options.target.clone(),
         });
     }
     targets.sort_by(|a, b| (&a.package, &a.kind, &a.name).cmp(&(&b.package, &b.kind, &b.name)));
@@ -283,7 +300,8 @@ pub fn discover(options: &Options) -> Result<Project> {
 }
 
 #[derive(Deserialize)]
-struct Artifact {
+pub(crate) struct Artifact {
+    pub(crate) filenames: Vec<PathBuf>,
     package_id: String,
     manifest_path: PathBuf,
     target: CargoTarget,
@@ -291,7 +309,7 @@ struct Artifact {
     fresh: bool,
 }
 
-fn artifacts(output: &[u8]) -> Result<Vec<Artifact>> {
+pub(crate) fn artifacts(output: &[u8]) -> Result<Vec<Artifact>> {
     let mut built = Vec::new();
     let mut finished = false;
     for line in output.split(|b| *b == b'\n').filter(|l| !l.is_empty()) {
@@ -308,15 +326,23 @@ fn artifacts(output: &[u8]) -> Result<Vec<Artifact>> {
 }
 
 impl Target {
-    fn capture(&self, output: &Path, built: &[Artifact]) -> Result<Crate> {
+    pub(crate) fn is_rlib(&self) -> bool {
+        self.kinds == ["lib"] || self.kinds == ["rlib"]
+    }
+
+    pub(crate) fn matches(&self, a: &Artifact) -> bool {
+        !a.fresh
+            && a.package_id == self.package_id
+            && a.manifest_path == self.manifest
+            && a.target.name == self.name
+            && a.target.kind == self.kinds
+            && a.target.src_path == self.src
+            && a.features == self.features
+    }
+
+    pub(crate) fn capture(&self, output: &Path, built: &[Artifact]) -> Result<Crate> {
         ensure!(
-            built.iter().any(|a| !a.fresh
-                && a.package_id == self.package_id
-                && a.manifest_path == self.manifest
-                && a.target.name == self.name
-                && a.target.kind == self.kinds
-                && a.target.src_path == self.src
-                && a.features == self.features),
+            built.iter().any(|a| self.matches(a)),
             "Cargo did not compile the selected target with its planned features"
         );
         let file = if self.kind == "bin" {
@@ -338,32 +364,38 @@ impl Target {
             "compiler capture root differs from Cargo source {}",
             self.src.display()
         );
+        if let Some(requested) = &self.requested_target {
+            ensure!(
+                requested == &krate.target,
+                "compiler target {} differs from requested --target {requested}",
+                krate.target
+            );
+        }
         Ok(krate)
     }
 }
 
-/// Captures appear in exactly the order of `project.targets`. No program is
-/// returned if even one requested target lacks matching compilation evidence.
-pub fn compile(options: &Options, project: &Project) -> Result<Vec<Crate>> {
-    let temp = tempfile::tempdir()?;
-    let output = temp.path().canonicalize()?;
-    let mut cmd = check(options);
+pub(crate) fn capture_command(
+    options: &Options,
+    targets: &[Target],
+    output: &Path,
+    replay: Option<&str>,
+) -> Result<Command> {
+    let mut cmd = selected_command(options, if replay.is_some() { "build" } else { "check" });
     cmd.args([
         "--message-format=json-render-diagnostics",
         "-Zprofile-rustflags",
         "-Zchecksum-freshness",
     ]);
-    driver::configure(&mut cmd, &output)?;
+    driver::configure(&mut cmd, output)?;
+    if let Some(name) = replay {
+        cmd.env("PROVABLY_REPLAY_FUNCTION", name);
+    }
     // The wrapper records PROVABLY_OUTPUT as a rustc environment dependency.
     // Each temporary output path forces fresh captures, without changing cfg
     // or accumulating a new Cargo artifact name for every verification run.
     let flags = serde_json::json!(["-Coverflow-checks=yes", "-Zmir-opt-level=0"]);
-    for pkg in project
-        .targets
-        .iter()
-        .map(|t| &t.package)
-        .collect::<BTreeSet<_>>()
-    {
+    for pkg in targets.iter().map(|t| &t.package).collect::<BTreeSet<_>>() {
         fs::create_dir(output.join(pkg))?;
         let key = format!("profile.dev.package.{}", serde_json::to_string(pkg)?);
         cmd.arg("--config")
@@ -371,6 +403,15 @@ pub fn compile(options: &Options, project: &Project) -> Result<Vec<Crate>> {
             .arg("--config")
             .arg(format!("{key}.rustflags={flags}"));
     }
+    Ok(cmd)
+}
+
+/// Captures appear in exactly the order of `project.targets`. No program is
+/// returned if even one requested target lacks matching compilation evidence.
+pub fn compile(options: &Options, project: &Project) -> Result<Vec<Crate>> {
+    let temp = tempfile::tempdir()?;
+    let output = temp.path().canonicalize()?;
+    let mut cmd = capture_command(options, &project.targets, &output, None)?;
     let built = artifacts(&run(&mut cmd)?)?;
     project
         .targets
