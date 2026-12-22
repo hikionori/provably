@@ -15,6 +15,7 @@ CLIENT = TOOLS.parent
 TARGET = CLIENT.parent / "target"
 VSCE = TOOLS / "node_modules/.bin/vsce"
 ESBUILD = TOOLS / "node_modules/.bin/esbuild"
+BRIDGE = ("__main__.py", "lsp.py", "mcp.py", "regressions.py", "transport.py", "verification.py")
 
 
 def notices(directory: Path):
@@ -45,8 +46,8 @@ def build(directory: Path, archive: Path):
     shutil.copyfile(CLIENT.parent / "LICENSE", directory / "LICENSE")
     shutil.copyfile(TOOLS / ".vscodeignore", directory / ".vscodeignore")
     (directory / "bridge").mkdir()
-    for file in (CLIENT / "bridge").glob("*.py"):
-        shutil.copyfile(file, directory / "bridge" / file.name)
+    for filename in BRIDGE:
+        shutil.copyfile(CLIENT / "bridge" / filename, directory / "bridge" / filename)
 
     # Never package a checkout's mutable node_modules or local Python caches.
     subprocess.run(
@@ -77,26 +78,19 @@ def build(directory: Path, archive: Path):
         check=True,
     )
     with zipfile.ZipFile(archive) as package:
-        names = set(package.namelist())
-        required = {
+        entries = package.namelist()
+        expected = {
+            "[Content_Types].xml",
             "extension.vsixmanifest",
             "extension/extension.js",
             "extension/package.json",
-            "extension/bridge/__main__.py",
-            "extension/bridge/lsp.py",
+            "extension/readme.md",
             "extension/THIRD_PARTY_NOTICES.txt",
             "extension/LICENSE.txt",
+            *(f"extension/bridge/{file}" for file in BRIDGE),
         }
-        if required - names or package.testzip():
-            raise SystemExit(f"Invalid extension archive. Missing entries {required - names}")
-        excluded = (
-            "extension/tests/",
-            "extension/packaging/",
-            "extension/node_modules/",
-            "extension/entry.js",
-        )
-        if any(name.startswith(excluded) or name.endswith(".pyc") for name in names):
-            raise SystemExit("Unexpected build-only files in extension")
+        if sorted(entries) != sorted(expected) or package.testzip():
+            raise SystemExit(f"Unexpected or corrupt extension archive {entries}")
 
 
 def main():

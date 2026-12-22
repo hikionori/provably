@@ -39,6 +39,8 @@ exports.run = async () => {
     assert.equal(document.languageId, "rust");
     void vscode.commands.executeCommand("provably.check");
     await expectDiagnostics(uri, "PV0001", 2);
+    const failures = vscode.languages.getDiagnostics(uri).filter(d => d.source === "Provably");
+    assert(failures.some(d => d.message.includes("Unique contract result for this input (Z3)")));
 
     const edit = new vscode.WorkspaceEdit();
     const range = new vscode.Range(document.positionAt(0), document.positionAt(document.getText().length));
