@@ -5,6 +5,39 @@ needed before proposing an independently reviewed v1.0. It does not authorize
 a merge, publication or release. See the [handoff](IMPLEMENTATION_STATUS.md)
 for test counts and the [roadmap](ROADMAP.md) for each engineering gate.
 
+## Recommendation for the stabilization candidate
+
+| Audience | Decision | Reason |
+| --- | --- | --- |
+| Experimental, opt-in use on trusted projects | **CONDITIONAL GO** | Small, annotated helpers have reproducible proofs and checked failures. Require all experimental gates below before distribution. |
+| Beta for routine project use | **NO-GO** | Only 17 of 154 inspected source functions reached functional proofs with annotations alone. Tool installation, translation coverage, migration and diagnostic precision need broader evaluation. |
+| Stable or safety-critical reliance | **NO-GO** | The compiler translation and completeness of generated conditions still have no independent correctness argument. The kernel, native arithmetic, assumptions, dependencies and platform boundary require further review. |
+
+### Experimental gates
+
+1. Check a passing [hosted workflow](https://github.com/hikionori/provably/pull/1/checks)
+   for the **exact** candidate. Require review of the changes since the
+   [measured build](SOUNDNESS_AUDIT.md#stabilization-rerun), including
+   the installer isolation fix and validation code. Do not carry a green
+   check forward to another commit.
+2. Have a reviewer outside the implementation team inspect the pinned
+   sources, redistribution terms, installer, overflow settings, dependency
+   provenance and the scope of the public claims. Protect the verifier,
+   workflow and approved contract baseline independently of proposed edits.
+3. Reproduce setup on a clean supported host without local dependency
+   caches. Confirm the [quickstart](../QUICKSTART.md) both proves the
+   intended contract and rejects its mutation. Test rollback of any bundle
+   proposed for distribution.
+4. Scope the experiment to [supported Rust](SUPPORTED_RUST.md) in trusted
+   builds. Display the actual mode and proof provenance. Require manual
+   review of coverage, preconditions and unproved dependencies. Treat
+   every unexplained changed verdict, missing goal or newly accepted
+   negative control as a blocker.
+
+The [audit](SOUNDNESS_AUDIT.md), [real project results](REAL_WORLD_EVALUATION.md)
+and [benchmarks](BENCHMARKS.md) support this limited recommendation.
+The repository owner retains the merge and publication decisions.
+
 ## Evidence on this branch
 
 - [x] Record [semantics](VERIFICATION_MODEL.md), [trusted components](TRUST_MODEL.md)

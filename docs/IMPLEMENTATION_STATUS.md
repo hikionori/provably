@@ -48,6 +48,47 @@ could disable checker overflow checks. The clean build passed all 24
 assurance checks and independently reproduced three proof exports,
 including checks against altered Rust bodies.
 
+### Clean candidate checks
+
+The measured implementation is
+[`4b960781e39bdceab087afae6de1365b1ca6f171`](https://github.com/hikionori/provably/commit/4b960781e39bdceab087afae6de1365b1ca6f171).
+The release build used a clean worktree, a preinstalled pinned Rust
+toolchain and cached source dependencies. Bootstrap rebuilt the local
+tools in 624.5 s. The workspace release build took another 77.8 s and
+`doctor` took 0.73 s. The largest reported bootstrap process peaked at
+5,464,464 KiB. These times exclude downloads.
+
+| Local check | Observation |
+| --- | --- |
+| Workspace and separate driver | Formatting, strict Clippy, private-item docs with warnings denied and locked builds passed. Tests including ignored cases passed in debug and release, 271 workspace tests and 24 driver tests per profile. |
+| [Primary audit rerun](SOUNDNESS_AUDIT.md#stabilization-rerun) | 8,096 verdicts on the original bodies, with 4,048 confirmed replays and zero Unknown or InternalError verdicts on the generated cohort. All 1,457 entries in the local evidence manifest passed SHA-256 verification. |
+| [Supplementary checks](SOUNDNESS_AUDIT.md#supplementary-cases-and-reductions) | All 13 studies and the blind replication passed. AnTT closed 25 true controls. Nine prior internal errors now yield four compiled disproofs and five unconfirmed candidates. |
+| [Translation](../validation/correspondence/README.md) and [proof review](../validation/review/proofs/README.md) | Both trace matrices reproduced. The separate 58-case expression review replayed 28 wrong programs on each engine. Six partial specifications stayed open and one extra true AnTT case remained open. |
+| Examples and tutorial | Each backend checked 35 demonstration files and 988 obligations. Each proved 221 functions and confirmed two failures. The two-package ledger passed its coverage, repair, proof recheck and target mismatch tests. |
+| Editor and agents | 49 Python bridge tests, three JSON schema tests, five extension tests and one LSP test passed. Repeated VSIX builds matched. The first headless smoke was blocked by the sandbox. A local isolated VS Code 1.151.1 run then passed the CLI and save checks. |
+| [Project study](REAL_WORLD_EVALUATION.md) | Seven upstream projects, 154 definitions, 49 reaching the IR, 17 functional proofs using attributes without body edits. The optimized object comparison covered all 33 targeted functions with unused code retained. |
+| [Performance](BENCHMARKS.md) | The mode study checked 369 invocations including 324 timed commands. The export study checked three proof sources over six measured rounds. The five recorded executable digests agree across studies. |
+
+### Installer follow-up
+
+An upgrade from a real `32f3698` bundle exposed a difference between
+two builds of the same sources. Cargo inherited the consumer's
+`CARGO_BUILD_BUILD_DIR` during the damaged-tool test. The second build
+installed a distinct bundle, bypassing the test's planned collision
+with a non-executable adapter. The selected bundle itself contained a
+working adapter. The installer now clears both consumer output variables.
+The [compiler probe](../validation/install/compiler.sh) verifies isolation
+and overflow checks. The [upgrade test](../validation/install/upgrade.sh)
+retains the damaged-tool control. Run `bash scripts/test-install.sh
+--previous-bundle /absolute/path/to/previous/bundle` with a trusted prior
+installation. Review the [PR log](https://github.com/hikionori/provably/pull/1)
+for the upgrade and hosted check status on the proposed revision.
+
+See [mode and phase measurements](BENCHMARKS.md), the
+[current release gates](RELEASE_READINESS.md) and the
+[reproduction commands](VALIDATION.md). Historical measurements below
+remain attached to their own source revisions.
+
 ## Milestone matrix
 
 | Gate | State | Implemented and exercised | Open work or restriction |
