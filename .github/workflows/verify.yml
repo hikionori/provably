@@ -82,6 +82,8 @@ jobs:
           cargo fmt --manifest-path driver/Cargo.toml --check
           cargo clippy --workspace --all-targets --locked -- -D warnings
           cargo clippy --manifest-path driver/Cargo.toml --all-targets --locked -- -D warnings
+          RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps --locked --document-private-items
+          RUSTDOCFLAGS="-D warnings" cargo doc --manifest-path driver/Cargo.toml --no-deps --locked --document-private-items
           cargo test --manifest-path driver/Cargo.toml --locked -- --include-ignored
           cargo test --workspace --locked -- --include-ignored
           cargo test --workspace --release --locked
@@ -96,7 +98,7 @@ jobs:
           cargo clippy --locked --all-features --all-targets --workspace --manifest-path "$manifest" -- -D warnings
           cargo test --locked --all-features --workspace --manifest-path "$manifest"
           cargo provably check --locked --workspace --manifest-path "$manifest" --coverage
-          python3 -I scripts/test-ledger.py
+          python3 -I scripts/test-ledger.py --with-evidence
 
       - name: Install offline and verify an independent Rust consumer
         run: bash scripts/test-install.sh

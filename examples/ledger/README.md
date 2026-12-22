@@ -75,3 +75,6 @@ The fresh 32-bit proof succeeds. The last command must exit 2 with a
 binding mismatch. An accepted proof from the original 64-bit compilation
 cannot stand in for a new check, even though this function uses fixed-width
 amounts and both fresh checks succeed.
+
+With the i686 standard library available, `python3 -I scripts/test-ledger.py --with-evidence`
+checks the complete repair and target-binding sequence in a disposable workspace.
