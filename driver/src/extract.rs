@@ -5,6 +5,7 @@ use rustc_ast::{
     tokenstream::{TokenStream, TokenTree},
 };
 mod instances;
+mod products;
 use crate::{mir_data::*, model, range};
 use rustc_hir::{
     AttrArgs, Attribute, BlockCheckMode, PatKind,
@@ -81,6 +82,7 @@ pub fn krate(tcx: TyCtxt<'_>, cargo: bool) -> Result<Crate> {
     };
     let mut bodies = Vec::new();
     let mut templates = Vec::new();
+    let mut products = Vec::new();
     for local in tcx.hir_crate_items(()).definitions() {
         let did = local.to_def_id();
         if cargo {
@@ -105,12 +107,15 @@ pub fn krate(tcx: TyCtxt<'_>, cargo: bool) -> Result<Crate> {
                         cx.name(did)
                     ));
                 }
-                let supported = !tcx.generics_of(did).requires_monomorphization(tcx)
-                    && matches!(
-                        cx.ty(tcx.type_of(did).instantiate_identity().skip_norm_wip()),
-                        Ty::Adt(_)
-                    );
-                if !supported && cx.marked(did) {
+                if tcx.generics_of(did).requires_monomorphization(tcx) {
+                    if cx.marked(did) {
+                        products.push(did);
+                    }
+                } else if !matches!(
+                    cx.ty(tcx.type_of(did).instantiate_identity().skip_norm_wip()),
+                    Ty::Adt(_)
+                ) && cx.marked(did)
+                {
                     return Err(format!("contract on unsupported type {}", cx.name(did)));
                 }
                 for variant in tcx.adt_def(did).variants().iter() {
@@ -128,6 +133,7 @@ pub fn krate(tcx: TyCtxt<'_>, cargo: bool) -> Result<Crate> {
         }
     }
     cx.finish_instances(templates, &mut bodies)?;
+    cx.check_products(&products, &bodies)?;
     Ok(Crate {
         version: VERSION,
         source,
@@ -457,7 +463,18 @@ impl<'tcx> Context<'tcx> {
                     let fields = v
                         .fields
                         .iter()
-                        .map(|f| (f.name.to_string(), self.ty(f.ty(tcx, args).skip_norm_wip())))
+                        .map(|f| {
+                            let ty = tcx
+                                .try_normalize_erasing_regions(
+                                    ty::TypingEnv::fully_monomorphized(),
+                                    f.ty(tcx, args),
+                                )
+                                .map(|t| self.ty(t))
+                                .unwrap_or_else(|_| {
+                                    Ty::Unsupported("unresolved field type".into())
+                                });
+                            (f.name.to_string(), ty)
+                        })
                         .collect();
                     variants.push(Variant {
                         name: v.name.to_string(),
@@ -733,10 +750,17 @@ impl<'tcx> Context<'tcx> {
             TerminatorKind::Drop {
                 place: p, target, ..
             } => {
-                // Generic MIR retains drop glue for T even when the resolved
-                // instance is a scalar. Destroying such a scalar is a no-op.
+                // Drop glue surviving specialization is a no-op for a
+                // direct place of structural data with no destruction.
                 let ty = p.ty(&mir.local_decls, self.tcx).ty;
-                if specialized && p.projection.is_empty() && (ty.is_integral() || ty.is_bool()) {
+                let lowered = self.ty(ty);
+                if specialized
+                    && p.projection.iter().all(|p| {
+                        matches!(p, ProjectionElem::Field(..) | ProjectionElem::Downcast(..))
+                    })
+                    && !ty.needs_drop(self.tcx, ty::TypingEnv::fully_monomorphized())
+                    && self.structural(&lowered)
+                {
                     Term::Goto(target.as_usize())
                 } else {
                     Term::Drop(place(*p)?, target.as_usize())

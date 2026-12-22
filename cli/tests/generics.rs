@@ -219,3 +219,180 @@ fn inherited_purity_and_nested_instance_failures_propagate_only_along_real_edges
         assert_eq!(row(&report, name)["status"], "Proven", "{name}");
     }
 }
+
+#[path = "../../samples/intervals.rs"]
+mod intervals;
+
+#[test]
+fn generic_intervals_preserve_endpoints_in_compiled_rust() {
+    for low in u8::MIN..=u8::MAX {
+        for high in low..=u8::MAX {
+            let interval = intervals::checked(intervals::Interval::ordered(low, high));
+            assert_eq!((interval.lower(), interval.upper()), (low, high));
+            assert_eq!(intervals::start(low, high), low);
+        }
+        for active in [false, true] {
+            assert_eq!(intervals::measured(low, active), u8::from(active));
+        }
+    }
+    assert_eq!(intervals::warmest(i16::MIN, i16::MAX), i16::MAX);
+}
+
+#[test]
+#[ignore = "requires the compiler adapter, AnTT and Z3"]
+fn verified_specializations_preserve_product_invariants_and_match_signed_tags() {
+    let source = include_str!("../../samples/intervals.rs");
+    for backend in ["antt", "z3"] {
+        let report = verify(source, backend, true);
+        for name in [
+            "Interval::<u8>::ordered",
+            "Interval::<i16>::ordered",
+            "Interval::<u8>::lower",
+            "Interval::<i16>::upper",
+            "forward::<Interval<u8>>",
+            "score::<u8>",
+        ] {
+            assert_eq!(row(&report, name)["status"], "Proven", "{name}");
+        }
+    }
+    let broken = source.replace("Self { low, high }", "Self { low: high, high: low }");
+    let report = verify(&broken, "z3", false);
+    for name in ["Interval::<u8>::ordered", "Interval::<i16>::ordered"] {
+        let r = row(&report, name);
+        assert_eq!(r["status"], "Unknown");
+        assert!(
+            r["message"].as_str().unwrap().contains("invariant result"),
+            "{r}"
+        );
+    }
+    for name in ["start", "warmest"] {
+        assert_eq!(row(&report, name)["status"], "Blocked");
+    }
+    let swapped = source.replace("Reading::Absent => 0", "Reading::Absent => 1");
+    let report = verify(&swapped, "z3", false);
+    assert_eq!(row(&report, "score::<u8>")["status"], "Unknown");
+    assert_eq!(row(&report, "measured")["status"], "Blocked");
+}
+
+#[test]
+#[ignore = "requires the compiler adapter and Z3"]
+fn standard_generic_arguments_and_nested_invariants_are_checked() {
+    let report = verify(
+        r#"
+        #[ensures(result.is_some()==x.is_some())] #[ensures(result.unwrap_or(0)==x.unwrap_or(0))]
+        fn optional<T>(x:T)->T{x}
+        #[ensures(result.is_some()==x.is_some())]
+        fn relay_opt(x:Option<u8>)->Option<u8>{optional(x)}
+        #[ensures(result.is_ok()==x.is_ok())] #[ensures(result.unwrap_or(0)==x.unwrap_or(0))]
+        fn fallible<T>(x:T)->T{x}
+        #[ensures(result.is_ok()==x.is_ok())]
+        fn relay_res(x:Result<u8,bool>)->Result<u8,bool>{fallible(x)}
+        #[derive(Verify)] #[invariant(self.used<=self.cap)]
+        struct Segment<T>{used:T,cap:T}
+        #[requires(used<=cap)] #[ensures(result.is_some())]
+        fn wrap<T>(used:T,cap:T)->Option<Segment<T>>{Some(Segment{used,cap})}
+        #[requires(used<=cap)] #[ensures(result.is_some())]
+        fn make(used:u8,cap:u8)->Option<Segment<u8>>{wrap(used,cap)}
+    "#,
+        "z3",
+        true,
+    );
+    for name in [
+        "optional::<core::option::Option<u8>>",
+        "fallible::<core::result::Result<u8, bool>>",
+        "wrap::<u8>",
+    ] {
+        assert_eq!(row(&report, name)["status"], "Proven", "{name}");
+    }
+    assert!(
+        !row(&report, "wrap::<u8>")["specification"]["invariants"]
+            .as_array()
+            .unwrap()
+            .is_empty()
+    );
+}
+
+#[test]
+#[ignore = "requires the compiler adapter and Z3"]
+fn stronger_postconditions_apply_only_to_the_specific_verified_implementation() {
+    let report = verify(
+        r#"
+        trait Rule {#[requires(x<255)] #[ensures(result>x)] fn f(x:u8)->u8;}
+        struct Exact;
+        struct Weak;
+        struct Broken;
+        impl Rule for Exact {#[requires(x<=254)] #[ensures(result==x+1)] fn f(x:u8)->u8{x+1}}
+        impl Rule for Weak {fn f(x:u8)->u8{x+1}}
+        impl Rule for Broken {#[ensures(result>=x)] fn f(x:u8)->u8{x}}
+        #[requires(x<255)] #[ensures(result==x+1)] fn exact(x:u8)->u8{Exact::f(x)}
+        #[requires(x<255)] #[ensures(result==x+1)] fn weak(x:u8)->u8{Weak::f(x)}
+        #[requires(x<255)] #[ensures(result>=x)] fn bad(x:u8)->u8{Broken::f(x)}
+    "#,
+        "z3",
+        false,
+    );
+    for name in ["exact", "<Exact as Rule>::f", "<Weak as Rule>::f"] {
+        assert_eq!(row(&report, name)["status"], "Proven", "{name}");
+    }
+    assert_eq!(row(&report, "weak")["status"], "Unknown");
+    assert_eq!(row(&report, "<Broken as Rule>::f")["status"], "Unknown");
+    assert_eq!(row(&report, "bad")["status"], "Blocked");
+}
+
+#[test]
+#[ignore = "requires the compiler adapter, Cargo and Z3"]
+fn cargo_cannot_hide_a_failing_instance_in_an_unannotated_closure() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .unwrap();
+    let temp = tempfile::tempdir().unwrap();
+    let manifest = temp.path().join("Cargo.toml");
+    fs::write(
+        &manifest,
+        format!(
+            r#"
+        [package]
+        name = "observed"
+        version = "0.1.0"
+        edition = "2024"
+        [workspace]
+        [dependencies]
+        provably = {{ path = {} }}
+    "#,
+            serde_json::to_string(root).unwrap()
+        ),
+    )
+    .unwrap();
+    fs::create_dir(temp.path().join("src")).unwrap();
+    fs::write(
+        temp.path().join("src/lib.rs"),
+        r#"
+        use provably::prelude::*;
+        #[ensures(result < 255)] pub fn id<T>(x:T)->T{x}
+        pub fn direct(x:i8)->i8{id(x)}
+        pub fn hidden(x:u8)->u8{(|| id(x))()}
+    "#,
+    )
+    .unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_cargo-provably"))
+        .args([
+            "check",
+            "--backend",
+            "z3",
+            "--no-cache",
+            "--format",
+            "json",
+            "--manifest-path",
+        ])
+        .arg(manifest)
+        .env("CARGO_NET_OFFLINE", "true")
+        .output()
+        .unwrap();
+    assert!(!out.status.success());
+    let report: Value = serde_json::from_slice(&out.stdout).unwrap();
+    let good = row(&report, "observed::lib::observed::id::<i8>");
+    let bad = row(&report, "observed::lib::observed::id::<u8>");
+    assert_eq!(good["status"], "Proven");
+    assert_eq!(bad["status"], "Unknown");
+    assert_eq!(bad["counterexample"]["x"], "255");
+}

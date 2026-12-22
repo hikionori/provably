@@ -168,10 +168,13 @@ contracts are further limited by the executor.
 
 [The generic example](../samples/generics.rs) calls `larger` with `u8` and
 `i16`, `first` with the array length 4, and a generic `advance` function
-with a trait bound and associated type. Check it with
+with a trait bound and associated type. [The interval example](../samples/intervals.rs)
+checks two concrete layouts of a generic struct, including the invariant on its
+endpoints, and a generic enum with signed discriminants. Check both with
 
 ```sh
 cargo run --locked -p cargo-provably -- check samples/generics.rs
+cargo run --locked -p cargo-provably -- check samples/intervals.rs
 cargo test --locked -p cargo-provably --test generics -- --include-ignored
 ```
 
@@ -184,13 +187,18 @@ all types implementing `Ord`, or for consumers outside this compilation.
 
 1. Collect local functions and trait declarations from the active HIR.
    Start with ordinary bodies, including uncalled concrete trait overrides.
-2. Collect direct local calls in their monomorphic MIR. Use rustc's
+2. Collect direct local calls in their monomorphic MIR. Also inspect concrete
+   function references in the compiler's type-checking tables, including
+   references inside closures and callers outside the supported subset.
+   Discovering a function through a pointer does not verify the indirect call.
+   Use rustc's
    [instance resolution](https://github.com/rust-lang/rust/blob/d453bdd8f092d099bc336f0bda4163f809ad18e0/compiler/rustc_middle/src/ty/instance.rs)
    to resolve the exact method definition or generic function and arguments.
    For a trait call the resolved implementation must refer back to the selected
    declaration. Reject compiler shims, virtual dispatch and trait defaults.
-3. Queue each accepted instance once. Require primitive integer or boolean
-   type parameters and concrete `usize` const parameters. Record each const
+3. Queue each accepted instance once. Accept integers, booleans, unit and
+   bounded combinations of them in tuples, arrays, local structs and enums,
+   `Option` and `Result`. Require concrete `usize` const parameters. Record each const
    as a ghost bound to its known mathematical value. The ordinary ghost
    checks reject competing names. Erase lifetime arguments as rustc does in
    code generation. Instantiate and normalize MIR, including associated types,
@@ -198,9 +206,18 @@ all types implementing `Ord`, or for consumers outside this compilation.
 4. Check the concrete bodies independently. Emit an unsupported entry for an
    annotated template with no observed instance, unsupported arguments, or
    instances exceeding the limit of 256 per compilation. Conflicting function
-   identities are an error. The set of calls observed in the supported MIR can
-   be smaller than the set of types used in source code, for example in
-   closures, unselected features or unsupported functions.
+   identities are an error. No report covers unknown type arguments in
+   generic code without concrete uses, unselected features or other crates.
+
+Each concrete type has its own field layout, discriminant representation and
+invariant. Rustc normalizes associated field types under the concrete
+substitution. A generic invariant requires a concrete occurrence at an
+annotated function boundary, possibly inside another product or an active
+enum variant. There it follows the ordinary entry and exit invariant rules.
+Dropping a generic argument with a user destructor, modeling nested reference
+fields, or importing a mutable owner's layout through a generic parameter
+remains unsupported. Invariants refer to `self` and its fields. Const parameter
+names are visible in function contracts only.
 
 ### Inherited obligations
 
@@ -235,9 +252,9 @@ goals for addition, subtraction, multiplication, division and remainder.
 The comparison model supports integer equality and ordering plus boolean
 equality. User-defined overloads cannot receive these models.
 
-Generic MIR may retain a drop of an unprojected scalar after specialization.
-Such drops have no effect. Cleanup-only resume blocks are treated as
-unreachable obligations only in specialized bodies whose locals require no
-destructors. The normal call or assertion preceding unwinding must still be
-proved safe. This does not model panic recovery, destructors or arbitrary
-unwinding.
+Generic MIR may retain a drop after specialization. For a local place or
+direct field of structural data the adapter can remove the drop only if rustc
+reports that no destruction is required. A cleanup-only resume becomes an
+unreachable obligation under the separate drop restrictions. The normal
+call or assertion preceding unwinding must still be proved safe. This does
+not model panic recovery, user destructors or arbitrary unwinding.

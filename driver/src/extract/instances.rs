@@ -1,8 +1,8 @@
 //! Resolve direct local method calls and produce one body per concrete
 //! specialization. No implementation is selected by a source-level name.
 use super::*;
-use rustc_middle::ty::{GenericArgsRef, Instance, InstanceKind, TypingEnv};
-use std::collections::VecDeque;
+use rustc_middle::ty::{GenericArgsRef, Instance, InstanceKind, TypeVisitableExt, TypingEnv};
+use std::collections::{HashMap, VecDeque};
 
 const MAX_INSTANCES: usize = 256;
 
@@ -11,8 +11,16 @@ pub(super) struct Instances<'tcx> {
     queue: VecDeque<(String, Instance<'tcx>)>,
     labels: BTreeMap<String, Instance<'tcx>>,
     realized: HashSet<DefId>,
-    failed: HashSet<DefId>,
+    failed: HashMap<DefId, String>,
     implemented: HashSet<DefId>,
+}
+
+impl Instances<'_> {
+    fn fail(&mut self, id: DefId, reason: impl Into<String>) -> String {
+        let reason = reason.into();
+        self.failed.entry(id).or_insert_with(|| reason.clone());
+        reason
+    }
 }
 
 fn concrete<'tcx>(
@@ -36,10 +44,9 @@ fn arguments<'tcx>(tcx: TyCtxt<'tcx>, inst: Instance<'tcx>) -> Result<(String, V
     let mut ghosts = Vec::new();
     for (i, arg) in inst.args.iter().enumerate() {
         if let Some(t) = arg.as_type() {
-            if !(t.is_integral() || t.is_bool()) {
-                return Err(format!("unsupported generic type argument {t}"));
-            }
-            label.push(t.to_string());
+            label.push(with_no_trimmed_paths!(with_no_visible_paths!(
+                t.to_string()
+            )));
         } else if let Some(c) = arg.as_const() {
             let n = c
                 .try_to_target_usize(tcx)
@@ -71,8 +78,16 @@ impl<'tcx> Context<'tcx> {
         templates: Vec<LocalDefId>,
         bodies: &mut Vec<Body>,
     ) -> Result<()> {
+        if !templates.is_empty() {
+            for id in self.tcx.hir_body_owners() {
+                if self.tcx.typeck_root_def_id_local(id) == id && self.tcx.has_typeck_results(id) {
+                    self.references(id, None);
+                }
+            }
+        }
         while let Some((name, instance)) = self.instances.queue.pop_front() {
             let local = instance.def_id().expect_local();
+            self.references(local, Some(instance));
             bodies.push(self.body(local, Some((name, instance))));
         }
         for local in templates {
@@ -86,17 +101,12 @@ impl<'tcx> Context<'tcx> {
             } else {
                 self.instances.realized.contains(&did)
             };
-            if !covered || self.instances.failed.contains(&did) {
+            if !covered || self.instances.failed.contains_key(&did) {
                 let mut body = self.body(local, None);
-                if declared && self.tcx.hir_node_by_def_id(local).body_id().is_none() {
-                    body.error = Some(
-                        if self.instances.failed.contains(&did) {
-                            "unsupported dynamic or unresolved dispatch of this trait declaration"
-                        } else {
-                            "no local implementation of this trait declaration"
-                        }
-                        .into(),
-                    );
+                if let Some(reason) = self.instances.failed.get(&did) {
+                    body.error = Some(format!("unsupported specialization: {reason}"));
+                } else if declared && self.tcx.hir_node_by_def_id(local).body_id().is_none() {
+                    body.error = Some("no local implementation of this trait declaration".into());
                 }
                 bodies.push(body);
             }
@@ -108,6 +118,65 @@ impl<'tcx> Context<'tcx> {
             }
         }
         Ok(())
+    }
+
+    /// Include concrete function references from typed HIR. This supplements
+    /// MIR discovery when an unverified caller is rejected before lowering,
+    /// takes a function pointer, or uses the callee inside a closure. The
+    /// caller itself gains no proof from discovering that reference.
+    fn references(&mut self, id: LocalDefId, parent: Option<Instance<'tcx>>) {
+        let tcx = self.tcx;
+        let table = tcx.typeck(id);
+        let mut record = |did: DefId, args: GenericArgsRef<'tcx>| {
+            if !did.is_local()
+                || !self.functions.contains(&did)
+                || !(tcx.generics_of(did).requires_monomorphization(tcx)
+                    || tcx.trait_of_assoc(did).is_some())
+                || (parent.is_none() && args.has_non_region_param())
+            {
+                return;
+            }
+            if args.len() != tcx.generics_of(did).count()
+                || args.has_escaping_bound_vars()
+                || args.has_infer()
+                || args.has_placeholders()
+            {
+                self.instances.fail(did, "unresolved type arguments");
+                return;
+            }
+            let bound = ty::EarlyBinder::bind(tcx, args);
+            let env = TypingEnv::fully_monomorphized();
+            let normalized = match parent {
+                Some(inst) => {
+                    inst.try_instantiate_mir_and_normalize_erasing_regions(tcx, env, bound)
+                }
+                None => tcx.try_normalize_erasing_regions(env, bound.instantiate_identity()),
+            };
+            if let Ok(concrete) = normalized
+                && !concrete.has_non_region_param()
+            {
+                let _ = self.callee(did, concrete);
+            } else {
+                self.instances.fail(did, "unresolved type arguments");
+            }
+        };
+        for (_, t) in table.node_types().items_in_stable_order() {
+            if let ty::FnDef(did, binder) = *t.kind()
+                && let Some(args) = binder.no_bound_vars()
+            {
+                record(did, args);
+            }
+        }
+        for (local_id, resolved) in table.type_dependent_defs().items_in_stable_order() {
+            if let Ok((DefKind::AssocFn, did)) = resolved
+                && let Some(args) = table.node_args_opt(rustc_hir::HirId {
+                    owner: table.hir_owner,
+                    local_id,
+                })
+            {
+                record(*did, args);
+            }
+        }
     }
 
     // Discover concrete calls before lowering statements. Otherwise an
@@ -145,36 +214,48 @@ impl<'tcx> Context<'tcx> {
         if !from_trait && !tcx.generics_of(did).requires_monomorphization(tcx) {
             return Ok(self.name(did));
         }
-        let instance = concrete(tcx, did, args).inspect_err(|_| {
-            self.instances.failed.insert(did);
-        })?;
+        let instance = concrete(tcx, did, args).map_err(|e| self.instances.fail(did, e))?;
         let actual = instance.def_id();
         if !actual.is_local()
             || !self.functions.contains(&actual)
             || (from_trait && tcx.trait_item_of(actual) != Some(did))
             || (!from_trait && actual != did)
         {
-            self.instances.failed.insert(did);
-            return Err(
-                "unsupported trait default, external implementation or indirect dispatch".into(),
-            );
+            return Err(self.instances.fail(
+                did,
+                "unsupported trait default, external implementation or indirect dispatch",
+            ));
         }
         if !tcx.generics_of(actual).requires_monomorphization(tcx) {
             return Ok(self.name(actual));
         }
-        let (args, _) = arguments(tcx, instance).inspect_err(|_| {
-            self.instances.failed.insert(actual);
-        })?;
-        let label = format!("{}::<{args}>", self.name(actual));
+        for t in instance.args.types() {
+            let lowered = self.ty(t);
+            if !self.structural(&lowered) {
+                return Err(self
+                    .instances
+                    .fail(actual, format!("unsupported generic type argument {t}")));
+            }
+        }
+        let (args, _) = arguments(tcx, instance).map_err(|e| self.instances.fail(actual, e))?;
+        let label = if tcx.opt_associated_item(actual).is_some() {
+            with_no_trimmed_paths!(with_no_visible_paths!(
+                tcx.def_path_str_with_args(actual, instance.args)
+            ))
+        } else {
+            format!("{}::<{args}>", self.name(actual))
+        };
         if let Some(prev) = self.instances.labels.get(&label) {
             if *prev != instance {
-                self.instances.failed.insert(actual);
-                return Err(format!("ambiguous specialization {label}"));
+                return Err(self
+                    .instances
+                    .fail(actual, format!("ambiguous specialization {label}")));
             }
         } else {
             if self.instances.labels.len() >= MAX_INSTANCES {
-                self.instances.failed.insert(actual);
-                return Err("generic specialization limit exceeded".into());
+                return Err(self
+                    .instances
+                    .fail(actual, "generic specialization limit exceeded"));
             }
             self.instances.labels.insert(label.clone(), instance);
             self.instances.queue.push_back((label.clone(), instance));

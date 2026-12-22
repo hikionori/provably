@@ -739,3 +739,98 @@ fn slice_metadata_rewrite_is_limited_to_compiler_fake_temporaries() {
         assert!(b.error.is_some(), "{f}");
     }
 }
+
+#[test]
+fn concrete_references_inside_unverified_callers_still_count() {
+    let k = case(
+        r#"
+        #[doc="provably:ensures(result < 255)"] fn id<T>(x:T)->T{x}
+        fn direct(x:i8)->i8{id(x)}
+        fn hidden(x:u8)->u8{(||id(x))()}
+        unsafe fn skipped(x:u16)->u16{id(x)}
+        fn pointer(x:u32)->u32{let f:fn(u32)->u32=id; f(x)}
+        fn pattern((x,_):(u64,u8))->u64{id(x)}
+        fn hidden_generic<T>(x:T)->T{(||id(x))()}
+        fn nested(x:u128)->u128{hidden_generic(x)}
+    "#,
+    );
+    for kind in ["i8", "u8", "u16", "u32", "u64", "u128"] {
+        let b = body(&k, &format!("id::<{kind}>"));
+        assert_eq!(b.locals[0], Ty::Int(kind.into()));
+    }
+    for name in [
+        "hidden",
+        "skipped",
+        "pointer",
+        "pattern",
+        "hidden_generic::<u128>",
+    ] {
+        let b = k.bodies.iter().find(|b| b.name == name).unwrap();
+        assert!(b.error.is_some(), "caller {name} should remain unsupported");
+    }
+}
+
+#[test]
+fn generic_field_projection_and_signed_enum_discriminants_match_the_concrete_layout() {
+    let k = case(
+        r#"
+        trait Field { type Scalar; }
+        impl Field for u8 { type Scalar = i16; }
+        #[doc="provably:invariant(self.low <= self.high)"]
+        struct Pair<T:Field> { low:T::Scalar, high:T::Scalar }
+        #[doc="provably:ensures(result <= p.high)"]
+        fn read(p:Pair<u8>)->i16{p.low}
+        #[repr(i8)] enum Digit<T>{Empty=-128,Ready(T)=42}
+        fn score<T>(x:Digit<T>)->u8{match x{Digit::Empty=>0,Digit::Ready(_)=>1}}
+        fn byte(x:Digit<u8>)->u8{score(x)}
+    "#,
+    );
+    let pair = k.adts.iter().find(|a| a.name == "Pair<u8>").unwrap();
+    assert_eq!(
+        pair.variants[0].fields[0],
+        ("low".to_string(), Ty::Int("i16".into()))
+    );
+    let digit = k.adts.iter().find(|a| a.name == "Digit<u8>").unwrap();
+    assert_eq!(digit.discriminant_ty, Ty::Int("i8".into()));
+    assert_eq!(digit.variants[0].discriminant, "-128");
+    assert_eq!(digit.variants[1].discriminant, "42");
+    assert!(
+        terms(&k, "score::<u8>")
+            .any(|t| matches!(t,Term::Switch(_,arms,_) if arms.iter().any(|(s,_)|s=="128")))
+    );
+}
+
+#[test]
+fn unsupported_generic_shapes_and_dormant_invariants_are_explicit() {
+    let k = case(
+        r#"
+        struct Resource;
+        impl Drop for Resource {fn drop(&mut self){panic!()}}
+        struct Borrowed<'a>(&'a u8);
+        fn id<T>(x:T)->T{x}
+        fn bad(x:Resource)->Resource{id(x)}
+        fn borrow(x:Borrowed<'_>)->Borrowed<'_>{id(x)}
+        fn good(x:Result<u8,bool>)->Result<u8,bool>{id(x)}
+    "#,
+    );
+    body(&k, "id::<core::result::Result<u8, bool>>");
+    for name in ["bad", "borrow", "id"] {
+        let b = k.bodies.iter().find(|b| b.name == name).unwrap();
+        assert!(
+            b.error
+                .as_ref()
+                .unwrap()
+                .contains("unsupported generic type argument")
+        );
+    }
+    let result = invoke(
+        tempfile::tempdir().unwrap().path(),
+        r#"
+        #[doc="provably:invariant(self.0 > 0)"] struct Unused<T>(T);
+        #[doc="provably:ensures(result == x)"] fn identity(x:u8)->u8{x}
+    "#,
+        &[],
+    );
+    assert!(!result.status.success());
+    assert!(String::from_utf8_lossy(&result.stderr).contains("no concrete contract boundary"));
+}
