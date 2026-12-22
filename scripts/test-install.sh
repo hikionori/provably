@@ -63,6 +63,19 @@ grep -Fq -- "$installed/tools/z3/bin/z3" "$tmp/doctor.log"
 grep -Fq -- "$installed/bin/provably-driver" "$tmp/doctor.log"
 cargo +nightly-2026-08-15 provably
 cargo +nightly-2026-08-15 provably check --locked --backend z3 --no-cache
+for run in first second; do
+    cargo +nightly-2026-08-15 provably check --locked --backend z3 --format json >"$tmp/$run.json"
+done
+python3 -I - "$tmp/first.json" "$tmp/second.json" <<'PYTHON'
+import json
+import sys
+
+for path, expected in zip(sys.argv[1:], (False, True)):
+    with open(path, encoding="utf-8") as report:
+        rows = json.load(report)["results"]
+    assert len(rows) == 1 and rows[0]["cached"] is expected, rows
+PYTHON
+
 # Damage a relevant file in the temporary prefix. An unrelated solver
 # check still validates its own tools without reading the AnTT library.
 module="$installed/tools/antt/lib/reals/src/Rational.antt"
