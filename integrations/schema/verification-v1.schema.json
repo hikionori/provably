@@ -1,0 +1,188 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Provably verification report v1",
+  "description": "Output of cargo provably check --format json. New fields may appear. Consumers must also check process exit, selected targets, dependency closure and contract identity.",
+  "type": "object",
+  "required": ["schema_version", "results", "coverage"],
+  "properties": {
+    "schema_version": {"const": 1},
+    "results": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/result"}},
+    "coverage": {"type": "array", "items": {"$ref": "#/$defs/coverage"}},
+    "timings": {
+      "type": "object",
+      "required": ["frontend_us", "verification_us"],
+      "properties": {
+        "frontend_us": {"$ref": "#/$defs/count"},
+        "verification_us": {"$ref": "#/$defs/count"}
+      }
+    }
+  },
+  "if": {
+    "properties": {
+      "results": {"contains": {"properties": {"status": {"const": "Proven"}}}}
+    }
+  },
+  "then": {"properties": {"coverage": {"minItems": 1}}},
+  "$defs": {
+    "count": {"type": "integer", "minimum": 0},
+    "coordinate": {"type": "integer", "minimum": 1},
+    "strings": {"type": "array", "items": {"type": "string"}},
+    "bindings": {"type": "object", "additionalProperties": {"type": "string"}},
+    "coverage": {
+      "type": "object",
+      "required": [
+        "target", "target_triple", "features", "pointer_width", "discovered",
+        "annotated", "checked", "proven", "omitted"
+      ],
+      "properties": {
+        "target": {
+          "type": "string",
+          "description": "Standalone source path or Cargo package::kind::target identity."
+        },
+        "target_triple": {"type": "string", "minLength": 1},
+        "features": {"$ref": "#/$defs/strings", "uniqueItems": true},
+        "pointer_width": {"enum": [16, 32, 64]},
+        "discovered": {"$ref": "#/$defs/count"},
+        "annotated": {"$ref": "#/$defs/count"},
+        "checked": {"$ref": "#/$defs/count"},
+        "proven": {"$ref": "#/$defs/count"},
+        "omitted": {"$ref": "#/$defs/strings", "uniqueItems": true}
+      }
+    },
+    "span": {
+      "description": "One-based source locations. Columns count Unicode code points.",
+      "type": "object",
+      "required": ["file", "line", "column", "end_line", "end_column"],
+      "properties": {
+        "file": {"type": "string"},
+        "line": {"$ref": "#/$defs/coordinate"},
+        "column": {"$ref": "#/$defs/coordinate"},
+        "end_line": {"$ref": "#/$defs/coordinate"},
+        "end_column": {"$ref": "#/$defs/coordinate"}
+      }
+    },
+    "specification": {
+      "type": "object",
+      "required": [
+        "signature", "requires", "ensures", "assumes", "invariants", "signed",
+        "decreases", "loop_invariants", "types"
+      ],
+      "properties": {
+        "signature": {"type": "string"},
+        "requires": {"$ref": "#/$defs/strings"},
+        "ensures": {"$ref": "#/$defs/strings"},
+        "assumes": {"$ref": "#/$defs/strings"},
+        "invariants": {"$ref": "#/$defs/strings"},
+        "decreases": {"$ref": "#/$defs/strings"},
+        "loop_invariants": {"$ref": "#/$defs/strings"},
+        "signed": {"type": "boolean"},
+        "hints": {"$ref": "#/$defs/strings"},
+        "frames": {"$ref": "#/$defs/strings"},
+        "ghosts": {"$ref": "#/$defs/bindings"},
+        "safety": {"type": "boolean"},
+        "pure": {"type": "boolean"},
+        "lemma": {"type": "boolean"},
+        "definitions": {
+          "description": "Direct pure logical references keyed by crate-local callee path.",
+          "type": "object",
+          "additionalProperties": {
+            "type": "object",
+            "required": ["spec", "expression"],
+            "properties": {
+              "spec": {"$ref": "#/$defs/specification"},
+              "expression": {"type": "string", "minLength": 1}
+            }
+          }
+        },
+        "types": {
+          "type": "object",
+          "description": "Reachable compiler layouts. Preserve the entire object when comparing specifications.",
+          "additionalProperties": {
+            "type": "object",
+            "required": ["layout", "invariants", "signed"],
+            "properties": {
+              "layout": {"type": "object"},
+              "invariants": {"$ref": "#/$defs/strings"},
+              "signed": {"type": "boolean"}
+            }
+          }
+        }
+      }
+    },
+    "literal": {
+      "type": "string",
+      "description": "Typed host Rust literal. Code generators must validate exact ranges before use.",
+      "pattern": "^(?:true|false|(?:0|[1-9][0-9]{0,38})u(?:8|16|32|64|128|size)|(?:0|-?[1-9][0-9]{0,38})i(?:8|16|32|64|128|size))$"
+    },
+    "replay": {
+      "type": "object",
+      "required": ["arguments", "outcome", "value"],
+      "properties": {
+        "arguments": {"type": "array", "items": {"$ref": "#/$defs/literal"}},
+        "outcome": {"enum": ["panic", "value"]},
+        "z3_unique_result": {
+          "$ref": "#/$defs/literal",
+          "description": "Optional Z3-derived result for these arguments only, even on an AnTT run."
+        }
+      },
+      "if": {"properties": {"outcome": {"const": "panic"}}},
+      "then": {"properties": {"value": {"type": "null"}}},
+      "else": {"properties": {"value": {"$ref": "#/$defs/literal"}}}
+    },
+    "result": {
+      "type": "object",
+      "required": [
+        "function", "status", "code", "message", "span", "backend", "assumptions",
+        "specification", "dependencies", "obligations", "counterexample", "replay",
+        "cached", "level", "artifact"
+      ],
+      "properties": {
+        "function": {"type": "string"},
+        "message": {"type": "string"},
+        "span": {"$ref": "#/$defs/span"},
+        "backend": {"enum": ["antt", "z3"]},
+        "assumptions": {"$ref": "#/$defs/strings"},
+        "specification": {"$ref": "#/$defs/specification"},
+        "dependencies": {"$ref": "#/$defs/strings"},
+        "obligations": {"$ref": "#/$defs/count"},
+        "counterexample": {"anyOf": [{"type": "null"}, {"$ref": "#/$defs/bindings"}]},
+        "cached": {"type": "boolean"},
+        "artifact": {"type": ["string", "null"]}
+      },
+      "oneOf": [
+        {
+          "properties": {
+            "status": {"const": "Proven"},
+            "code": {"const": "PV0000"},
+            "function": {"minLength": 1},
+            "obligations": {"minimum": 1},
+            "level": {"enum": ["L2", "L3", "L4"]},
+            "counterexample": {"type": "null"}
+          }
+        },
+        {
+          "properties": {
+            "status": {"const": "Disproven"},
+            "code": {"const": "PV0001"},
+            "counterexample": {"type": "object"},
+            "replay": {"$ref": "#/$defs/replay"}
+          }
+        },
+        {"properties": {"status": {"const": "Unknown"}, "code": {"const": "PV0002"}}},
+        {"properties": {"status": {"const": "Unsupported"}, "code": {"const": "PV0003"}}},
+        {"properties": {"status": {"const": "Blocked"}, "code": {"enum": ["PV0004", "PV0006"]}}},
+        {"properties": {"status": {"const": "InternalError"}, "code": {"const": "PV0005"}}}
+      ],
+      "allOf": [
+        {
+          "if": {"properties": {"status": {"const": "Proven"}}},
+          "else": {"properties": {"level": {"type": "null"}, "cached": {"const": false}}}
+        },
+        {
+          "if": {"properties": {"status": {"const": "Disproven"}}},
+          "else": {"properties": {"replay": {"type": "null"}}}
+        }
+      ]
+    }
+  }
+}
