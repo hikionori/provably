@@ -2,7 +2,7 @@
 //! cannot be confirmed by calling a similarly named function from a different
 //! target. Use a fresh, matched codegen capture before linking the harness.
 use crate::{
-    mir_data::{Body, Crate},
+    mir_data::{Body, Crate, Term},
     process,
     project::{self, Options, Target},
 };
@@ -41,6 +41,36 @@ fn callable(name: &str) -> Result<String> {
     Ok(format!("::provably_subject::{name}"))
 }
 
+/// A separate codegen build has a distinct crate hash and metadata path.
+/// Before ignoring those two forms of evidence, rule out any transitive
+/// dependency on an imported summary. The replay build checks one rlib.
+fn closed_calls(c: &Crate, root: &Body) -> Result<()> {
+    let mut pending = vec![root];
+    let mut visited = BTreeSet::new();
+    let local = c
+        .bodies
+        .iter()
+        .map(|b| (b.name.as_str(), b))
+        .collect::<std::collections::BTreeMap<_, _>>();
+    while let Some(body) = pending.pop() {
+        if !visited.insert(body.name.as_str()) {
+            continue;
+        }
+        for block in &body.blocks {
+            if let Term::Call(name, ..) = &block.term
+                && name != crate::execute::PANIC
+            {
+                pending.push(
+                    local
+                        .get(name.as_str())
+                        .context("Cargo replay cannot confirm cross-crate calls")?,
+                );
+            }
+        }
+    }
+    Ok(())
+}
+
 pub fn link(
     options: &Options,
     checked: &Crate,
@@ -53,6 +83,7 @@ pub fn link(
         checked.host_target && checked.target == "x86_64-unknown-linux-gnu",
         "Cargo replay requires the host target"
     );
+    closed_calls(checked, body)?;
     let call = callable(&body.name)?;
     let project = project::discover(options)?;
     let target = library(&project.targets, checked)?;
@@ -85,7 +116,10 @@ pub fn link(
         String::from_utf8_lossy(&output.stderr)
     );
     let artifacts = project::artifacts(&output.stdout)?;
-    let linked = target.capture(&capture, &artifacts)?;
+    let mut linked = target.capture(&capture, &artifacts)?;
+    // Crate metadata used to match separate check units necessarily
+    // differs during linking. All MIR and contract fields still must match.
+    linked.linkage.clone_from(&checked.linkage);
     ensure!(
         linked == *checked,
         "Cargo replay build differs from checked program"

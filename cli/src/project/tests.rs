@@ -249,6 +249,7 @@ fn incomplete_builds_or_mismatched_evidence_are_rejected() -> Result<()> {
         pointer_width: 64,
         target: "x86_64-unknown-linux-gnu".into(),
         host_target: true,
+        linkage: Default::default(),
         bodies: vec![],
         adts: vec![],
     };
@@ -352,5 +353,61 @@ pub fn identity(_: TokenStream, item: TokenStream) -> TokenStream { item }
             .iter()
             .any(|b| b.name.ends_with("identity"))
     );
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires the pinned compiler driver"]
+fn only_link_to_matching_compiler_metadata_from_this_selection() -> Result<()> {
+    let (_dir, mut opts) = workspace()?;
+    opts.workspace = true;
+    let p = discover(&opts)?;
+    let captures = compile(&opts, &p)?;
+    let mut targets = captures
+        .into_iter()
+        .map(|c| (c.name.clone(), c))
+        .collect::<Vec<_>>();
+    let linked = linkage::resolve(&targets)?;
+    for caller in [0, 2] {
+        assert_eq!(linked[caller].len(), 1);
+        let (idx, name) = linked[caller].values().next().unwrap();
+        assert_eq!(*idx, 1);
+        assert_eq!(name, "strict_only");
+    }
+    assert!(linked[1].is_empty());
+    let mut duplicate = targets.clone();
+    duplicate.push(targets[1].clone());
+    assert!(linkage::resolve(&duplicate).is_err());
+
+    let good = targets[1].1.clone();
+    targets[1].1.pointer_width = 32;
+    assert!(linkage::resolve(&targets).is_err());
+    targets[1].1 = good.clone();
+    targets[1].1.linkage.svh = "stale".to_owned();
+    assert!(linkage::resolve(&targets).is_err());
+    targets[1].1 = good.clone();
+    targets[1].1.linkage.rmeta = Some("different.rmeta".into());
+    assert!(
+        linkage::resolve(&targets)?
+            .iter()
+            .all(linkage::Imports::is_empty)
+    );
+    targets[1].1 = good.clone();
+    targets[1].1.linkage.exports.clear();
+    assert!(
+        linkage::resolve(&targets)?
+            .iter()
+            .all(linkage::Imports::is_empty)
+    );
+    targets[1].1 = good;
+    targets[0]
+        .1
+        .linkage
+        .imports
+        .values_mut()
+        .next()
+        .unwrap()
+        .signature[0] = crate::mir_data::Ty::Bool;
+    assert!(linkage::resolve(&targets).is_err());
     Ok(())
 }

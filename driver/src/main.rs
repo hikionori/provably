@@ -8,6 +8,7 @@ extern crate rustc_middle;
 extern crate rustc_span;
 
 mod extract;
+mod linkage;
 #[path = "../../cli/src/mir_data.rs"]
 mod mir_data;
 mod model;

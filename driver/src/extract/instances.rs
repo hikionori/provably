@@ -136,7 +136,7 @@ impl<'tcx> Context<'tcx> {
                     self.name(did)
                 ))
             } else {
-                Ok(self.name(did))
+                self.links.callee(tcx, did, self.name(did))
             };
         }
         if !self.functions.contains(&did) {

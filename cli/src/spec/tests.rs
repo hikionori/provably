@@ -13,6 +13,7 @@ fn body() -> (Crate, Body) {
         version: VERSION,
         target: "test".into(),
         host_target: false,
+        linkage: Default::default(),
         source: "spec.rs".into(),
         name: "test".into(),
         pointer_width: 64,

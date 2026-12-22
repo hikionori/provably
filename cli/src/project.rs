@@ -351,7 +351,7 @@ impl Target {
             "lib.json".to_owned()
         };
         let path = output.join(&self.package).join(file);
-        let krate = driver::read(&path).context(
+        let mut krate = driver::read(&path).context(
             "missing or invalid compiler capture, rebuild with scripts/bootstrap-driver.sh",
         )?;
         ensure!(
@@ -370,6 +370,24 @@ impl Target {
                 "compiler target {} differs from requested --target {requested}",
                 krate.target
             );
+        }
+        ensure!(
+            krate.linkage.rmeta.is_none(),
+            "unexpected Cargo artifact in compiler capture"
+        );
+        if self.is_rlib() {
+            for path in built
+                .iter()
+                .filter(|a| self.matches(a))
+                .flat_map(|a| &a.filenames)
+                .filter(|p| p.extension().is_some_and(|ext| ext == "rmeta"))
+            {
+                ensure!(
+                    krate.linkage.rmeta.is_none(),
+                    "ambiguous Cargo metadata artifact"
+                );
+                krate.linkage.rmeta = Some(path.canonicalize()?);
+            }
         }
         Ok(krate)
     }
@@ -429,6 +447,8 @@ pub fn compile(options: &Options, project: &Project) -> Result<Vec<Crate>> {
         })
         .collect()
 }
+
+pub mod linkage;
 
 #[cfg(test)]
 mod tests;

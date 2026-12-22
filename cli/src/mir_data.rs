@@ -2,8 +2,9 @@
 //! This is an input to verification, never a proof certificate.
 //! Version changes are required for both structural and semantic changes.
 use serde::{Deserialize, Serialize};
+use std::{collections::BTreeMap, path::PathBuf};
 
-pub const VERSION: u32 = 6;
+pub const VERSION: u32 = 7;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Crate {
@@ -13,8 +14,31 @@ pub struct Crate {
     pub pointer_width: u8,
     pub target: String,
     pub host_target: bool,
+    pub linkage: Linkage,
     pub bodies: Vec<Body>,
     pub adts: Vec<Adt>,
+}
+
+/// Public, monomorphic free functions and direct scalar calls. Rustc's
+/// strict version hash (SVH) changes when the crate or upstream code changes.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Linkage {
+    pub svh: String,
+    /// Filled by the CLI from the fresh Cargo artifact for a checked rlib.
+    pub rmeta: Option<PathBuf>,
+    /// Compiler DefPathHash to local body name.
+    pub exports: BTreeMap<String, String>,
+    /// Exact external MIR call key to metadata loaded by rustc.
+    pub imports: BTreeMap<String, Import>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Import {
+    pub rmeta: PathBuf,
+    pub svh: String,
+    pub def_hash: String,
+    /// Return type, then argument types.
+    pub signature: Vec<Ty>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

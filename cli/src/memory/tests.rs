@@ -10,6 +10,7 @@ fn krate() -> Crate {
         version: VERSION,
         target: "test".into(),
         host_target: false,
+        linkage: Default::default(),
         name: "test".into(),
         pointer_width: 32,
         bodies: vec![],

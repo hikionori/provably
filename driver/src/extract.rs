@@ -70,6 +70,7 @@ pub fn krate(tcx: TyCtxt<'_>, cargo: bool) -> Result<Crate> {
         tcx,
         adts: BTreeMap::new(),
         instances: instances::Instances::default(),
+        links: crate::linkage::Capture::new(tcx, cargo),
         seen: BTreeMap::new(),
         functions: tcx
             .hir_crate_items(())
@@ -90,7 +91,9 @@ pub fn krate(tcx: TyCtxt<'_>, cargo: bool) -> Result<Crate> {
                 if cx.template(did) {
                     templates.push(local);
                 } else {
-                    bodies.push(cx.body(local, None));
+                    let body = cx.body(local, None);
+                    cx.links.export(tcx, did, &body)?;
+                    bodies.push(body);
                 }
             }
             DefKind::Struct | DefKind::Enum | DefKind::Union => {
@@ -132,6 +135,7 @@ pub fn krate(tcx: TyCtxt<'_>, cargo: bool) -> Result<Crate> {
         pointer_width: tcx.data_layout.pointer_size().bits() as u8,
         target: tcx.sess.opts.target_triple.tuple().to_string(),
         host_target: tcx.sess.target == tcx.sess.host,
+        linkage: cx.links.finish(),
         bodies,
         adts: cx.adts.into_values().collect(),
     })
@@ -141,6 +145,7 @@ struct Context<'tcx> {
     tcx: TyCtxt<'tcx>,
     functions: HashSet<DefId>,
     instances: instances::Instances<'tcx>,
+    links: crate::linkage::Capture,
     adts: BTreeMap<String, Adt>,
     seen: BTreeMap<String, ty::Ty<'tcx>>,
 }
