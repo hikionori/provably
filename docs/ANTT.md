@@ -163,6 +163,13 @@ cargo provably check samples/polynomial_order.rs --timeout-ms 90000
 
 ## Stored proofs
 
+Cargo exports use binding version 2. The target triple and effective Cargo
+feature list of the selected unit must match even on a non-incremental binary
+without a crate hash. Re-export any older Cargo bundle from the reviewed
+source before using `--against`. Standalone bindings retain version 1.
+Neither format records the complete build environment or authenticates
+the checkout. Dependencies receive their own fresh checks.
+
 An export is for a single verification problem. Use an empty or new directory. `problem.json` is the input including typed variables, assumptions, goals and spans. `Lib.antt` is the readable translation. `core/` contains whole, checked `.oantt` modules. `manifest.json` records the compatible pin, native extension, goal count, checksums and, when reflection was used, the selected `ring_goals`, `linarith_goals` or `nlinarith_goals` indices. The CLI adds `binding.json` for comparisons with a new compiler capture. The bundle does not include incremental records.
 
 `proof-dependencies.json` indexes the evidence. Each goal entry has the original position in `problem.json`. Entries for premises and claims are SHA-256 digests of their compact serde JSON expressions. Compare them only with the same variable table, identified by `variables_sha256`. Equal digests identify repeated formulas. They do not establish why the translator was entitled to add a premise. The index lists content hashes of the transitive definitions in each **statement**, the kernel's counts of dependencies including the **body**, and the number of items using native code. The full proof body remains in the checked module. Every verification parses one complete dependency paragraph per theorem and rejects missing, duplicate or out-of-order statements, conflicting digests and misplaced summaries. The recheck rebuilds the index from the stored problem and the checker output. The caller must separately track and verify Rust dependencies.

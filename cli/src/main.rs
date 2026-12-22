@@ -417,7 +417,7 @@ fn check_verified(args: &Args, verified: &runtime::Verified, started: Instant) -
     }
     let mut rows = vec![];
     let mut coverage = vec![];
-    let results = pool.install(|| settings.verify(&targets, &selected))?;
+    let results = pool.install(|| settings.verify(&targets, &features, &selected))?;
     for (i, mut reports) in results.into_iter().enumerate() {
         if reports.is_empty() && !selected.iter().any(|(index, _)| *index == i) {
             continue;

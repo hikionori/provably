@@ -95,8 +95,10 @@ impl Settings<'_> {
     pub fn verify(
         &self,
         targets: &Targets,
+        features: &[Vec<String>],
         selected: &[(usize, Option<&str>)],
     ) -> Result<Vec<Vec<Report>>> {
+        ensure!(features.len() == targets.len(), "missing target features");
         let graph = Graph::new(targets)?;
         let roots = graph.roots(selected);
         let mut registries = vec![Registry::new(); targets.len()];
@@ -204,7 +206,7 @@ impl Settings<'_> {
                     .into_par_iter()
                     .map(|(key, mut r, query)| {
                         if let Some(query) = query
-                            && let Err(e) = self.finish(query, &mut r)
+                            && let Err(e) = self.finish(query, &mut r, &features[key.0])
                         {
                             tool_error(&mut r, e);
                         }

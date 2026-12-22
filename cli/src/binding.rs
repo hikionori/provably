@@ -11,11 +11,11 @@ fn hash(data: &[u8]) -> String {
     format!("{:x}", Sha256::digest(data))
 }
 
-pub fn metadata(c: &Crate, r: &Report, src: Option<&str>) -> Result<Vec<u8>> {
+pub fn metadata(c: &Crate, r: &Report, src: Option<&str>, features: &[String]) -> Result<Vec<u8>> {
     let _timer = crate::timing::start("artifact_serialization");
     let mut capture = Sha256::new();
     serde_json::to_writer(&mut capture, c)?;
-    Ok(serde_json::to_vec_pretty(&json!({
+    let mut data = json!({
         "version":1,
         "toolchain":driver::TOOLCHAIN,
         "adapter_version":c.version,
@@ -27,7 +27,15 @@ pub fn metadata(c: &Crate, r: &Report, src: Option<&str>) -> Result<Vec<u8>> {
         "specification":r.specification,
         "entry_feasibility":"sat (Z3)",
         "proof":"AnTT + antt-core with native naturals"
-    }))?)
+    });
+    // A non-incremental binary does not necessarily have a crate hash.
+    // Its captured body may be identical across two Cargo configurations.
+    if src.is_none() {
+        data["version"] = json!(2);
+        data["cargo_features"] = json!(features);
+        data["target_triple"] = json!(c.target);
+    }
+    Ok(serde_json::to_vec_pretty(&data)?)
 }
 
 pub fn write(dir: &Path, data: &[u8]) -> Result<()> {

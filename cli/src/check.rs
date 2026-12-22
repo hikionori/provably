@@ -191,7 +191,7 @@ impl Settings<'_> {
         }
     }
 
-    fn finish(&self, query: Query<'_>, r: &mut Report) -> Result<()> {
+    fn finish(&self, query: Query<'_>, r: &mut Report, features: &[String]) -> Result<()> {
         let Query {
             c,
             body,
@@ -204,7 +204,7 @@ impl Settings<'_> {
         } = query;
         let needs_proof = self.mode.needs_proof(&answers);
         if let Some(dir) = self.against.filter(|_| selected) {
-            let expected = binding::metadata(c, r, self.source)?;
+            let expected = binding::metadata(c, r, self.source, features)?;
             if let Err(e) = binding::check(dir, &expected, &p) {
                 r.set(Status::Blocked, format!("proof binding mismatch: {e:#}"));
                 return Ok(());
@@ -245,7 +245,7 @@ impl Settings<'_> {
         if failures.is_empty() {
             ensure!(needs_proof == self.mode.kernel(), "missing kernel evidence");
             if let Some(dir) = self.export.filter(|_| selected) {
-                binding::write(dir, &binding::metadata(c, r, self.source)?)?;
+                binding::write(dir, &binding::metadata(c, r, self.source, features)?)?;
                 r.artifact = Some(dir.display().to_string());
             }
             r.set(

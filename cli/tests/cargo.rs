@@ -647,6 +647,65 @@ fn workspace_calls_bind_exact_targets_and_revalidate_every_dependency() {
 
 #[test]
 #[ignore = "requires the pinned compiler, Z3, AnTT and antt-core"]
+fn nonincremental_binary_certificate_tracks_features_even_when_mir_is_identical() {
+    let ws = Workspace::new();
+    let bundle = ws.root.join("binary-proof");
+    let run = |action: &str, extra: &[&str], code: i32| {
+        let output = ws
+            .command()
+            .env("CARGO_INCREMENTAL", "0")
+            .args([
+                "check",
+                "-p",
+                "client",
+                "--bin",
+                "client",
+                "--function",
+                "leaf",
+                "--format",
+                "json",
+                action,
+            ])
+            .arg(&bundle)
+            .args(extra)
+            .output()
+            .unwrap();
+        let doc: Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(output.status.code(), Some(code), "{doc}");
+        doc
+    };
+    let plain = run("--export", &[], 0);
+    let metadata: Value =
+        serde_json::from_slice(&fs::read(bundle.join("binding.json")).unwrap()).unwrap();
+    assert_eq!(metadata["version"], 2);
+    assert_eq!(metadata["cargo_features"], serde_json::json!([]));
+    assert_eq!(
+        metadata["target_triple"],
+        plain["coverage"][0]["target_triple"]
+    );
+    let changed = run(
+        "--against",
+        &["--features", "strict", "--mode", "hybrid"],
+        2,
+    );
+    assert_eq!(
+        changed["coverage"][0]["features"],
+        serde_json::json!(["strict"])
+    );
+    assert_eq!(changed["results"][0]["status"], "Blocked");
+    assert!(
+        changed["results"][0]["message"]
+            .as_str()
+            .unwrap()
+            .contains("binding")
+    );
+    let fresh = run("--against", &[], 0);
+    assert_eq!(fresh["results"][0]["evidence_level"], "L5");
+    assert_eq!(fresh["results"][0]["provenance"], "KernelChecked");
+}
+
+#[test]
+#[ignore = "requires the pinned compiler, Z3, AnTT and antt-core"]
 fn transitive_workspace_proof_is_bound_to_upstream_implementations() {
     let ws = linked_workspace();
     let bundle = ws.root.join("certificate");
