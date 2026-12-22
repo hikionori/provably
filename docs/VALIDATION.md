@@ -15,6 +15,7 @@ repository README. The solver test expects Z3 on PATH or at the path in
 ```sh
 cargo test --locked -p cargo-provably --test corpus
 cargo test --locked -p cargo-provably --test corpus -- --include-ignored
+cargo test --locked -p cargo-provably --test adversarial -- --include-ignored
 cargo build --locked --release -p cargo-provably
 python3 scripts/bench.py --backend z3 --runs 15
 python3 scripts/bench.py --backend antt --runs 15
@@ -84,6 +85,38 @@ panicking inputs. The set of normal outputs can be empty.
   fabricate a counterexample that no concrete call reproduces.
 * A failing callee blocks its caller, even when the assumed postcondition
   would have been strong enough to prove the caller.
+
+## Review of induction and state
+
+[Adversarial tests](../cli/tests/adversarial.rs) also exercise these cases
+against the real compiler adapter and solver.
+
+* **Loops.** Initiation must hold on the zero-iteration path. Each path to a
+  back edge, including `continue`, must restore the invariant and decrease
+  the measure. A `break` or early return must establish its own postconditions.
+  One mutation first overflows after 127 successful iterations. The test
+  requires a concrete panic with input at least 128. Another mutation breaks
+  out of a signed range too early.
+* **Termination.** A chain of edges with integer measures satisfying
+  `before >= 0 && after < before` must be finite. A final negative value
+  cannot start another such edge. A nondecreasing edge or a bad invariant
+  may describe an abstract state that no run visits. Neither proves that
+  execution diverges. The tests require inconclusive results for stalled
+  examples and a correct program with a faulty measure. The proofs assume
+  sufficient time, stack and memory.
+* **Recursion.** A decreasing recursive call must meet the callee's input
+  requirements. Induction cannot justify an incorrect base case. A failed
+  base case also blocks a nonrecursive caller. Mutual cycles do not qualify
+  for the one-function rule.
+* **State.** A new mutable poststate must replace the previous value even
+  when the contract gives little information. Reassigning a reference local
+  does not redirect a postcondition about its original argument. Changing an
+  array index does not retarget a captured borrow. An invariant that is
+  temporarily false between writes cannot support a call observing that state.
+
+The tests require exact full-width witnesses for u64, i64, usize and isize
+overflow and for i64 minimum divided by or reduced modulo -1. No result for
+one supported target validates a different pointer width.
 
 ## Interpreting performance
 

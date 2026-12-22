@@ -14,7 +14,7 @@ import time
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def measure(command, function):
+def measure(command, function, backend):
     start = time.perf_counter_ns()
     completed = subprocess.run(
         command, text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, cwd=ROOT
@@ -29,6 +29,9 @@ def measure(command, function):
         or len(rows) != 1
         or rows[0]["function"].split("::")[-1] != function.split("::")[-1]
         or rows[0]["status"] != "Proven"
+        or rows[0]["backend"] != backend
+        or rows[0]["cached"]
+        or rows[0]["obligations"] < 1
     ):
         raise SystemExit(f"Expected one verified function, got {rows!r}")
     return {
@@ -55,8 +58,8 @@ def main():
         "--function", args.function, "--backend", args.backend, "--format", "json",
         "--timings", "--no-cache",
     ]
-    warmup = measure(command, args.function)
-    runs = [measure(command, args.function) for _ in range(args.runs)]
+    warmup = measure(command, args.function, args.backend)
+    runs = [measure(command, args.function, args.backend) for _ in range(args.runs)]
     summary = {}
     for key in runs[0]:
         values = sorted(run[key] for run in runs)
