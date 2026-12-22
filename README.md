@@ -1,8 +1,10 @@
 # Provably
 
-Provably checks whether Rust functions in a [supported subset](docs/SUPPORTED_RUST.md) satisfy their contracts and avoid modeled panics for every input meeting their preconditions.
+**Prove Rust contracts with `cargo provably`. No new language required.**
 
-**Experimental.** Provably is an independent project using [AnTT from Anthropic’s Rattle repository](https://github.com/anthropics/rattle/tree/3237c1496bb7566637d2bacf51c67d8c984d4e56/antt). No endorsement by Anthropic is implied.
+Anthropic built [Rattle](https://github.com/anthropics/rattle/tree/3237c1496bb7566637d2bacf51c67d8c984d4e56/rattle), a language for verified software. Provably takes the proof assistant from the same project, [AnTT](https://github.com/anthropics/rattle/tree/3237c1496bb7566637d2bacf51c67d8c984d4e56/antt), and puts it to work on Rust functions in your existing crate.
+
+Take a withdrawal function. Keep its body and add three attributes.
 
 ```rust
 use provably::prelude::*;
@@ -15,9 +17,33 @@ pub fn withdraw(balance: u64, amount: u64) -> u64 {
 }
 ```
 
-For any withdrawal up to the current balance, the subtraction must be safe, adding the amount back must recover the balance, and the account cannot gain money. Static annotations add no runtime checks. Run the verifier explicitly to check them.
+`result <= balance` looks reassuring. A function that always returns zero would satisfy it, even if you withdrew nothing. The other postcondition catches that bug by requiring every unit of the original balance to be accounted for.
+
+For every pair of `u64` inputs where `amount <= balance`, Provably checks both postconditions and proves the subtraction cannot underflow. The caller still has to meet the precondition. These attributes add no runtime checks.
+
+```text
+PROVED withdraw · 4 obligations · antt · L3 · strict · KernelChecked
+```
+
+**Experimental · Linux x86-64 · [Supported Rust subset](docs/SUPPORTED_RUST.md)**
 
 [Quickstart](QUICKSTART.md) · [Installation](docs/INSTALL.md) · [Ledger tutorial](examples/ledger/README.md) · [Soundness evidence](docs/SOUNDNESS_AUDIT.md) · [Benchmarks](docs/BENCHMARKS.md) · [Real projects](docs/REAL_WORLD_EVALUATION.md)
+
+## Why a crate and a Cargo command?
+
+Suppose you maintain a ledger in Rust and want to verify one withdrawal function. With Provably, you add a small marker crate to your dependencies. Your usual build still goes through `rustc`. When you ask for verification, a Cargo command reads the compiler’s typed intermediate representation (MIR) and translates the selected code and contracts into proof obligations.
+
+[Rattle](https://github.com/anthropics/rattle/tree/3237c1496bb7566637d2bacf51c67d8c984d4e56/rattle) also offers a Rust dialect. The important difference is how far the proof goes.
+
+| | Rattle | Provably |
+| --- | --- | --- |
+| Where you start | A program accepted by the Rattle frontend | An existing Rust crate with annotated functions |
+| What you can check | For supported builds without foreign code, a verified backend carries guarantees through to a Linux x86-64 executable | In strict mode, `antt-core` rechecks proofs of the obligations generated from Rust MIR |
+| What you still trust | The frontend translation into Rattle’s intermediate representation | Rust’s frontend and Provably’s translation from MIR to logic, among [other assumptions](docs/TRUST_MODEL.md) |
+
+If you need a guarantee about the executable, Provably stops too early. If you want to verify a function without moving it out of your crate, [try it on a two-crate ledger](examples/ledger/README.md).
+
+Provably is an independent project. No endorsement by Anthropic is implied.
 
 ## Try it locally
 
@@ -38,11 +64,7 @@ cargo provably check samples/valid.rs --function withdraw
 
 The local installer builds a versioned bundle, provisions the pinned Rust nightly if needed and checks both a proof and a replay before activation. The crates are unpublished. See [installation](docs/INSTALL.md) for isolated prefixes, offline reuse and upgrades.
 
-The [withdrawal](samples/valid.rs) gives the following result. Three other functions in the file are outside this selection.
-
-```text
-PROVED withdraw · 4 obligations · antt · L3 · strict · KernelChecked
-```
+The last command checks [`withdraw`](samples/valid.rs) and reports the four proved obligations shown above. The other three functions in the file are outside the selection.
 
 Now try the [incorrect implementation](samples/invalid.rs). It returns zero whenever `amount < balance`. The following command exits 1.
 
@@ -61,6 +83,14 @@ UNPROVED wrong · PV0001 Disproven · samples/invalid.rs:8:2 · strict · Concre
 ```
 
 Withdrawing nothing should leave the balance unchanged. Returning `balance - amount` on both branches fixes the error. A solver can choose different inputs. A failed proof alone leaves the question open.
+
+## How much Rust works today?
+
+Start with small integer algorithms or state transitions with clear boundaries. The verifier supports selected arithmetic, branches, structs, borrows, loops with induction, concrete generic instances and a limited set of collection operations. Unsafe code, arbitrary heap effects, escaping borrows, floating point and dynamic dispatch lie outside the model. Read the [supported Rust guide](docs/SUPPORTED_RUST.md) and [limitations](docs/LIMITATIONS.md) before selecting a project.
+
+In [seven published libraries](docs/REAL_WORLD_EVALUATION.md), 49 of 154 inspected functions made it through translation. **17 received functional proofs with their original bodies intact.**
+
+The [first soundness review](docs/SOUNDNESS_AUDIT.md) paired 2,024 correct implementations with 2,024 deliberately broken versions under unchanged contracts. Neither proof path accepted a broken version in that corpus. AnTT left 40 correct cases unresolved and reported 12 internal errors on broken cases. This was an internal experiment on a pinned revision. See also the [independent translation checks](validation/correspondence/README.md).
 
 ## Adopt in a Rust project
 
@@ -115,21 +145,10 @@ Add `--verbose` for mathematical premises and claims, `--timings` for phase tota
 
 Use `--no-replay` to inspect candidate values without executing the witness. Standalone files enable scalar replay by default. Explicit `--replay` also allows supported arrays, tuples and shared inputs, or a freshly built eligible Cargo library. Only run trusted code. See [replay](docs/REPLAY.md) for examples and [integration tools](docs/INTEGRATIONS.md) for the report schema, editor, LSP, MCP, agent skills and regression generation.
 
-## Where it fits
-
-Start with small integer algorithms or state transitions with clear boundaries. The verifier supports selected arithmetic, branches, structs, borrows, loops with induction, concrete generic instances and a limited set of collection operations. Unsafe code, arbitrary heap effects, escaping borrows, floating point and dynamic dispatch lie outside the model. Read the [supported Rust guide](docs/SUPPORTED_RUST.md) and [limitations](docs/LIMITATIONS.md) before selecting a project.
-
-In [seven published libraries](docs/REAL_WORLD_EVALUATION.md), 49 of 154 inspected functions reached the verification representation. With contracts added, 17 received functional proofs without changing their bodies. The [audit](docs/SOUNDNESS_AUDIT.md) and [independent translation checks](validation/correspondence/README.md) measure different properties on finite corpora.
-
-| Approach | What to compare |
-| --- | --- |
-| Rust unit and property tests | Tests observe specific executions, including behavior outside this subset. Keep them alongside proofs, especially for integration and assumptions at API boundaries. |
-| [Kani](https://github.com/model-checking/kani/blob/8ce0d94a9885348d4df3b84a1e7a0c5c44ba6995/README.md) | Bit-precise model checking uses verification harnesses. Provably uses contracts, explicit machine-range checks and inductive rules for admitted loops. |
-| [Verus](https://github.com/verus-lang/verus/blob/462108d3a767b9538586c705bf3e5b523518f6b8/README.md) and [Flux](https://github.com/flux-rs/flux/blob/94a22733fc198adc88b5f84855c2846dea4874d6/README.md) | Verus supports proof code and solver-backed specifications. Flux uses refinement types. Provably exposes Rust attributes and a choice of solver or kernel evidence. |
-
-These comparisons use the projects’ documentation. We have no head-to-head performance or coverage measurements. See [engineering decisions](docs/DECISIONS.md).
-
 ## Examples
+
+<details>
+<summary>Browse 17 examples, from arithmetic to loop invariants and collections</summary>
 
 | Source | Demonstration |
 | --- | --- |
@@ -151,7 +170,9 @@ These comparisons use the projects’ documentation. We have no head-to-head per
 | [Polynomial order](samples/polynomial_order.rs) | Checked algebraic proof automation |
 | [Differential corpus](samples/corpus) | Signed arithmetic, casts, matches, control flow and direct calls |
 
-### Save and recheck evidence
+</details>
+
+## Save and recheck evidence
 
 ```sh
 proof_dir="$(mktemp -d)/withdraw"
@@ -162,9 +183,22 @@ cargo provably check samples/valid.rs --function withdraw --against "$proof_dir"
 
 The first recheck covers saved formulas. The last command also compiles the selected program again, verifies dependencies, checks feasibility and compares the regenerated problem with the saved one. The binding includes paths and spans, so moving a checkout or changing another function can require a new export. Proof files are not signed. Read [AnTT integration notes](docs/ANTT.md) before interpreting them.
 
+## Other Rust verification tools
+
+| Approach | What to compare |
+| --- | --- |
+| Rust unit and property tests | Tests observe specific executions, including behavior outside this subset. Keep them alongside proofs, especially for integration and assumptions at API boundaries. |
+| [Kani](https://github.com/model-checking/kani/blob/8ce0d94a9885348d4df3b84a1e7a0c5c44ba6995/README.md) | Bit-precise model checking uses verification harnesses. Provably uses contracts, explicit machine-range checks and inductive rules for admitted loops. |
+| [Verus](https://github.com/verus-lang/verus/blob/462108d3a767b9538586c705bf3e5b523518f6b8/README.md) and [Flux](https://github.com/flux-rs/flux/blob/94a22733fc198adc88b5f84855c2846dea4874d6/README.md) | Verus supports proof code and solver-backed specifications. Flux uses refinement types. Provably exposes Rust attributes and a choice of solver or kernel evidence. |
+
+These comparisons use the projects’ documentation. We have no head-to-head performance or coverage measurements. See [engineering decisions](docs/DECISIONS.md).
+
 ## Development
 
 Start from a trusted checkout. [Contributing](CONTRIBUTING.md) describes the compiler adapter, proof tools, tests and review policy.
+
+<details>
+<summary>Build and run the test suites</summary>
 
 ```sh
 bash scripts/bootstrap.sh
@@ -183,6 +217,8 @@ python3 -I scripts/test-samples.py --binary "$PWD/target/release/cargo-provably"
 ```
 
 The compiler adapter is a separate workspace. Rebuild it with `bash scripts/bootstrap-driver.sh` when the exchange format changes.
+
+</details>
 
 [Architecture](docs/ARCHITECTURE.md) · [Frontend](docs/FRONTEND.md) · [Ownership](docs/OWNERSHIP.md) · [Validation](docs/VALIDATION.md) · [Editor and AI integrations](docs/INTEGRATIONS.md) · [Roadmap](docs/ROADMAP.md)
 
