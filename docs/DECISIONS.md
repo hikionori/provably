@@ -16,3 +16,17 @@ them when compiler pins, language coverage or proof guarantees change.
 | Specialize before verifying generics | Rust resolves static trait calls and associated types for observed instances. The verifier can check inherited contracts there. A parametric theorem needs a different abstraction. |
 | Keep the review baseline outside the proof engine | Exact contracts, logical definitions and target selections can change while every current proof passes. A protected baseline makes those edits visible. Only an independent reviewer can authorize an intentional specification change. |
 | Install a versioned local bundle | The tools have independent source trees, pins and licenses. Use checksum freshness on upgrades, compare the installed inventory and run a real proof before activation. Crates and public binaries remain unpublished. |
+
+## Other Rust verification approaches
+
+These comparisons use the linked project READMEs. We did not build these
+tools or test interoperability with them.
+
+| Project | Relevance to Provably | Next comparison |
+| --- | --- | --- |
+| [Verus](https://github.com/verus-lang/verus/blob/462108d3a767b9538586c705bf3e5b523518f6b8/README.md) | Solver-backed specifications for a Rust subset provide a useful point of comparison for contract automation. Provably keeps its static contracts in Rust attributes and exposes the proof backend on each result. | Compare the obligations for a checked withdrawal and an invariant-preserving update, including machine overflow. |
+| [Flux](https://github.com/flux-rs/flux/blob/94a22733fc198adc88b5f84855c2846dea4874d6/README.md) | Refinement types offer a way to carry value constraints through function interfaces. Provably currently checks an explicit precondition at each call and instantiates the verified postcondition on a fresh result. | Compare how each interface communicates a nonzero divisor and how a violation is reported to the caller. |
+| [Kani](https://github.com/model-checking/kani/blob/8ce0d94a9885348d4df3b84a1e7a0c5c44ba6995/README.md) | Bit-precise model checking could provide an independent comparison for the mathematical encoding of machine values. | Start with signed division, truncating casts and boundary shifts in the finite differential corpus. Record any bounds and replay disagreements against compiled Rust. |
+
+These comparisons would test the translation. A result from another verifier
+does not discharge an AnTT obligation or replace its independent core check.

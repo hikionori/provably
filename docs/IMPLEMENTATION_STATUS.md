@@ -42,9 +42,10 @@ requires separate proof of representation within the 16-element prefix.
 
 ## Local evidence
 
-The final implementation changes to Rust are at `4d36f6e`. A trailing space
-in one raw test fixture was removed at `47500fa` and both profiles reran its
-four cases. The primary full matrix used the pinned nightly on Linux
+The last verification semantics change was `4d36f6e`. The
+[withdrawal measurements](VALIDATION.md#integrated-measurements-at-47500fa)
+used `47500fa`. Commit `aeed57a` includes the strict rustdoc correction and
+automated cross-target evidence check. The full matrix used the pinned nightly on Linux
 x86-64, a four-CPU quota, the v9 compiler adapter, Z3 4.15.4 and AnTT
 `3237c1496bb7566637d2bacf51c67d8c984d4e56`. All counts below are local.
 Do not add the ordinary test counts to the inclusive test counts.
@@ -55,6 +56,7 @@ Do not add the ordinary test counts to the inclusive test counts.
 | Workspace tests in debug and release | 102 passed in each profile, with 136 gated tests excluded. |
 | Workspace tests including ignored cases | **238 passed in each profile**, zero failed or ignored. Includes real AnTT, antt-core and Z3 runs. |
 | Separate adapter workspace | Formatting, Clippy and 24 tests per profile passed, including i686. |
+| Clean source archive at `aeed57a` | Rebuilt the CLI and adapter with cached dependencies and preinstalled proof tools. Passed 238 debug workspace tests, 24 adapter tests, formatting, Clippy and strict rustdoc including private items. The guard accepted the locked contracts and the SARIF report recorded four proofs. The rebuilt pair also passed the ledger repair and cross-target evidence checks. |
 | All standalone demonstrations | Both engines checked 35 files with 988 obligations each. Each reported 221 proved functions and two reproduced violations. |
 | Compiled differential corpus | 42 originals and 84 mutations, including 39 panics and 45 incorrect returns. No known false successes in the corpus. |
 | Ledger tutorial | Four ordinary Rust tests passed with all features. Both static backends proved 30 obligations across six functions and two packages. The repair exercise checks failure propagation, compiled replay and specification weakening. |
@@ -93,9 +95,10 @@ independently executes the checked functions and their mutations.
 
 ## Next work in order
 
-1. Reproduce [validation](VALIDATION.md) from a fresh checkout with the current
-   pins. Review the updated [migration guide](MIGRATION.md) and protect the
-   approved baseline and workflow independently before relying on the CI guard.
+1. Reproduce [validation](VALIDATION.md) in a clean hosted environment with
+   no preinstalled toolchain. The local archive test reused dependencies.
+   Review the [migration guide](MIGRATION.md) and protect the approved
+   baseline and workflow independently before relying on the CI guard.
 2. Compare the v9 capture against another extractor on a small reviewed corpus.
    Start with move paths, static trait resolution, generated cfg branches and
    range endpoints. The Charon comparison so far was a source review. Isolate
