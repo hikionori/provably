@@ -182,7 +182,11 @@ impl Solver<'_> {
                     } else {
                         l.to_owned()
                     };
-                    v.parse::<i128>()?.to_string()
+                    if v.starts_with('-') {
+                        v.parse::<i128>()?.to_string()
+                    } else {
+                        v.parse::<u128>()?.to_string()
+                    }
                 }
             };
             values.push(value);

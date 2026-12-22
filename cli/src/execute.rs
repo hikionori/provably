@@ -80,24 +80,24 @@ impl State {
                 let Ty::Int(name) = ty else {
                     bail!("unsupported cast to {ty:?}")
                 };
-                let (lo, hi) = bounds(name, c.pointer_width)?;
+                let target = bounds(name, c.pointer_width)?;
                 let result = match from {
                     Ty::Bool => x.ite(Expr::Int(1), Expr::Int(0)),
                     Ty::Int(n) => {
-                        let (l, h) = bounds(&n, c.pointer_width)?;
-                        if lo <= l && h <= hi {
+                        let source = bounds(&n, c.pointer_width)?;
+                        if target.min <= source.min && source.max <= target.max {
                             x
                         } else {
                             // Offset the target interval to [0,modulus), and
                             // turn Rust's signed remainder into Euclidean mod.
-                            let modulus = Expr::Int(hi - lo + 1);
+                            let modulus = target.modulus();
                             let r = x
-                                .binary(Op::Sub, Expr::Int(lo))
+                                .binary(Op::Sub, Expr::Int(target.min))
                                 .binary(Op::Rem, modulus.clone());
                             r.clone()
                                 .binary(Op::Lt, Expr::Int(0))
                                 .ite(r.clone().binary(Op::Add, modulus), r)
-                                .binary(Op::Add, Expr::Int(lo))
+                                .binary(Op::Add, Expr::Int(target.min))
                         }
                     }
                     _ => bail!("unsupported numeric conversion"),
@@ -140,7 +140,7 @@ impl State {
                         let Ty::Int(n) = &ty else {
                             bail!("expected integer division")
                         };
-                        let (min, _) = bounds(n, c.pointer_width)?;
+                        let min = bounds(n, c.pointer_width)?.min;
                         self.guard(
                             p,
                             &a.span,
@@ -200,13 +200,7 @@ fn switch_value(ty: &Ty, bits: &str, width: u8) -> Result<Expr> {
     let raw = bits.parse::<u128>()?;
     Ok(match ty {
         Ty::Bool if raw <= 1 => Expr::Bool(raw == 1),
-        Ty::Int(n) => {
-            let (lo, hi) = bounds(n, width)?;
-            let modulus = hi - lo + 1;
-            ensure!(raw < modulus as u128, "switch value out of range");
-            let v = raw as i128;
-            Expr::Int(if v > hi { v - modulus } else { v })
-        }
+        Ty::Int(n) => bounds(n, width)?.pattern(raw)?,
         _ => bail!("unsupported switch type"),
     })
 }

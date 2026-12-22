@@ -131,10 +131,10 @@ fn validate(krate: &Crate, ty: &Ty, depth: usize, budget: &mut usize) -> Result<
                     let Ty::Int(int) = &a.discriminant_ty else {
                         bail!("non-integer discriminant for {name}");
                     };
-                    let tag = variant.discriminant.parse::<i128>()?;
-                    let (lo, hi) = bounds(int, krate.pointer_width)?;
+                    let tag = &variant.discriminant;
+                    bounds(int, krate.pointer_width)?.literal(&variant.discriminant)?;
                     ensure!(
-                        (lo..=hi).contains(&tag) && discriminants.insert(tag),
+                        discriminants.insert(tag),
                         "invalid or duplicate discriminant in {name}"
                     );
                 }
@@ -157,10 +157,10 @@ pub fn range(ty: &Ty, ptr: u8, e: Expr) -> Result<Expr> {
     match ty {
         Ty::Bool => Ok(Expr::Bool(true)),
         Ty::Int(name) => {
-            let (lo, hi) = bounds(name, ptr)?;
-            Ok(Expr::Int(lo)
+            let interval = bounds(name, ptr)?;
+            Ok(Expr::Int(interval.min)
                 .binary(Op::Le, e.clone())
-                .binary(Op::And, e.binary(Op::Le, Expr::Int(hi))))
+                .binary(Op::And, e.binary(Op::Le, Expr::unsigned(interval.max))))
         }
         _ => bail!("expected scalar range, got {ty:?}"),
     }
@@ -255,11 +255,7 @@ fn allocate(
                 let mut tags = a
                     .variants
                     .iter()
-                    .map(|v| {
-                        Ok(tag
-                            .clone()
-                            .binary(Op::Eq, Expr::Int(v.discriminant.parse()?)))
-                    })
+                    .map(|v| Ok(tag.clone().binary(Op::Eq, Expr::decimal(&v.discriminant)?)))
                     .collect::<Result<Vec<_>>>()?;
                 facts.push(disjoin(&mut tags));
                 Value::Enum(ty.clone(), tag, variants)
@@ -354,7 +350,7 @@ impl Value {
                     payloads[i] = fields;
                     return Ok(Self::Enum(
                         ty.clone(),
-                        Expr::Int(variant.discriminant.parse()?),
+                        Expr::decimal(&variant.discriminant)?,
                         payloads,
                     ));
                 }
@@ -619,15 +615,10 @@ impl Memory {
                 self.store(&addr, Value::Uninit)?;
                 Ok(v)
             }
-            Operand::Const(s, ty @ Ty::Int(name)) => {
-                let n = s.parse::<i128>()?;
-                let (lo, hi) = bounds(name, self.pointer_width)?;
-                ensure!(
-                    (lo..=hi).contains(&n),
-                    "constant {n} out of range for {name}"
-                );
-                Ok(Value::Scalar(Expr::Int(n), ty.clone()))
-            }
+            Operand::Const(s, ty @ Ty::Int(name)) => Ok(Value::Scalar(
+                bounds(name, self.pointer_width)?.literal(s)?,
+                ty.clone(),
+            )),
             Operand::Const(s, Ty::Bool) => Ok(Value::Scalar(Expr::Bool(s.parse()?), Ty::Bool)),
             Operand::Const(s, Ty::Unit) if s == "()" => Ok(Value::Unit),
             Operand::Const(_, ty) => bail!("unsupported constant type {ty:?}"),

@@ -23,12 +23,7 @@ pub struct Replay {
 fn literal(ty: &Ty, s: &str, width: u8) -> Result<(Expr, String)> {
     Ok(match ty {
         Ty::Bool => (Expr::Bool(s.parse()?), s.to_string()),
-        Ty::Int(n) => {
-            let v = s.parse::<i128>()?;
-            let (lo, hi) = bounds(n, width)?;
-            ensure!((lo..=hi).contains(&v), "out-of-range model value");
-            (Expr::Int(v), format!("{v}{n}"))
-        }
+        Ty::Int(n) => (bounds(n, width)?.literal(s)?, format!("{s}{n}")),
         _ => bail!("replay requires scalar arguments and return"),
     })
 }
@@ -48,6 +43,11 @@ pub fn run(
     let mut arguments = vec![];
     let mut values = BTreeMap::new();
     for (i, name) in b.arg_names.iter().enumerate() {
+        ensure!(
+            matches!(b.locals[i + 1], Ty::Int(_) | Ty::Bool),
+            "replay requires scalar inputs, {name} has type {:?}",
+            b.locals[i + 1]
+        );
         let (e, lit) = literal(
             &b.locals[i + 1],
             model.get(name).context("missing argument")?,

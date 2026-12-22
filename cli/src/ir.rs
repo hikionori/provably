@@ -50,28 +50,100 @@ pub struct Problem {
     pub preconditions: Vec<Expr>,
 }
 
-pub fn bounds(name: &str, pointer_width: u8) -> Result<(i128, i128)> {
+/// The lower bound may be negative and the upper bound may exceed i128::MAX.
+/// A width of 128 also means the modulus cannot itself fit in a u128.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct MachineInt {
+    pub bits: u8,
+    pub min: i128,
+    pub max: u128,
+}
+
+impl MachineInt {
+    pub fn modulus(self) -> Expr {
+        if self.bits == 128 {
+            Expr::unsigned(u128::MAX).binary(Op::Add, Expr::Int(1))
+        } else {
+            Expr::unsigned(1u128 << self.bits)
+        }
+    }
+
+    pub fn literal(self, s: &str) -> Result<Expr> {
+        if s.starts_with('-') {
+            let v = s.parse::<i128>()?;
+            ensure!(v >= self.min, "constant {s} out of range");
+            Ok(Expr::Int(v))
+        } else {
+            let v = s.parse::<u128>()?;
+            ensure!(v <= self.max, "constant {s} out of range");
+            Ok(Expr::unsigned(v))
+        }
+    }
+
+    /// SwitchInt uses two's-complement bits even for negative patterns.
+    pub fn pattern(self, raw: u128) -> Result<Expr> {
+        ensure!(
+            self.bits == 128 || raw < (1u128 << self.bits),
+            "switch value out of range"
+        );
+        if self.min < 0 {
+            let shift = 128 - self.bits;
+            Ok(Expr::Int(((raw << shift) as i128) >> shift))
+        } else {
+            Ok(Expr::unsigned(raw))
+        }
+    }
+}
+
+pub fn bounds(name: &str, pointer_width: u8) -> Result<MachineInt> {
     let bits = match name {
-        "usize" | "isize" => pointer_width,
+        "usize" | "isize" => {
+            ensure!(
+                matches!(pointer_width, 16 | 32 | 64),
+                "unsupported pointer width"
+            );
+            pointer_width
+        }
         "i8" | "u8" => 8,
         "i16" | "u16" => 16,
         "i32" | "u32" => 32,
         "i64" | "u64" => 64,
+        "i128" | "u128" => 128,
         _ => bail!("unsupported integer type {name}"),
     };
-    ensure!(
-        matches!(bits, 8 | 16 | 32 | 64),
-        "unsupported target width {bits}"
-    );
+    let max = u128::MAX >> (128 - bits);
     Ok(if name.starts_with('i') {
-        let half = 1i128 << (bits - 1);
-        (-half, half - 1)
+        MachineInt {
+            bits,
+            min: !((max >> 1) as i128),
+            max: max >> 1,
+        }
     } else {
-        (0, (1i128 << bits) - 1)
+        MachineInt { bits, min: 0, max }
     })
 }
 
 impl Expr {
+    pub fn decimal(s: &str) -> Result<Self> {
+        Ok(if s.starts_with('-') {
+            Self::Int(s.parse()?)
+        } else {
+            Self::unsigned(s.parse()?)
+        })
+    }
+
+    pub fn unsigned(v: u128) -> Self {
+        // Decompose constants above the signed boundary into a sum of
+        // representable integers, keeping the proof language unchanged.
+        if v <= i128::MAX as u128 {
+            Self::Int(v as i128)
+        } else {
+            Self::Int(i128::MAX)
+                .binary(Op::Add, Self::Int(1))
+                .binary(Op::Add, Self::Int((v - (1u128 << 127)) as i128))
+        }
+    }
+
     pub fn binary(self, op: Op, rhs: Self) -> Self {
         use Op::*;
         match (&self, op, &rhs) {
@@ -174,13 +246,30 @@ mod tests {
     use super::*;
     #[test]
     fn target_ranges() {
-        assert_eq!(bounds("usize", 32).unwrap(), (0, 4294967295));
+        assert_eq!(bounds("usize", 32).unwrap().max, u32::MAX as u128);
+        assert_eq!(bounds("isize", 64).unwrap().min, i64::MIN as i128);
+        assert_eq!(bounds("u64", 32).unwrap().max, u64::MAX as u128);
+        assert_eq!(bounds("i128", 32).unwrap().min, i128::MIN);
+        assert_eq!(bounds("u128", 64).unwrap().max, u128::MAX);
+        assert!(bounds("usize", 128).is_err());
+        for i in 0..=255 {
+            assert_eq!(
+                bounds("i8", 32).unwrap().pattern(i).unwrap(),
+                Expr::Int((i as i8) as i128)
+            );
+        }
         assert_eq!(
-            bounds("isize", 64).unwrap(),
-            (i64::MIN as i128, i64::MAX as i128)
+            bounds("i128", 32).unwrap().pattern(u128::MAX).unwrap(),
+            Expr::Int(-1)
         );
-        assert_eq!(bounds("u64", 32).unwrap(), (0, u64::MAX as i128));
-        assert!(bounds("u128", 64).is_err());
+        assert!(bounds("u8", 64).unwrap().pattern(256).is_err());
+        assert!(
+            bounds("i128", 64)
+                .unwrap()
+                .literal(&u128::MAX.to_string())
+                .is_err()
+        );
+        assert!(bounds("u128", 64).unwrap().literal("-1").is_err());
     }
     #[test]
     fn reject_ill_sorted_proofs() {

@@ -21,14 +21,11 @@ pub(super) fn sequence(
     };
     let bytes = match item.as_ref() {
         Ty::Bool => 1,
-        Ty::Int(n) => {
-            let (lo, hi) = bounds(n, c.pointer_width)?;
-            (hi - lo + 1).ilog2() / 8
-        }
+        Ty::Int(n) => bounds(n, c.pointer_width)?.bits / 8,
         _ => bail!("unsupported sequence element"),
     };
     let len = fresh(&format!("{name}.len"), Sort::Int);
-    let limit = bounds("isize", c.pointer_width)?.1 / i128::from(bytes);
+    let limit = bounds("isize", c.pointer_width)?.max as i128 / i128::from(bytes);
     facts.push(Expr::Int(0).binary(Op::Le, len.clone()));
     facts.push(len.clone().binary(Op::Le, Expr::Int(limit)));
     let mut values = vec![Value::Scalar(len, Ty::Int("usize".into()))];
@@ -157,7 +154,7 @@ pub(crate) fn method(c: &Crate, receiver: &Value, name: &str, args: &[Value]) ->
                 .context("missing enum variant")?;
             let hit = tag
                 .clone()
-                .binary(Op::Eq, Expr::Int(shape.discriminant.parse()?));
+                .binary(Op::Eq, Expr::decimal(&shape.discriminant)?);
             if let [default] = args {
                 let ty = &shape.fields.first().context("missing variant field")?.1;
                 let otherwise = fallback(default, ty)?;

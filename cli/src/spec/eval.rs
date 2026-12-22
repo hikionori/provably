@@ -218,19 +218,17 @@ impl Scope<'_> {
                 } else {
                     ensure!(p.path.segments.len() == 2, "unsupported contract path");
                     let ty = &p.path.segments[0].ident.to_string();
-                    let (lo, hi) = bounds(ty, self.krate.pointer_width)?;
-                    int(Expr::Int(
-                        match p.path.segments[1].ident.to_string().as_str() {
-                            "MAX" => hi,
-                            "MIN" => lo,
-                            _ => bail!("unsupported type constant"),
-                        },
-                    ))
+                    let interval = bounds(ty, self.krate.pointer_width)?;
+                    int(match p.path.segments[1].ident.to_string().as_str() {
+                        "MAX" => Expr::unsigned(interval.max),
+                        "MIN" => Expr::Int(interval.min),
+                        _ => bail!("unsupported type constant"),
+                    })
                 }
             }
             E::Lit(l) => match &l.lit {
                 syn::Lit::Bool(b) => boolean(Expr::Bool(b.value)),
-                syn::Lit::Int(n) if n.suffix().is_empty() => int(Expr::Int(n.base10_parse()?)),
+                syn::Lit::Int(n) if n.suffix().is_empty() => int(Expr::unsigned(n.base10_parse()?)),
                 _ => bail!("use boolean or unsuffixed integer literals"),
             },
             E::Field(f) => {
