@@ -35,3 +35,15 @@ The remaining gates include generic and trait instantiation, richer collection m
 - The first remote workflow was canceled by the repository owner while installing AnTT. No hosted CI pass is claimed. Verification runs locally. The workflow skips draft PRs and can run on readiness or manual dispatch.
 
 Next verify generic and trait dispatch, extend the library models, rerun the full test matrix and update this checkpoint. Open issues include the scope of unverified generic instantiations, prefix-limited collection access and consistency of target-specific replay.
+
+## Cross-target and specification checkpoint
+
+The compiler adapter now associates eligible workspace calls with the exact imported Cargo metadata file, definition path hash, crate hash, target and scalar signature. Calls to other packages without a matching selected library stay blocked. Seven Cargo tests passed, including two aliases with the same library name, upstream mutations, a transitive AnTT artifact and opt-in replay. Cache tests hold the executable stable across repeated invocations because its digest is part of the cache key.
+
+Concrete generic functions and local static trait implementations are checked at observed instantiations. Unresolved dispatch and uninstantiated declarations receive no universal claim. The generic selector tests include an ambiguous type stem and a single explicit instance. Inherited preconditions are used at entry and implementation-specific extra requirements are proof obligations.
+
+Partial contract operations require independent definedness proofs. The positive, malformed and unguarded division and unwrap cases passed on both backends. Assertions in specifications, loop measures and invariants can no longer rely on the default value of an undefined quotient. A concrete replay must have defined postconditions. The optional Z3 output for generated regression tests requires a unique permitted value in the machine domain.
+
+Direct drops and transfers of supported scalar Box, Vec and String owners, mutable slice writes and read-only finite Boolean-key maps have [specific models](COLLECTIONS.md). General destructors, escaping loans and arbitrary dynamic container indices remain outside this subset. A real Unicode and CRLF regression checks that diagnostic ranges point into the original source.
+
+A local [installer](INSTALL.md) and [editor integration](INTEGRATIONS.md) are available. The installed verifier and its bundled tools passed an offline project test. No crates or releases have been published.
