@@ -143,41 +143,101 @@ fn z3() -> Result<PathBuf> {
             .find(|p| p.is_file())
             .context("cannot locate Z3. Run bash scripts/bootstrap.sh or set Z3")?;
     }
-    path.canonicalize().context("cannot locate Z3 binary")
+    path.canonicalize().with_context(|| {
+        format!(
+            "cannot locate Z3 binary at {}. Check Z3 or run bash scripts/bootstrap.sh",
+            path.display()
+        )
+    })
+}
+
+fn executable(path: &Path, label: &str) -> Result<()> {
+    let hint = || {
+        format!(
+            "missing or non-executable {label} at {}. Check the override or reinstall from a trusted checkout",
+            path.display()
+        )
+    };
+    let meta = path.metadata().with_context(hint)?;
+    ensure!(meta.is_file(), "{}", hint());
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        ensure!(meta.permissions().mode() & 0o111 != 0, "{}", hint());
+    }
+    Ok(())
 }
 
 fn doctor() -> Result<()> {
     let verified = runtime::doctor()?;
+    let adapter = driver::locate()?;
+    executable(&adapter, "PROVABLY_DRIVER")?;
     println!(
         "compiler {}\nadapter {}",
         driver::TOOLCHAIN,
-        driver::locate()?.display()
+        adapter.display()
     );
     let solver = z3()?;
+    executable(&solver, "Z3")?;
     let out = process::run(Command::new(&solver).arg("--version"), 5000)?;
-    ensure!(out.status.success(), "Z3 failed");
-    println!(
-        "{} ({})",
-        String::from_utf8_lossy(&out.stdout).trim(),
-        solver.display()
+    const EXPECTED: &str = "Z3 version 4.15.4 - 64 bit";
+    let reported = String::from_utf8_lossy(&out.stdout);
+    ensure!(
+        out.status.success() && out.stderr.is_empty() && reported.trim() == EXPECTED,
+        "expected {EXPECTED} at {}, got {:?}. Check Z3 or run bash scripts/bootstrap.sh",
+        solver.display(),
+        reported.trim()
     );
-    let root = tool("ANTT", "antt")
-        .canonicalize()
-        .context("missing ANTT")?;
-    for f in ["target/release/antt", "target/release/antt-core", "lib"] {
-        ensure!(root.join(f).exists(), "missing AnTT component {f}");
+    println!("{EXPECTED} ({})", solver.display());
+    let configured = tool("ANTT", "antt");
+    let root = configured.canonicalize().with_context(|| {
+        format!(
+            "missing AnTT at {}. Check ANTT or run bash scripts/bootstrap.sh",
+            configured.display()
+        )
+    })?;
+    for f in ["target/release/antt", "target/release/antt-core"] {
+        executable(&root.join(f), "AnTT component")?;
     }
+    ensure!(
+        root.join("lib").is_dir(),
+        "missing AnTT library under {}. Run bash scripts/bootstrap.sh",
+        root.display()
+    );
     println!("AnTT {}", root.display());
     let dir = tempfile::tempdir()?;
     let file = dir.path().join("doctor.rs");
-    std::fs::write(&file, "#[ensures(result==x)] fn identity(x:u8)->u8{x}")?;
-    let args = Args::try_parse_from([std::ffi::OsStr::new("provably"), file.as_os_str()])?;
-    let rows = check_verified(&args, &verified, Instant::now())?.reports;
+    std::fs::write(
+        &file,
+        "#[ensures(result==x)] fn identity(x:u8)->u8{x}\n\
+        #[ensures(result==x)] fn boundary(x:u8)->u8{if x==255 {0} else {x}}",
+    )?;
+    use std::ffi::OsStr;
+    let args = Args::try_parse_from([
+        OsStr::new("provably"),
+        file.as_os_str(),
+        OsStr::new("--mode"),
+        OsStr::new("hybrid"),
+    ])?;
+    let rows = check_verified(&args, &verified, Instant::now())
+        .context("compiler or proof smoke test failed. Check PROVABLY_DRIVER and run bash scripts/bootstrap.sh")?.reports;
     ensure!(
-        rows.len() == 1 && rows[0].status == Status::Proven,
-        "proof smoke test failed: {rows:?}"
+        rows.len() == 2
+            && rows.iter().any(|r| r.function == "identity"
+                && r.provenance == mode::Provenance::KernelChecked
+                && r.screening
+                    .as_ref()
+                    .is_some_and(|s| s.unsat == r.obligations && s.unsat > 0))
+            && rows.iter().any(|r| r.function == "boundary"
+                && r.provenance == mode::Provenance::ConcreteCounterexample
+                && r.replay
+                    .as_ref()
+                    .is_some_and(|w| w.value.as_deref() == Some("0u8")
+                        && w.z3_unique_result.as_deref() == Some("255u8"))),
+        "proof or replay smoke test failed. Check the pinned tools and overrides: {rows:?}"
     );
     println!("Compiler, feasibility check, AnTT and core recheck passed");
+    println!("Z3 screening and compiled replay passed. The default mode is strict.");
     Ok(())
 }
 
