@@ -43,8 +43,8 @@ fn manifest(dir: &Path, goals: usize, script: &Script) -> Result<Vec<u8>> {
         "compatible_rattle_revision":"3237c1496bb7566637d2bacf51c67d8c984d4e56",
         "native_extensions":["nat"], "axioms":[], "goals":goals, "sha256":sums,
     });
-    if !script.ring.is_empty() {
-        manifest["ring_goals"] = json!(script.ring);
+    if let Some(tactic) = script.plan.tactic {
+        manifest[format!("{}_goals", tactic.name())] = json!(script.plan.goals);
     }
     Ok(serde_json::to_vec_pretty(&manifest)?)
 }

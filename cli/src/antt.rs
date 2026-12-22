@@ -15,23 +15,92 @@ use std::{
     process::{Command, Output},
 };
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Reflection {
+    Ring,
+    Linarith,
+    Nlinarith,
+}
+
+impl Reflection {
+    fn name(self) -> &'static str {
+        match self {
+            Self::Ring => "ring",
+            Self::Linarith => "linarith",
+            Self::Nlinarith => "nlinarith",
+        }
+    }
+
+    fn refused(self, message: &str) -> bool {
+        // Failure to construct the final 'tt' is a normal refusal only for
+        // the specific reflected decision procedure used in this goal.
+        match self {
+            Self::Ring => {
+                message.contains("expected type `Alike ℕ_setting ")
+                    && message.contains("SidesDiffer")
+            }
+            // On large examples the pretty-printer first shows 'Passes' and
+            // then the normalized mismatch as a separate comparison.
+            Self::Linarith | Self::Nlinarith => {
+                message.contains("`NotByTheseFacts`") && message.contains("`Unit")
+            }
+        }
+    }
+}
+
+#[derive(Default)]
+struct Plan {
+    tactic: Option<Reflection>,
+    // Sorted original goal indices, populated only after a tactic refusal.
+    goals: Vec<usize>,
+}
+
+impl Plan {
+    fn retry(problem: &Problem, refused: &[usize]) -> Option<Reflection> {
+        let mut choices = refused
+            .iter()
+            .map(|i| encoding::fallback(&problem.goals[*i]));
+        let choice = choices.next()??;
+        choices
+            .all(|candidate| candidate == Some(choice))
+            .then_some(choice)
+    }
+
+    fn for_goal(&self, i: usize) -> Option<Reflection> {
+        self.goals.binary_search(&i).ok().and(self.tactic)
+    }
+
+    fn ordered(&self) -> bool {
+        matches!(
+            self.tactic,
+            Some(Reflection::Linarith | Reflection::Nlinarith)
+        )
+    }
+}
+
 #[derive(Default)]
 struct Script {
     source: String,
-    // Sorted original goal indices. Only populated after a tactic refusal.
-    ring: Vec<usize>,
+    plan: Plan,
 }
 
 impl Script {
-    // Exact import closures of our two generated preludes at the pinned
+    // Exact import closures of our generated preludes at the pinned
     // revision. Never take module names or paths from a stored certificate.
     fn modules(&self) -> impl Iterator<Item = &'static str> {
-        let dependencies = if self.ring.is_empty() {
+        let dependencies = if self.plan.tactic.is_none() {
             "std.Path"
         } else {
             include_str!("antt/ring-modules.txt")
         };
-        iter::once("provably").chain(dependencies.lines())
+        let extra = if self.plan.ordered() {
+            include_str!("antt/order-modules.txt")
+        } else {
+            ""
+        };
+        iter::once("provably")
+            .chain(dependencies.lines())
+            .chain(extra.lines())
     }
 }
 
@@ -154,14 +223,10 @@ fn report(out: &Output, count: usize, script: &Script) -> Result<Vec<usize>> {
             item["status"] == "rejected"
                 && !errors.is_empty()
                 && errors.iter().all(|e| {
-                    // A failed reflected identity does not typecheck at the
-                    // generated 'tt'. Other type errors remain tool errors.
                     matches!(e["kind"].as_str(), Some("NoProofFound" | "TacticRefused"))
-                        || (script.ring.binary_search(&i).is_ok()
-                            && e["kind"] == "TypeMismatch"
-                            && e["message"].as_str().is_some_and(|s| {
-                                s.contains("expected type `Alike ℕ_setting ")
-                                    && s.contains("SidesDiffer")
+                        || (e["kind"] == "TypeMismatch"
+                            && script.plan.for_goal(i).is_some_and(|tactic| {
+                                e["message"].as_str().is_some_and(|s| tactic.refused(s))
                             }))
                 }),
             "AnTT failed at goal{i}: {}",
@@ -196,9 +261,13 @@ fn check(
         .to_str()
         .context("unsupported non-UTF8 AnTT library path")?;
     let mut mounts = json!({"std":lib});
-    if !script.ring.is_empty() {
+    if script.plan.tactic.is_some() {
         mounts["solver"] = json!(format!("{lib}/solver"));
         mounts["native"] = json!(format!("{lib}/native"));
+    }
+    if script.plan.ordered() {
+        mounts["reals"] = json!(format!("{lib}/reals"));
+        mounts["solver_examples"] = json!(format!("{lib}/solver/examples"));
     }
     fs::write(
         dir.join("antt-project.json"),
@@ -304,12 +373,12 @@ struct Attempt {
 }
 
 fn solve(problem: &Problem, antt: &Path, timeout_ms: u64) -> Result<Attempt> {
-    let mut ring = vec![];
+    let mut plan = Plan::default();
     loop {
         let project = tempfile::tempdir()?;
         let script = Script {
-            source: encoding::module(problem, &ring)?,
-            ring,
+            source: encoding::module(problem, &plan)?,
+            plan,
         };
         let refused = check(
             antt,
@@ -321,13 +390,13 @@ fn solve(problem: &Problem, antt: &Path, timeout_ms: u64) -> Result<Attempt> {
         // The imported solver has a much larger closure. Retry exactly once
         // when it could close the whole problem. No partially checked files
         // from the failed attempt enter the new project.
-        if script.ring.is_empty()
-            && !refused.is_empty()
-            && refused
-                .iter()
-                .all(|i| encoding::nonlinear_identity(&problem.goals[*i].claim))
+        if script.plan.tactic.is_none()
+            && let Some(tactic) = Plan::retry(problem, &refused)
         {
-            ring = refused;
+            plan = Plan {
+                tactic: Some(tactic),
+                goals: refused,
+            };
             continue;
         }
         return Ok(Attempt {

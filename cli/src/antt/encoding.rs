@@ -1,5 +1,6 @@
 //! Total integer and boolean expressions lowered to native naturals. Only the
 //! validated IR determines terms. User text is never spliced into declarations.
+use super::{Plan, Reflection};
 use crate::ir::{Expr, Goal, Op, Problem, Sort};
 use anyhow::{Result, bail, ensure};
 use std::fmt::Write;
@@ -290,7 +291,7 @@ fn declaration(
     vars: &[(String, Sort)],
     i: usize,
     g: &Goal,
-    ring: bool,
+    tactic: Option<Reflection>,
 ) -> Result<()> {
     let mut facts = Vec::new();
     for fact in &g.facts {
@@ -329,56 +330,120 @@ fn declaration(
         ensure!(s.len() <= MAX_MODULE, "unsupported: AnTT module size limit");
     }
     conclusion(s, &env, &facts, &g.claim)?;
-    write!(s, "goal{i} {} = ", names.join(" ")).unwrap();
-    if ring {
-        s.push_str("ring ⦃T = ℕ_setting⦄ (reify atoms) tt\n");
-    } else {
-        s.push_str("first_of (");
-        if let Some(j) = equality {
-            write!(s, "simp h{j}, ").unwrap();
+    write!(s, "goal{i} {} =", names.join(" ")).unwrap();
+    match tactic {
+        None => {
+            s.push_str(" first_of (");
+            if let Some(j) = equality {
+                write!(s, "simp h{j}, ").unwrap();
+            }
+            s.push_str("omega, grind)\n");
         }
-        s.push_str("omega, grind)\n");
+        Some(Reflection::Ring) => s.push_str(" ring ⦃T = ℕ_setting⦄ (reify atoms) tt\n"),
+        Some(order) => {
+            s.push('\n');
+            s.push_str(include_str!("order.antt.inc"));
+            write!(s, "    {} (over L", order.name()).unwrap();
+            for j in 0..facts.len() {
+                write!(s, " & h{j}").unwrap();
+            }
+            s.push_str(") (reify atoms) found tt\n");
+        }
     }
     ensure!(s.len() <= MAX_MODULE, "unsupported: AnTT module size limit");
     Ok(())
 }
 
-/// Restrict reflection to polynomial identities. After pair encoding even a
-/// signed subtraction here contains only addition and multiplication on ℕ.
-pub(super) fn nonlinear_identity(claim: &Expr) -> bool {
-    fn degree(e: &Expr) -> Option<u8> {
-        match e {
-            Expr::Int(_) => Some(0),
-            Expr::Var(_) => Some(1),
-            Expr::Binary(Op::Add | Op::Sub, a, b) => Some(degree(a)?.max(degree(b)?)),
-            Expr::Binary(Op::Mul, a, b) => Some(degree(a)?.saturating_add(degree(b)?)),
-            _ => None,
-        }
-    }
-    let Expr::Binary(Op::Eq, a, b) = claim else {
-        return false;
-    };
-    matches!((degree(a), degree(b)), (Some(l), Some(r)) if l.max(r) > 1)
+/// Classify only syntactic polynomials. Signed subtraction is safe here
+/// because cross-addition in the encoding eliminates every such subtraction.
+struct Polynomial {
+    degree: u8,
+    // Estimate before collecting like terms, saturated above omega's cutoff.
+    terms: u8,
 }
 
-pub(super) fn module(problem: &Problem, ring: &[usize]) -> Result<String> {
+fn polynomial(e: &Expr) -> Option<Polynomial> {
+    match e {
+        Expr::Int(_) => Some(Polynomial {
+            degree: 0,
+            terms: 1,
+        }),
+        Expr::Var(_) => Some(Polynomial {
+            degree: 1,
+            terms: 1,
+        }),
+        Expr::Binary(op @ (Op::Add | Op::Sub | Op::Mul), a, b) => {
+            let (a, b) = (polynomial(a)?, polynomial(b)?);
+            Some(if *op == Op::Mul {
+                Polynomial {
+                    degree: a.degree.saturating_add(b.degree),
+                    terms: a.terms.saturating_mul(b.terms),
+                }
+            } else {
+                Polynomial {
+                    degree: a.degree.max(b.degree),
+                    terms: a.terms.saturating_add(b.terms),
+                }
+            })
+        }
+        _ => None,
+    }
+}
+
+/// Only retry classes where the checked solver library has improved on
+/// native tactics. Reject a large hypothesis set before building products.
+pub(super) fn fallback(goal: &Goal) -> Option<Reflection> {
+    let Expr::Binary(op @ (Op::Eq | Op::Le | Op::Lt), a, b) = &goal.claim else {
+        return None;
+    };
+    let (left, right) = (polynomial(a)?, polynomial(b)?);
+    if *op == Op::Eq {
+        return (left.degree.max(right.degree) > 1).then_some(Reflection::Ring);
+    }
+    if left.degree != right.degree || left.degree < 2 {
+        return None;
+    }
+    let mut facts = vec![];
+    for f in &goal.facts {
+        flatten(f, &mut facts);
+    }
+    if facts.len() > 16 {
+        return None;
+    }
+    let mut relation = false;
+    for f in facts {
+        let Expr::Binary(Op::Lt | Op::Le, a, b) = f else {
+            return None;
+        };
+        let (l, r) = (polynomial(a)?.degree, polynomial(b)?.degree);
+        relation |= l > 0 && r > 0;
+    }
+    match left.degree {
+        2 if relation => Some(Reflection::Nlinarith),
+        _ if left.terms.max(right.terms) > 64 => Some(Reflection::Linarith),
+        _ => None,
+    }
+}
+
+pub(super) fn module(problem: &Problem, plan: &Plan) -> Result<String> {
     problem.validate()?;
     ensure!(
         problem.vars.len() <= 1024 && problem.goals.len() <= 4096,
         "unsupported: AnTT problem size limit"
     );
     let mut src="from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌, ◌*◌, ◌/◌, ◌%◌, ◌<◌, ◌≤◌, min\nfrom std.Path use ◌≡◌\n".to_owned();
-    if !ring.is_empty() {
+    if plan.ordered() {
+        src.push_str(
+            "use reals.Rational.Rat\nuse reals.Rational.RatLaws\n\
+            from solver_examples.Rational use ℚ_ring\nfrom solver.Ordered use Ordered\n\
+            from solver.Ring use atoms\n\
+            from solver.Linarith use Linear, of_ring, linarith, nlinarith, over, found, ◌&◌\n",
+        );
+    } else if plan.tactic == Some(Reflection::Ring) {
         src.push_str("from solver.Records use ℕ_setting\nfrom solver.Ring use atoms, ring\n");
     }
     for (i, g) in problem.goals.iter().enumerate() {
-        declaration(
-            &mut src,
-            &problem.vars,
-            i,
-            g,
-            ring.binary_search(&i).is_ok(),
-        )?;
+        declaration(&mut src, &problem.vars, i, g, plan.for_goal(i))?;
     }
     Ok(src)
 }

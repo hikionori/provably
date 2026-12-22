@@ -32,7 +32,7 @@ Consult [the core checker manual](https://github.com/anthropics/rattle/blob/3237
 - [The upstream soundness record](https://github.com/anthropics/rattle/blob/3237c1496bb7566637d2bacf51c67d8c984d4e56/antt/docs/soundness-record.md) and `docs/what-accepted-says.md` describe stale accepted results from retained caches and linked builds, incomplete discovery through deep paths or links, changes to implicitly elaborated axioms, and name or operator resolution mistakes. Several ledger entries concern older implementations. Never share a mutable cache between checks, load external interface files for final proofs, or change sources, mounts or outputs while a check is running.
 - Native `ℕ` subtraction truncates at zero. Native `n / 0` returns zero and `n % 0` returns `n` (`crates/antt-native/modules/Nat.antt`). A Rust division needs a separate nonzero-divisor obligation. Machine arithmetic also needs bounds, including the signed minimum divided or remaindered by negative one.
 - `omega` handles linear arithmetic, can normalize some products and can split on truncated subtraction. Products of two unknowns can remain independent atoms. `grind` can exploit order information about products and equalities. `first_of` can try other tactics such as `simp` when a tactic refuses. Resource bounds and incompleteness still apply. See `docs/primer-tactics.md`.
-- At this revision `ring` and `linarith` are library proof functions. See `docs/primer.md` §6.3 and `lib/README.md` under the solver library. Both require an algebraic structure and reification. Provably uses `ring` on naturals. The separate `linarith` solver needs an ordered ring, which the naturals with truncated subtraction cannot supply.
+- At this revision `ring`, `linarith` and `nlinarith` are library proof functions. See `docs/primer.md` §6.3 and `lib/README.md` under the solver library. All three require an algebraic structure and reification. Provably uses `ring` on naturals and a checked rational order for the two inequality solvers.
 
 ## Encoding the verification conditions
 
@@ -62,9 +62,9 @@ The kernel checks the bounds and every generated case. Every admitted integer in
 
 ### Checked polynomial identities
 
-The normal project has two modules. Only if all remaining refusals are nonlinear polynomial equalities does Provably retry with `solver.Ring`. A candidate may use variables, integer literals, addition, mathematical subtraction and multiplication. Its syntactic degree must exceed one. Cross-adding the two parts of signed integers turns subtraction into addition on the other side of an equality. Truncated subtraction, division, remainder, conditionals and inequalities are ineligible.
+The normal project has two modules. A retry requires **every** refusal to qualify for the same proof function. Mixed failures, tool errors and timeouts do not trigger a retry. A candidate polynomial may use variables, integer literals, addition, mathematical subtraction and multiplication. Its syntactic degree must exceed one. Cross-adding the two parts of signed integers turns subtraction into addition on the other side of a comparison. Truncated subtraction, division, remainder and conditionals are ineligible.
 
-The retry changes only the imports and the refused proof bodies. The original statements, premises, goal numbers and successful proof bodies stay intact. `ring ⦃T = ℕ_setting⦄ (reify atoms) tt` checks a polynomial identity by reflection in the natural-number semiring. It cannot use hypotheses to justify an otherwise false identity. A mismatch between normalized polynomials counts as a refusal, which still requires separate counterexample validation. The retry gets a fresh directory and the same per-process timeout. Both kernels must accept the result. The checked import closure at this pin contains 64 modules including the generated program, all built afresh without user axioms. Its exact list is checked against [ring-modules.txt](../cli/src/antt/ring-modules.txt) plus `provably`.
+The retry changes only the imports and the refused proof bodies. The original statements, premises, goal numbers and successful proof bodies stay intact. `ring ⦃T = ℕ_setting⦄ (reify atoms) tt` checks a polynomial **equality** by reflection in the natural-number semiring. It cannot use hypotheses to justify an otherwise false identity. A mismatch between normalized polynomials counts as a refusal, which still requires separate counterexample validation. The retry gets a fresh directory and the same per-process timeout. Both kernels must accept the result. The checked import closure at this pin contains 64 modules including the generated program, all built afresh without user axioms. Its exact list is checked against [ring-modules.txt](../cli/src/antt/ring-modules.txt) plus `provably`.
 
 The [binomial example](../samples/polynomial.rs) states an identity of mathematical integers over two `u64` inputs. No machine multiplication is executed. In a degree sweep, `omega` and `grind` closed the expansions through degree six and refused the seventh. Reflection closed degree seven. Loading and checking the larger library can take several seconds. The integration test also changes a coefficient from 21 to 20 and requires rejection.
 
@@ -73,9 +73,24 @@ cargo provably check samples/polynomial.rs --function binomial_seven
 cargo test --locked -p cargo-provably --test antt_polynomial -- --include-ignored
 ```
 
+### Checked polynomial inequalities
+
+An inequality retry requires equal syntactic degrees of at least two on both sides and at most 16 premises after splitting conjunctions. Every premise must itself be a polynomial order comparison.
+
+* For a quadratic inequality with a premise relating two nonconstant expressions, `nlinarith` can use products of facts. For example, `a ≤ b` and `x ≤ y` imply `a*y + b*x ≤ a*x + b*y` because `(b − a)(y − x) ≥ 0`.
+* Otherwise, when either side would expand to more than 64 monomials before collection, `linarith` can reason linearly about polynomial terms. This heuristic targets a documented expansion limit in `omega`. Only the checked proof justifies acceptance.
+
+The generated [order construction](../cli/src/antt/order.antt.inc) supplies `solver.Linarith` with the ordered rational ring. It defines strict order by negating reverse non-strict order and uses the pinned rational laws, including decidability and stability. AnTT checks the construction in each selected proof body, including the proof that zero is strictly below one. Its solver proves the original natural-number comparison by casting into that ring. No rational arithmetic or approximation is performed in Rust.
+
+The generated project mounts `solver_examples.Rational` for its definition of `ℚ_ring`. The upstream examples project permits a law of excluded middle axiom. **Provably does not grant that permission.** This particular dependency closure requires no such axiom. The checker verifies the same native-extension and zero-axiom policy on every module, including 46 [additional modules](../cli/src/antt/order-modules.txt), for a total of 110. Both examples in [polynomial_order.rs](../samples/polynomial_order.rs) were refused by the normal tactics. Allow time for the full dependency check on a busy machine.
+
+```sh
+cargo provably check samples/polynomial_order.rs --timeout-ms 90000
+```
+
 ## Stored proofs
 
-An export is for a single verification problem. Use an empty or new directory. `problem.json` is the input including typed variables, assumptions, goals and spans. `Lib.antt` is the readable translation. `core/` contains whole, checked `.oantt` modules. `manifest.json` records the compatible pin, native extension, goal count, optional `ring_goals` indices and checksums. The CLI adds `binding.json` for comparisons with a new compiler capture. The bundle does not include incremental records.
+An export is for a single verification problem. Use an empty or new directory. `problem.json` is the input including typed variables, assumptions, goals and spans. `Lib.antt` is the readable translation. `core/` contains whole, checked `.oantt` modules. `manifest.json` records the compatible pin, native extension, goal count, checksums and, when reflection was used, the selected `ring_goals`, `linarith_goals` or `nlinarith_goals` indices. The CLI adds `binding.json` for comparisons with a new compiler capture. The bundle does not include incremental records.
 
 `proof-dependencies.json` indexes the evidence. Each goal entry has the original position in `problem.json`. Entries for premises and claims are SHA-256 digests of their compact serde JSON expressions. Compare them only with the same variable table, identified by `variables_sha256`. Equal digests identify repeated formulas. They do not establish why the translator was entitled to add a premise. The index lists content hashes of the transitive definitions in each **statement**, the kernel's counts of dependencies including the **body**, and the number of items using native code. The full proof body remains in the checked module. The recheck rebuilds the index from the stored problem and the checker output. The caller must separately track and verify Rust dependencies.
 
