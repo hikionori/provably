@@ -460,3 +460,78 @@ fn read_only_collection_faults_have_models() {
         check_failure(&r, name, "ensures");
     }
 }
+
+#[path = "../../samples/maps.rs"]
+mod maps;
+const MAPS: &str = include_str!("../../samples/maps.rs");
+
+#[test]
+fn compiled_observations_cover_every_boolean_domain() {
+    use std::collections::{HashMap, HashSet};
+    for mask in 0..4 {
+        let keys: HashSet<bool> = [false, true]
+            .into_iter()
+            .filter(|&k| mask & (1 << (k as u8)) != 0)
+            .collect();
+        let flags: HashMap<bool, bool> = keys.iter().map(|&k| (k, !k)).collect();
+        let prices: HashMap<bool, u16> = keys
+            .iter()
+            .map(|&k| (k, if k { u16::MAX } else { 0 }))
+            .collect();
+        assert_eq!(maps::count(&keys), keys.len());
+        for key in [false, true] {
+            assert_eq!(maps::other(&keys, key), keys.contains(&!key));
+            if keys.contains(&key) {
+                assert_eq!(maps::require_flag(&flags, key), !key);
+            }
+            assert_eq!(
+                maps::lookup(&prices, key, 123),
+                prices.get(&key).copied().unwrap_or(123)
+            );
+        }
+    }
+}
+
+#[test]
+#[ignore = "requires the compiler adapter, Z3 and AnTT"]
+fn exact_map_domain_and_index_guards() {
+    for backend in ["z3", "antt"] {
+        let r = verify(MAPS, backend, true);
+        assert_eq!(r["results"].as_array().unwrap().len(), 4);
+    }
+    let r = verify(
+        &MAPS
+            .replace("#[requires(enabled.contains_key(key))]", "")
+            .replace("prices[&premium]", "default")
+            .replace("flags.contains(&!key)", "flags.contains(&key)")
+            .replace("    flags.len()", "    0"),
+        "z3",
+        false,
+    );
+    check_failure(&r, "require_flag", "map key absent");
+    for f in ["lookup", "count", "other"] {
+        check_failure(&r, f, "ensures");
+    }
+}
+
+#[test]
+#[ignore = "requires the compiler adapter and Z3"]
+fn map_model_rejects_custom_hashers_other_keys_and_mutation() {
+    let r = verify(
+        r#"
+    #[ensures(result <= 2)]
+    fn custom(m:&std::collections::HashMap<bool,u8,std::hash::BuildHasherDefault<std::hash::DefaultHasher>>)->usize {m.len()}
+    #[ensures(result <= 2)]
+    fn other_keys(m:&std::collections::HashSet<u8>)->usize {m.len()}
+    #[ensures(result <= 2)]
+    fn mutable(m:&mut std::collections::HashMap<bool,u8>)->usize {m.len()}
+    #[ensures(result==m.get(0).unwrap_or(1))]
+    fn bad_spec(m:&std::collections::HashMap<bool,u8>)->u8{0}
+    "#,
+        "z3",
+        false,
+    );
+    for name in ["custom", "other_keys", "mutable", "bad_spec"] {
+        assert_ne!(row(&r, name)["status"], "Proven", "{name}");
+    }
+}

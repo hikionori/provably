@@ -1,0 +1,94 @@
+# Collection contracts
+
+Try the examples with a compatible compiler adapter, Z3 and AnTT installed.
+
+```sh
+cargo provably check samples/telemetry.rs --backend antt
+cargo provably check samples/collections.rs --backend z3
+cargo provably check samples/maps.rs --backend z3
+```
+
+## Fixed arrays
+
+Arrays up to 256 elements are finite products. Aggregate layouts also have a
+budget of 1,024 nodes and depth 32. Symbolic indices select scalar elements by
+conditional expressions. A symbolic assignment replaces each element at index
+`j` with `if index == j { new } else { old }`. Rust's bounds check is a proof
+obligation. Specification indexing requires a statically in-bounds index.
+`forall(0, 4, |i| ...)` and `exists(0, 4, |i| ...)` expand over the half-open
+range from zero through three. The bounds must reduce to integer constants with a
+nonempty range of at most 64 values. Nested quantifiers are unsupported.
+This is a complete check over the stated finite range.
+
+## Slices, vectors and text
+
+A shared slice of booleans or primitive integers has a symbolic length and
+a prefix of 16 symbolic values. The same model applies to shared
+`Vec<T, Global>`. Length ranges over all possible Rust lengths from zero to
+`isize::MAX / size_of::<T>()` on the compilation target. It can exceed 16.
+Each executable element read has two independent obligations.
+
+1. The index is less than the actual length.
+2. The index is less than 16, so the selected value exists in the model.
+
+Failure of the second obligation describes a verification limit. A model
+showing index 16 and length 17 does not establish a Rust panic. Use an
+explicit precondition when the operation is intended only for the prefix.
+No result on that restricted domain establishes correctness for larger indices.
+
+In a contract, `data.get(i).is_some()` and `data.get(i).is_none()` observe
+membership at a mathematical integer index. Negative indices are absent.
+`data.get(i).unwrap_or(default)` requires a supported literal or quantifier
+index below 16. It returns the default for padded positions past the actual
+length, so a property cannot observe those arbitrary symbolic cells.
+`&str` and `&String` expose `len()` in UTF-8 bytes and `is_empty()`. Character
+count, slicing and byte reads on text remain unsupported.
+
+## Option, Result and borrowed Box
+
+Pattern matching uses the compiler discriminant and only the corresponding
+payload. Supported total observations include `is_some()`, `is_none()`,
+`is_ok()`, `is_err()` and `unwrap_or(default)` for a scalar successful value
+in a type with no destructor. The default is an ordinary evaluated argument.
+
+For `&Box<T, Global>` or `&mut Box<T, Global>` where `T` is an integer or bool,
+write `**x` in contracts and `*x.as_ref()` or `*x.as_mut()` in the executable
+body. The corresponding explicit `Deref` and `DerefMut` calls are supported.
+A mutable loan denotes the original contained value and can be reborrowed.
+The syntax `**x` in executable code currently produces raw pointer operations
+outside the supported MIR. Owned boxes, allocation, deallocation, custom
+allocators and nested boxes are unsupported.
+
+## Maps and sets with boolean keys
+
+`&HashMap<bool, V>`, for a primitive integer or boolean value type, and
+`&HashSet<bool>` use the two exact membership bits for false and true.
+A map also has two symbolic payloads, observed only when present. All four
+domains, both keys and every possible payload are represented. Length is the
+sum of the membership indicators. The verifier can check `len()`,
+`is_empty()`, `contains_key(&k)`, `contains(&k)` and `map[&k]` on the
+corresponding collection. An index operation must prove the key is present.
+
+Use logical, unborrowed keys in contracts. For example,
+`prices.get(premium).unwrap_or(default)` denotes the price when the entry
+exists and the fallback otherwise. The executable body can use an explicit
+`contains_key` branch before indexing. A contract can also observe
+`get(key).is_some()` or `get(key).is_none()`.
+
+The model requires the standard library definitions, default random state
+and global allocator, resolved by the compiler. Custom hashers could panic
+or have side effects. They are unsupported, as are mutation, nonboolean
+keys, iteration order and capacity. No assumption about collision freedom
+is used.
+
+## Trust boundary
+
+Library models rely on the documented sequential behavior of the exact
+standard library operations selected by the compiler adapter, including
+index checks and valid input layouts. The verifier does not symbolically
+execute standard library internals. Rust must accept the original borrows.
+The proof concerns contract observations, machine arithmetic and modeled
+panics. It gives no guarantee about memory consumption, allocation failure
+or external code. A backend proof rechecks the translated obligations
+under these assumptions. See [ownership](OWNERSHIP.md) and the
+[trust model](TRUST_MODEL.md).

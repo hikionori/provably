@@ -1,8 +1,11 @@
 # Ownership and state transitions
 
-This is the design decision for an initial subset. At baseline
-`2ab8076` the verifier accepts only unsigned, by-value parameters. See
-[implementation status](IMPLEMENTATION_STATUS.md) for what can be used today.
+The verification model supports a restricted set of Rust values and loans.
+[Storage](../samples/storage.rs) demonstrates checked constructors, fields,
+reborrowing, early returns and modular calls. [Telemetry](../samples/telemetry.rs)
+covers tuples, enum matches, symbolic array writes and moves out of fields.
+[Collection models](COLLECTIONS.md) describe the supported standard types.
+See [implementation status](IMPLEMENTATION_STATUS.md) for project-wide limits.
 
 ## Decision
 
@@ -43,9 +46,9 @@ contract or checked frame says so.
   relation over entry and exit values suffices. Aeneas offers a direction for
   richer borrows, at the cost of modeling region endings and returned loans.
 
-None of these projects is a dependency of the proposed ownership rules. The
-comparison informs a smaller translation that can use the same scalar proof
-backends as ordinary arithmetic.
+The implementation uses the same scalar proof backends for these value
+relations as for ordinary arithmetic. It has no dependency on the ownership
+mechanisms in the three comparison projects.
 
 ## Semantics and admission criteria
 
@@ -61,8 +64,10 @@ backends as ordinary arithmetic.
 3. A local borrow of a statically known place denotes that same place.
    Writing through a reborrow updates the original slot. Reading a copied scalar
    yields a snapshot. The compiler must accept all uses after a move or borrow.
-   If a binding can point to different places, reject it until the translation
-   models that choice on each path.
+   Branch-dependent choices are tracked separately on each path. Array indices
+   are captured when the loan is created. A move invalidates the source
+   place. A partial move leaves disjoint fields intact and blocks reads of
+   the entire object until the missing field is restored.
 4. Snapshot input values before the first instruction. In postconditions,
    `old(...)` reads this snapshot. A mutable referent's current fields refer to
    the state at that return, including early returns. Check arithmetic safety
@@ -72,15 +77,41 @@ backends as ordinary arithmetic.
    obligations** for constructed outputs and borrowed state returned to the
    caller. Temporary violation inside a function is permitted while the
    affected state remains unobservable outside that function. Require
-   restoration before any escape or transfer of ownership. On the first
-   implementation, reject transfers that cannot discharge that check.
-   No proof implies that external safe Rust callers preserve these invariants.
+   restoration at verified boundaries. A call checks the invariants for the
+   values actually passed. A scalar field borrowed alone has no information
+   about its parent, whose invariant is checked again when that parent
+   crosses a boundary. An external Rust caller must establish all entry
+   invariants. Deriving `Verify` does not enforce them at runtime.
 6. Reject raw pointers, unsafe operations, interior mutability, unknown
    destructors, address observations, user-defined dereferencing or indexing,
    returning references and aggregates carrying loans. Do not assume that
    arbitrary code run by an implicit drop is pure. Validity is conditional on
    the input satisfying Rust's safety requirements, including any unsafe code
    in the surrounding program.
+
+## What a call establishes
+
+A postcondition observes the original argument binding. For a by-value
+argument this is the entry value, even after reassignment. For a mutable
+reference it is the current state of the original lender. Rebinding a local
+name does not change the postcondition subject. A callee's mutable arguments
+get fresh poststate values, constrained only by their types, checked
+invariants, frames and postconditions. A caller that needs the original
+capacity of a storage object can require an explicit
+`#[frame(self.capacity)]` on the callee. The frame generates an equality
+obligation equivalent to `self.capacity == old(self.capacity)`.
+
+An invariant must type-check even on a payload that never occurs, such as
+`None` returned from a function with result `Option<T>`. The verifier checks
+each declaration against an independent scratch value. Only active payloads
+contribute facts and goals in a proof. Tag guards use the compiler's logical
+discriminants, including signed and 128-bit representations.
+
+The verifier delegates lifetime evidence to the compiler's borrow checker.
+There is no independent lifetime reconstruction, heap, deallocation,
+unwinding or destructor model. Borrowed collection and Box operations rely
+on separately listed library semantics. Internal mutations are proved on
+normal returns. No guarantee about unwinding through other code follows.
 
 ## Expansion criteria
 
