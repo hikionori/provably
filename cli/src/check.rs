@@ -5,11 +5,13 @@ use crate::{
     cache::Cache,
     diagnostics::{Report, Status},
     execute::{self, Registry},
+    ir::Problem,
     mir_data::{Body, Crate, Term},
     replay,
     smt::{Answer, Solver},
+    spec::Specification,
 };
-use anyhow::Result;
+use anyhow::{Result, ensure};
 mod workspace;
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -52,16 +54,27 @@ fn tool_error(r: &mut Report, e: anyhow::Error) {
     r.set(status, message);
 }
 
+struct Query<'a> {
+    c: &'a Crate,
+    body: &'a Body,
+    spec: &'a Specification,
+    p: Problem,
+    inputs: usize,
+    selected: bool,
+    answers: Vec<Answer>,
+    batch_failures: Option<Vec<usize>>,
+}
+
 impl Settings<'_> {
-    fn prove(
+    fn prepare<'a>(
         &self,
-        c: &Crate,
-        reg: &Registry<'_>,
+        c: &'a Crate,
+        reg: &'a Registry<'a>,
         name: &str,
         r: &mut Report,
         selected: bool,
-    ) -> Result<()> {
-        let (body, s) = &reg[name];
+    ) -> Result<Option<Query<'a>>> {
+        let (body, spec) = &reg[name];
         let (p, inputs) = match execute::generate(c, reg, name, self.max_steps) {
             Ok(p) => p,
             Err(e) => {
@@ -74,7 +87,7 @@ impl Settings<'_> {
                     },
                     reason,
                 );
-                return Ok(());
+                return Ok(None);
             }
         };
         r.obligations = p.goals.len();
@@ -86,7 +99,7 @@ impl Settings<'_> {
                 Status::Proven,
                 "Reused a successful Z3 check of the identical problem",
             );
-            return Ok(());
+            return Ok(None);
         }
         let (sat, answers) = self.solver.check(&p, self.backend == "z3")?;
         match sat {
@@ -96,15 +109,71 @@ impl Settings<'_> {
                     "contradictory preconditions, assumptions or input invariants",
                 );
                 r.code = "PV0006";
-                return Ok(());
+                return Ok(None);
             }
             Answer::Unknown => {
                 r.set(Status::Unknown, "entry feasibility unchecked");
-                return Ok(());
+                return Ok(None);
             }
             Answer::Sat => {}
         }
-        let failures = if let Some(dir) = self.against.filter(|_| selected) {
+        Ok(Some(Query {
+            c,
+            body,
+            spec,
+            p,
+            inputs,
+            selected,
+            answers,
+            batch_failures: None,
+        }))
+    }
+
+    /// Batching is an optimization only. A timeout, protocol mismatch or
+    /// backend error discards the whole batch. No proof is then reused.
+    fn batch(&self, queries: &mut [&mut Query<'_>]) {
+        if self.backend != "antt"
+            || self.export.is_some()
+            || self.against.is_some()
+            || queries.len() < 2
+        {
+            return;
+        }
+        let problems = queries.iter().map(|q| &q.p).collect::<Vec<_>>();
+        let Ok(failures) = antt::batch(&problems, self.antt, self.solver.timeout_ms) else {
+            return;
+        };
+        if failures.len() != problems.len()
+            || failures
+                .iter()
+                .zip(&problems)
+                .any(|(ids, p)| ids.iter().any(|&i| i >= p.goals.len()))
+        {
+            return;
+        }
+        for (q, ids) in queries.iter_mut().zip(failures) {
+            q.batch_failures = Some(ids);
+        }
+    }
+
+    fn finish(&self, query: Query<'_>, r: &mut Report) -> Result<()> {
+        let Query {
+            c,
+            body,
+            spec: s,
+            p,
+            inputs,
+            selected,
+            answers,
+            batch_failures,
+        } = query;
+        let failures = if let Some(refused) = batch_failures {
+            ensure!(
+                self.backend == "antt" && self.export.is_none() && self.against.is_none(),
+                "invalid proof batch"
+            );
+            refused
+        } else if let Some(dir) = self.against.filter(|_| selected) {
             let expected = binding::metadata(c, r, self.source)?;
             if let Err(e) = binding::check(dir, &expected, &p) {
                 r.set(Status::Blocked, format!("proof binding mismatch: {e:#}"));
@@ -127,6 +196,10 @@ impl Settings<'_> {
                 .filter_map(|(i, v)| (*v != Answer::Unsat).then_some(i))
                 .collect::<Vec<_>>()
         };
+        ensure!(
+            failures.iter().all(|i| *i < p.goals.len()),
+            "unknown goal index"
+        );
         if failures.is_empty() {
             if let Some(dir) = self.export.filter(|_| selected) {
                 binding::write(dir, &binding::metadata(c, r, self.source)?)?;

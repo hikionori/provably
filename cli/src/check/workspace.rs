@@ -153,37 +153,65 @@ impl Settings<'_> {
                 }
                 break;
             }
-            let batch = ready
-                .into_iter()
-                .map(|k| {
-                    let (deps, r) = pending.remove(&k).unwrap();
-                    (k, deps, r)
-                })
-                .collect::<Vec<_>>();
-            let finished = batch
-                .into_par_iter()
-                .map(|(key, deps, mut r)| {
-                    if let Some(dep) = deps
-                        .iter()
-                        .find(|d| reports.get(*d).is_none_or(|r| r.status != Status::Proven))
-                    {
-                        r.set(
-                            Status::Blocked,
-                            format!("unsupported or unverified callee {}", graph.label(dep)),
-                        );
-                    } else if let Err(e) = self.prove(
-                        &targets[key.0].1,
-                        &registries[key.0],
-                        &key.1,
-                        &mut r,
-                        roots.contains(&key),
-                    ) {
-                        tool_error(&mut r, e);
-                    }
-                    (key, r)
-                })
-                .collect::<Vec<_>>();
-            reports.extend(finished);
+            // Keep memory bounded even for a workspace with thousands of
+            // peer functions. No member can depend on another ready member.
+            for group in ready.chunks(48) {
+                let tasks = group
+                    .iter()
+                    .map(|key| {
+                        let (deps, r) = pending.remove(key).unwrap();
+                        (key.clone(), deps, r)
+                    })
+                    .collect::<Vec<_>>();
+                let mut prepared = tasks
+                    .into_par_iter()
+                    .map(|(key, deps, mut r)| {
+                        let query = if let Some(dep) = deps
+                            .iter()
+                            .find(|d| reports.get(*d).is_none_or(|r| r.status != Status::Proven))
+                        {
+                            r.set(
+                                Status::Blocked,
+                                format!("unsupported or unverified callee {}", graph.label(dep)),
+                            );
+                            None
+                        } else {
+                            match self.prepare(
+                                &targets[key.0].1,
+                                &registries[key.0],
+                                &key.1,
+                                &mut r,
+                                roots.contains(&key),
+                            ) {
+                                Ok(query) => query,
+                                Err(e) => {
+                                    tool_error(&mut r, e);
+                                    None
+                                }
+                            }
+                        };
+                        (key, r, query)
+                    })
+                    .collect::<Vec<_>>();
+                self.batch(
+                    &mut prepared
+                        .iter_mut()
+                        .filter_map(|(_, _, q)| q.as_mut())
+                        .collect::<Vec<_>>(),
+                );
+                let finished = prepared
+                    .into_par_iter()
+                    .map(|(key, mut r, query)| {
+                        if let Some(query) = query
+                            && let Err(e) = self.finish(query, &mut r)
+                        {
+                            tool_error(&mut r, e);
+                        }
+                        (key, r)
+                    })
+                    .collect::<Vec<_>>();
+                reports.extend(finished);
+            }
         }
         ensure!(
             roots.iter().all(|k| reports.contains_key(k)),
