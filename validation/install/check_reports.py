@@ -16,15 +16,23 @@ for mode, backend, evidence in [
     assert result["function"] == "account::lib::account::withdraw", result
     assert (result["status"], result["mode"]) == ("Proven", mode), result
     assert (result["backend"], result["provenance"]) == (backend, evidence), result
-    assert result["obligations"] > 0 and result["cached"] is False, result
+    assert result["obligations"] == 4 and result["cached"] is False, result
+    contract = result["specification"]
+    assert contract["requires"] == ["amount <= balance"], contract
+    assert sorted(contract["ensures"]) == [
+        "result + amount == balance",
+        "result <= balance",
+    ], contract
     for key in ("discovered", "annotated", "checked", "proven"):
         assert coverage[key] == 1, coverage
+    assert coverage["omitted"] == [], coverage
     if mode == "hybrid":
         assert result["screening"]["unsat"] == result["obligations"], result
 
     report = json.loads((root / f"{mode}-failure.json").read_text(encoding="utf-8"))
     (row,) = report["results"]
     assert row["function"] == result["function"], row
+    assert row["specification"] == contract, row
     assert (row["mode"], row["backend"]) == (mode, backend), row
     assert row["provenance"] == "ConcreteCounterexample", row
     assert (row["status"], row["code"]) == ("Disproven", "PV0001"), row
