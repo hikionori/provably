@@ -12,7 +12,7 @@ use anyhow::{Context, Result, bail, ensure};
 use std::{collections::BTreeSet, sync::Arc};
 
 pub(crate) mod models;
-pub use models::model;
+pub use models::{model, model_typed};
 
 const MAX_ARRAY: usize = 256;
 const MAX_NODES: usize = 1024;
@@ -163,7 +163,7 @@ fn validate(krate: &Crate, ty: &Ty, depth: usize, budget: &mut usize) -> Result<
         }
         Ty::Boxed(item) | Ty::Sequence(item, _) if depth == 0 && retirable(ty) => child(item)?,
         Ty::Ref(..) => bail!("unsupported escaping or nested reference"),
-        Ty::BoolMap(..) => bail!("map and set require a shared reference argument"),
+        Ty::BoolMap(..) => bail!("map and set require a reference argument"),
         Ty::Sequence(..) => bail!("sequences require a supported reference argument"),
         Ty::Boxed(..) => bail!("unsupported owned Box or embedded destructor"),
         Ty::Unsupported(reason) => bail!("unsupported type: {reason}"),
@@ -207,6 +207,9 @@ pub fn fresh_referent(
     fresh: &mut impl FnMut(&str, Sort) -> Expr,
     facts: &mut Vec<Expr>,
 ) -> Result<Value> {
+    if matches!(ty, Ty::BoolMap(..)) {
+        return models::bool_map(krate, ty, name, fresh, facts);
+    }
     if matches!(ty,Ty::Sequence(_,kind) if matches!(kind.as_str(),"vec"|"slice")) {
         // At a call boundary only explicit postconditions recover facts
         // about the former length, prefix or unchanged elements.
@@ -411,13 +414,10 @@ impl Memory {
                 let slot = slots.len();
                 let v = if let Ty::Sequence(_, kind) = t.as_ref() {
                     ensure!(
-                        !mutable || matches!(kind.as_str(), "vec" | "slice"),
+                        !mutable || matches!(kind.as_str(), "vec" | "slice" | "string"),
                         "unsupported mutable sequence"
                     );
                     models::sequence(krate, t, name, fresh, facts)?
-                } else if matches!(t.as_ref(), Ty::BoolMap(..)) {
-                    ensure!(!mutable, "unsupported mutable map or set");
-                    models::bool_map(krate, t, name, fresh, facts)?
                 } else {
                     fresh_referent(krate, t, name, fresh, facts)?
                 };

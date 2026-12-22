@@ -8,7 +8,9 @@ use crate::{
 use anyhow::{Context, Result, bail, ensure};
 
 mod logic;
+mod update;
 pub(crate) use logic::{get, index, observe};
+pub use update::model_typed;
 
 const PREFIX: usize = 16;
 

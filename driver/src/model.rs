@@ -2,6 +2,7 @@
 //! A method with the same name on a local type, or an extension trait on a
 //! library type, must remain a normal dependency.
 pub(crate) mod slices;
+mod update;
 use crate::mir_data::Ty;
 use rustc_hir::attrs::lang_items::LangItem;
 use rustc_middle::{
@@ -168,6 +169,39 @@ pub fn call<'tcx>(
     };
     let arg = |i: usize| args[i].node.ty(&body.local_decls, tcx);
     let output = destination.ty(&body.local_decls, tcx).ty;
+    if let ty::Ref(_, owner, from) = *arg(0).kind()
+        && from.is_mut()
+        && let ty::Adt(def, _) = *owner.kind()
+        && tcx.inherent_impl_of_assoc(id).is_some()
+        && id.krate == def.did().krate
+    {
+        let option_of = |item| matches!(*output.kind(),ty::Adt(d,args) if tcx.is_lang_item(d.did(),LangItem::Option) && !d.did().is_local() && args.types().next()==Some(item));
+        if let Some((item, kind @ ("vec" | "string"))) = sequence(tcx, owner)
+            && (item.is_bool() || item.is_integral())
+        {
+            return Ok(match (kind, name.as_str(), args.len()) {
+                (_, "clear", 1) if output.is_unit() => Some("clear_collection"),
+                ("vec", "truncate", 2) if output.is_unit() && arg(1) == tcx.types.usize => {
+                    Some("truncate_vector")
+                }
+                ("vec", "pop", 1) if option_of(item) => Some("pop_vector"),
+                _ => None,
+            });
+        }
+        if let Some((item, kind)) = bool_map(tcx, owner) {
+            return Ok(match (name.as_str(), args.len()) {
+                ("clear", 1) if output.is_unit() => Some("clear_collection"),
+                ("remove", 2)
+                    if matches!(*arg(1).kind(),ty::Ref(_,t,m) if !m.is_mut() && t.is_bool())
+                        && ((kind == "map" && option_of(item))
+                            || (kind == "set" && output.is_bool())) =>
+                {
+                    Some("remove_key")
+                }
+                _ => None,
+            });
+        }
+    }
     if args.len() == 1
         && let ty::Ref(_, owner, from) = *arg(0).kind()
         && let Some(item) = boxed(tcx, owner)
