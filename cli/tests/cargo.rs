@@ -382,7 +382,9 @@ fn replay_confirms_only_matching_public_host_libraries() {
     let candidate = ws.check(&["--function", "withdraw"], false);
     assert_eq!(candidate[0]["status"], "Unknown");
     assert!(candidate[0]["replay"].is_null());
-    let actual = ws.check(
+    let actual = Workspace::check_with(
+        ws.command()
+            .env("CARGO_BUILD_BUILD_DIR", ws.root.join("intermediates")),
         &["--workspace", "--replay", "--function", "withdraw"],
         false,
     );

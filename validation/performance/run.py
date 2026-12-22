@@ -99,6 +99,7 @@ def prepare(work):
     env.update(
         RUSTUP_TOOLCHAIN=compiler_pins()["toolchain"], CARGO_NET_OFFLINE="true", CARGO_INCREMENTAL="0",
         CARGO_BUILD_JOBS="1", CARGO_TERM_COLOR="never", CARGO_TARGET_DIR=str(work / "target"),
+        CARGO_BUILD_BUILD_DIR=str(work / "target"),
         ANTT=str(ANTT), Z3=str(TOOLS["z3"]), PROVABLY_DRIVER=str(TOOLS["driver"]),
         TMPDIR=str(work), XDG_CACHE_HOME=str(work / "setup"),
     )

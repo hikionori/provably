@@ -70,6 +70,7 @@ mkdir "$tmp/consumer-home"
 ln -s "$(realpath "${CARGO_HOME:-$HOME/.cargo}/registry")" "$tmp/consumer-home/registry"
 export CARGO_HOME="$tmp/consumer-home"
 export PATH="$prefix/bin:$PATH" CARGO_TARGET_DIR="$tmp/target"
+export CARGO_BUILD_BUILD_DIR="$CARGO_TARGET_DIR"
 cd "$tmp"
 cargo +nightly-2026-08-15 new --offline --lib --vcs none consumer
 cd consumer

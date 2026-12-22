@@ -53,6 +53,7 @@ done
 ln -s "$cache_home/registry" "$prefix/registry"
 export CARGO_HOME="$prefix" CARGO_NET_OFFLINE=true RUSTUP_TOOLCHAIN="$toolchain"
 export CARGO_TARGET_DIR="$tmp/target" XDG_CACHE_HOME="$tmp/cache" PATH="$prefix/bin:$PATH"
+export CARGO_BUILD_BUILD_DIR="$CARGO_TARGET_DIR"
 unset PROVABLY_DRIVER Z3 ANTT
 cd "$tmp"
 cargo provably doctor > "$tmp/earlier.log"

@@ -24,6 +24,12 @@ cargo provably check --all-features --target x86_64-unknown-linux-gnu
 
 ## Calls between selected crates
 
+With `--function`, the verifier can compile additional targets to
+resolve the selection. Coverage rows include targets contributing a
+checked function or a required dependency. The omitted list belongs to
+its own target. Use `--workspace --coverage` without a function filter
+to inspect the entire selected workspace.
+
 ```sh
 cargo provably check --workspace --function client::bin::client::charge
 ```

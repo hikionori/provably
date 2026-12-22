@@ -108,7 +108,12 @@ pub fn link(
         &capture,
         Some(&body.name),
     )?;
-    cmd.arg("--target-dir").arg(&build).arg("--offline");
+    // Cargo can place dependencies in a separately configured build-dir
+    // even when --target-dir is set. Keep the entire linked build private.
+    cmd.env("CARGO_BUILD_BUILD_DIR", &build)
+        .arg("--target-dir")
+        .arg(&build)
+        .arg("--offline");
     let process_time = crate::timing::start("cargo");
     let output = process::run(&mut cmd, timeout_ms)?;
     drop(process_time);
