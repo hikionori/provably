@@ -1,0 +1,151 @@
+{
+  "rustc": "rustc 1.99.0-nightly (d453bdd8f 2026-08-14)",
+  "cargo": "cargo 1.99.0-nightly (eb98b54bc 2026-08-11)",
+  "cgroup": {
+    "cpu.max": "400000 100000",
+    "memory.max": "17179869184"
+  },
+  "sha256": {
+    "cli": "ad034a7a2a298717c225201ed1bc8a85fd9f6e94b51be9c190c1f8414990a7e5",
+    "adapter": "b64e399eab697fc2c9b8e49d77278851c35bfb7b0fc01f6ebc645edb1c3a47f0",
+    "Z3": "1bfaf5bbe81fd0b7800500ee08eef426aaabe18f8b9c4c4c32adffcd72f86cd5",
+    "antt": "ce5a51140b0a6ed9a26b356f89c361860c74a11f3d5b9c44aeb27c28dae1fe28",
+    "antt-core": "63536dfc9da67bb070474cbdb27c70a122c8400b669f20129ccc4b25a44eae4d",
+    "Cargo.lock": "4b46b5e70a6b1f3f33d115175aa3a99f62c277d2c0e4d6ff050f088e7c910f80",
+    "marker": "6592778bafb1d2bdf0f07db6fa502aee742d13d1f21f504078e60b9c8f09caef",
+    "macros": "eb5d5fd068c434520f55224ceb820371d982adb45014dbf6ee77b6a46a85535a"
+  },
+  "dispatch": "direct",
+  "anstyle": {
+    "version": "1.0.15",
+    "archive": "https://static.crates.io/crates/anstyle/anstyle-1.0.15.crate",
+    "archive_sha256": "6c7a9e344b352bef7873e51ff425c2f90d5aa2a252db2b84289c93ff30beb3d7",
+    "repository": "https://github.com/rust-cli/anstyle.git",
+    "edition": "2021",
+    "license": "MIT OR Apache-2.0",
+    "notices": [
+      "LICENSE-APACHE",
+      "LICENSE-MIT"
+    ],
+    "git": {
+      "sha1": "88429fc3375ea2fa02eefbb4951dd3d6eb92c319"
+    },
+    "path_in_vcs": "crates/anstyle",
+    "native_tests": 8,
+    "test_names_sha256": "fdd942e49384e251f6682575435d75da93717ac97e348f9e2e8bd1af749a1413",
+    "function_lines": 376
+  },
+  "clap_lex": {
+    "version": "1.1.2",
+    "archive": "https://static.crates.io/crates/clap_lex/clap_lex-1.1.2.crate",
+    "archive_sha256": "e0921b3876b3a1df8a1c9f912e7f94342458022c2e84288015893d83c4d62a79",
+    "repository": "https://github.com/clap-rs/clap",
+    "edition": "2024",
+    "license": "MIT OR Apache-2.0",
+    "notices": [
+      "LICENSE-APACHE",
+      "LICENSE-MIT"
+    ],
+    "git": {
+      "sha1": "db86ef6eccb2ed5ae16d3035982907692ecb10ef"
+    },
+    "path_in_vcs": "clap_lex",
+    "native_tests": 2,
+    "test_names_sha256": "93e5e977b498940dbc441365082ba88b87684087eb4faec10b5ce7245fd38411",
+    "function_lines": 217
+  },
+  "itoa": {
+    "version": "1.0.19",
+    "archive": "https://static.crates.io/crates/itoa/itoa-1.0.19.crate",
+    "archive_sha256": "3bd1574e617a9a6c1f8f8181bd7e841e1f20e4277607ef28945765188d6284d4",
+    "repository": "https://github.com/dtolnay/itoa",
+    "edition": "2021",
+    "license": "MIT OR Apache-2.0",
+    "notices": [
+      "LICENSE-APACHE",
+      "LICENSE-MIT"
+    ],
+    "git": {
+      "sha1": "9339ca99a43c550b5ee36e2afe524d1c90413461"
+    },
+    "path_in_vcs": "",
+    "native_tests": 12,
+    "test_names_sha256": "2bcedfcea418836625d8a3a95829ba06e239c1a9c28b1ecdd95b863bce7ae755",
+    "function_lines": 170
+  },
+  "regex-syntax": {
+    "version": "0.8.12",
+    "archive": "https://static.crates.io/crates/regex-syntax/regex-syntax-0.8.12.crate",
+    "archive_sha256": "d902046e6a28a1e4c3cab97258a0ce11e994903f01c2d97a9447a0b3df85f4f6",
+    "repository": "https://github.com/rust-lang/regex",
+    "edition": "2021",
+    "license": "MIT OR Apache-2.0",
+    "notices": [
+      "LICENSE-APACHE",
+      "LICENSE-MIT"
+    ],
+    "git": {
+      "sha1": "4226f214c56e584304520adb9080bcc4c792390e"
+    },
+    "path_in_vcs": "regex-syntax",
+    "native_tests": 5,
+    "test_names_sha256": "75dfb4098ae4ccf981e24097bbcd2186c03edda8566bfca63d008c0973ee05ed",
+    "function_lines": 185
+  },
+  "serde_json": {
+    "version": "1.0.157",
+    "archive": "https://static.crates.io/crates/serde_json/serde_json-1.0.157.crate",
+    "archive_sha256": "debc07d7854b58dfc9e9b75c1ed833dbc8fa7e5a1458fc0c7e33d217567eb9cc",
+    "repository": "https://github.com/serde-rs/json",
+    "edition": "2021",
+    "license": "MIT OR Apache-2.0",
+    "notices": [
+      "LICENSE-APACHE",
+      "LICENSE-MIT"
+    ],
+    "git": {
+      "sha1": "fb0e0849a5f39efdf2847519d762fd130ec9f290"
+    },
+    "path_in_vcs": "",
+    "native_tests": 3,
+    "test_names_sha256": "b6df781fc59cfeb18817de91b541f1461e9d7b05bfe3d61fb1a3eab6032706da",
+    "function_lines": 27
+  },
+  "strsim": {
+    "version": "0.11.1",
+    "archive": "https://static.crates.io/crates/strsim/strsim-0.11.1.crate",
+    "archive_sha256": "7da8b5736845d9f2fcb837ea5d9e2628564b3b043a70948a3f0b778838c5fb4f",
+    "repository": "https://github.com/rapidfuzz/strsim-rs",
+    "edition": "2015",
+    "license": "MIT",
+    "notices": [
+      "LICENSE"
+    ],
+    "git": {
+      "sha1": "76c5a900e6e12cfc605eee5ab6e36300384c8682"
+    },
+    "path_in_vcs": "",
+    "native_tests": 96,
+    "test_names_sha256": "c96c9e418620d94a08b7d26821ab52b00547ebc8aeb2a84a2c64c07ca36ff2a6",
+    "function_lines": 512
+  },
+  "utf8parse": {
+    "version": "0.2.2",
+    "archive": "https://static.crates.io/crates/utf8parse/utf8parse-0.2.2.crate",
+    "archive_sha256": "06abde3611657adf66d383f00b093d7faecc7fa57071cce2578660c9f1010821",
+    "repository": "https://github.com/alacritty/vte",
+    "edition": "2018",
+    "license": "Apache-2.0 OR MIT",
+    "notices": [
+      "LICENSE-APACHE",
+      "LICENSE-MIT"
+    ],
+    "git": {
+      "sha1": "ebc4a4d7259678a8626f5c269ea9348dfc3e79b2"
+    },
+    "path_in_vcs": "utf8parse",
+    "native_tests": 1,
+    "test_names_sha256": "263394458b4bbd7b670c597612dffd9f6b8a43aa19cb711a3eff0b15856bdac9",
+    "function_lines": 91
+  }
+}
