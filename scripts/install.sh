@@ -85,7 +85,10 @@ unset CARGO_ENCODED_RUSTFLAGS CARGO_BUILD_TARGET RUSTC
 export RUSTFLAGS='' RUSTC_WRAPPER='' RUSTC_WORKSPACE_WRAPPER=''
 export CARGO_PROFILE_RELEASE_OVERFLOW_CHECKS=true
 bash scripts/bootstrap.sh
-cargo +"$toolchain" build --release --locked -p cargo-provably -p provably --target-dir target
+# Archive extraction can preserve source timestamps older than existing
+# build products. The driver and verifier must both track content changes.
+cargo +"$toolchain" build -Zchecksum-freshness --release --locked \
+    -p cargo-provably -p provably --target-dir target
 work=$(mktemp -d "$store/.install-XXXXXXXX")
 trap 'rm -rf -- "$work"' EXIT
 bundle="$work/bundle"

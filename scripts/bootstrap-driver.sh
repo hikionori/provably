@@ -30,6 +30,6 @@ for tool in rustc cargo; do
         exit 1
     fi
 done
-cargo +"$toolchain" build --locked --release --manifest-path driver/Cargo.toml \
+cargo +"$toolchain" build -Zchecksum-freshness --locked --release --manifest-path driver/Cargo.toml \
     --target-dir driver/target
 echo "Built $PWD/driver/target/release/provably-driver"

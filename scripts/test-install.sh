@@ -135,6 +135,12 @@ with open(sys.argv[1], encoding="utf-8") as report:
 assert len(rows) == 1 and rows[0]["function"].endswith("::withdraw"), rows
 assert rows[0]["status"] in ("Unknown", "Disproven") and rows[0]["counterexample"], rows
 PY
+if python3 -I "$checkout/scripts/bench.py" --binary "$prefix/bin/cargo-provably" \
+    --manifest-path "$PWD/Cargo.toml" --runs 1 --backend z3 >"$tmp/failed-benchmark.log" 2>&1; then
+    echo 'unexpected benchmark success on mutated Rust' >&2
+    exit 1
+fi
+grep -Fq 'Verification failed' "$tmp/failed-benchmark.log"
 
 # A missing installed component must not pick up the development checkout.
 mv "$installed/tools/z3/bin/z3" "$tmp/held-z3"
