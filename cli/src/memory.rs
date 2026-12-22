@@ -192,7 +192,7 @@ pub fn fresh_referent(
     fresh: &mut impl FnMut(&str, Sort) -> Expr,
     facts: &mut Vec<Expr>,
 ) -> Result<Value> {
-    if matches!(ty,Ty::Sequence(_,kind) if kind=="vec") {
+    if matches!(ty,Ty::Sequence(_,kind) if matches!(kind.as_str(),"vec"|"slice")) {
         // At a call boundary only explicit postconditions recover facts
         // about the former length, prefix or unchanged elements.
         return models::sequence(krate, ty, name, fresh, facts);
@@ -391,7 +391,10 @@ impl Memory {
             slots[i + 1] = if let Ty::Ref(t, mutable) = ty {
                 let slot = slots.len();
                 let v = if let Ty::Sequence(_, kind) = t.as_ref() {
-                    ensure!(!mutable || kind == "vec", "unsupported mutable sequence");
+                    ensure!(
+                        !mutable || matches!(kind.as_str(), "vec" | "slice"),
+                        "unsupported mutable sequence"
+                    );
                     models::sequence(krate, t, name, fresh, facts)?
                 } else if matches!(t.as_ref(), Ty::BoolMap(..)) {
                     ensure!(!mutable, "unsupported mutable map or set");
@@ -558,9 +561,12 @@ impl Memory {
             v = match (step, v) {
                 (Step::BoxItem, Value::Product(Ty::Boxed(_), items)) => items.first_mut(),
                 (Step::SequenceItem(i), Value::Product(Ty::Sequence(_, kind), cells))
-                    if kind == "vec" =>
+                    if matches!(kind.as_str(), "vec" | "slice") =>
                 {
-                    ensure!(n + 1 == addr.path.len(), "unsupported nested vector index");
+                    ensure!(
+                        n + 1 == addr.path.len(),
+                        "unsupported nested sequence index"
+                    );
                     let (_, items) = cells.split_first_mut().context("missing sequence length")?;
                     update(items, i, new)?;
                     self.slots[addr.slot].size()?;

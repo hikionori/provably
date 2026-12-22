@@ -65,7 +65,17 @@ fn option_tags<'tcx>(
 }
 
 /// Counts reads and writes, excluding StorageLive/Dead and debug annotations.
-struct Uses(Vec<usize>);
+pub(crate) struct Uses(Vec<usize>);
+impl Uses {
+    pub(crate) fn new(body: &mir::Body<'_>) -> Self {
+        let mut uses = Self(vec![0; body.local_decls.len()]);
+        uses.visit_body(body);
+        uses
+    }
+    pub(crate) fn count(&self, local: mir::Local) -> usize {
+        self.0[local.as_usize()]
+    }
+}
 impl<'tcx> Visitor<'tcx> for Uses {
     fn visit_local(&mut self, local: mir::Local, context: PlaceContext, _: mir::Location) {
         if context.is_use() {
@@ -128,11 +138,7 @@ impl<'a, 'tcx> Expansion<'a, 'tcx> {
         receiver: usize,
         range: ty::Ty<'tcx>,
     ) -> Result<usize> {
-        let uses = self.uses.get_or_insert_with(|| {
-            let mut uses = Uses(vec![0; self.mir.local_decls.len()]);
-            uses.visit_body(self.mir);
-            uses
-        });
+        let uses = self.uses.get_or_insert_with(|| Uses::new(self.mir));
         let mut id = receiver;
         loop {
             let Some(Assign {

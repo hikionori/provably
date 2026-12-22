@@ -152,10 +152,7 @@ pub fn model(
         let [Value::Ref(addr, mutable), index] = args.as_slice() else {
             bail!("expected borrowed receiver and index")
         };
-        ensure!(
-            *mutable == (kind == "index_mut") && (!mutable || seq == "vec"),
-            "invalid sequence loan"
-        );
+        ensure!(kind != "index_mut" || *mutable, "invalid sequence loan");
         let (i, t) = index.scalar()?;
         ensure!(t == Ty::Int("usize".into()), "expected usize index");
         guards.push((
@@ -173,7 +170,7 @@ pub fn model(
         // reference affect the lender, even if the index variable changes.
         let mut address = addr.clone();
         address.path.push(super::Step::SequenceItem(i));
-        return Ok(Value::Ref(address, *mutable));
+        return Ok(Value::Ref(address, kind == "index_mut"));
     }
     method(c, &receiver, kind, &args[1..])
 }

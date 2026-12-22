@@ -669,3 +669,88 @@ fn unwrap_checks_known_absence_and_rejects_unsupported_payloads() {
         assert_ne!(row(&r, f)["status"], "Proven");
     }
 }
+
+#[allow(clippy::manual_swap)]
+#[path = "../../samples/slices.rs"]
+mod slices;
+const SLICES: &str = include_str!("../../samples/slices.rs");
+
+#[test]
+fn compiled_slice_transitions_check_the_full_small_domain() {
+    for x in 0..=u8::MAX {
+        if x < 255 {
+            let mut data = [x];
+            slices::increment(&mut data);
+            assert_eq!(data, [x + 1]);
+        }
+        for y in 0..=u8::MAX {
+            let mut data = [x, y, 17];
+            slices::swap_head(&mut data);
+            assert_eq!(data, [y, x, 17]);
+            let i = usize::from(x % 3);
+            let mut expected = data;
+            expected[i] = y;
+            assert_eq!(slices::replace(&mut data, i, y), [y, x, 17][i]);
+            assert_eq!(data, expected);
+        }
+    }
+    let mut wide = [i16::MIN, 0];
+    slices::reborrow(&mut wide, i16::MAX);
+    assert_eq!(wide, [i16::MIN, i16::MAX]);
+}
+
+#[test]
+#[ignore = "requires the compiler adapter, Z3 and AnTT"]
+fn checked_slice_writes_and_borrowed_elements() {
+    for backend in ["z3", "antt"] {
+        let r = verify(SLICES, backend, true);
+        assert_eq!(r["results"].as_array().unwrap().len(), 4);
+    }
+    let r = verify(
+        &SLICES
+            .replace("bytes[i] = value;", "bytes[i] = 0;")
+            .replace("bytes[1] = first;", "bytes[1] = bytes[0];")
+            .replace("bytes[0] += 1;", "bytes[0] += 2;")
+            .replace("*nested = n;", "*nested = 0;"),
+        "z3",
+        false,
+    );
+    for f in ["replace", "swap_head", "reborrow"] {
+        check_failure(&r, f, "ensures");
+    }
+    check_failure(&r, "increment", "AddWithOverflow");
+}
+
+#[test]
+#[ignore = "requires the compiler adapter and Z3"]
+fn slice_writes_require_valid_loans_and_defined_metadata() {
+    let r = verify(
+        r#"
+    #[ensures(a.len()==old(a.len()))]
+    fn empty(a:&mut [u8]){a[0]=1;}
+    #[requires(i < a.len())]
+    #[ensures(a.len()==old(a.len()))]
+    fn unknown_index(a:&mut [u8],i:usize){a[i]=1;}
+    #[requires(i < a.len())]
+    #[ensures(a.len()==old(a.len()))]
+    fn borrowed(a:&mut [u8],i:usize){let p=&mut a[i];*p=42;}
+    #[requires(a.len()>0)]
+    #[ensures(a.get(0).unwrap_or(false))]
+    fn explicit(a:&mut [bool]){*std::ops::IndexMut::index_mut(a,0)=true;}
+    #[ensures(result==a.len())]
+    fn handwritten(a:&mut [u8])->usize{let p=&raw const *a;p.len()}
+    #[ensures(a.len()==old(a.len()))]
+    fn repeated(a:&mut [u8]){let mut i=0; while i<a.len(){a[i]=0;i+=1;}}
+    "#,
+        "z3",
+        false,
+    );
+    check_failure(&r, "empty", "index out of bounds");
+    for f in ["unknown_index", "borrowed"] {
+        check_failure(&r, f, "modeled sequence prefix");
+    }
+    assert_eq!(row(&r, "explicit")["status"], "Proven");
+    for f in ["handwritten", "repeated"] {
+        assert_eq!(row(&r, f)["status"], "Unsupported");
+    }
+}

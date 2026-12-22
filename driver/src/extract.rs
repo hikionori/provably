@@ -374,12 +374,18 @@ impl<'tcx> Context<'tcx> {
         }
         body.local_names = info.names(mir);
         let mut ranges = range::Expansion::new(tcx, mir);
+        let mut metadata = model::slices::Metadata::new(tcx, mir);
         for block in mir.basic_blocks.iter() {
-            body.blocks
-                .push(self.block(mir, block, &mut ranges, instance.is_some())?);
+            body.blocks.push(self.block(
+                mir,
+                block,
+                &mut ranges,
+                &mut metadata,
+                instance.is_some(),
+            )?);
         }
         ranges.finish(body);
-        Ok(())
+        model::slices::lower(body)
     }
 
     fn ty(&mut self, t: ty::Ty<'tcx>) -> Ty {
@@ -509,7 +515,7 @@ impl<'tcx> Context<'tcx> {
         use mir::{AggregateKind, BorrowKind, CastKind, Rvalue as R};
         let slice = |t: ty::Ty<'tcx>| {
             matches!(*t.kind(),
-                ty::Ref(_,elem,m) if !m.is_mut() && matches!(elem.kind(),ty::Slice(_))
+                ty::Ref(_,elem,_) if matches!(elem.kind(),ty::Slice(_))
                     && matches!(model::ty(self.tcx,elem),Some(Ty::Sequence(_,kind)) if kind=="slice")
             )
         };
@@ -574,10 +580,21 @@ impl<'tcx> Context<'tcx> {
         mir: &mir::Body<'tcx>,
         b: &mir::BasicBlockData<'tcx>,
         ranges: &mut range::Expansion<'_, 'tcx>,
+        metadata: &mut model::slices::Metadata<'_, 'tcx>,
         specialized: bool,
     ) -> Result<Block> {
         let mut assigns = Vec::new();
-        for st in &b.statements {
+        let mut statements = b.statements.iter().peekable();
+        while let Some(st) = statements.next() {
+            if let Some((dest, value)) = metadata.pair(st, statements.peek().copied())? {
+                let next = statements.next().ok_or("missing slice metadata use")?;
+                assigns.push(Assign {
+                    dest,
+                    value,
+                    span: self.span(next.source_info.span),
+                });
+                continue;
+            }
             match &st.kind {
                 StatementKind::Assign(pair) => assigns.push(Assign {
                     dest: place(pair.0)?,

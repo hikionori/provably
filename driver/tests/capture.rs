@@ -698,3 +698,44 @@ fn primitive_operator_models_reject_overloads() {
             .is_some()
     );
 }
+
+#[test]
+fn slice_metadata_rewrite_is_limited_to_compiler_fake_temporaries() {
+    let k = case(
+        r#"
+        fn write(s:&mut [u8],i:usize,x:u8){s[i]=x;}
+        fn increment(s:&mut [u8],i:usize){s[i]+=1;}
+        fn loan(s:&mut [i16],i:usize,x:i16){let p=&mut s[i]; *p=x;}
+        fn shared(s:&[u8],i:usize)->u8{let p=&s[i];*p}
+        fn raw(s:&mut [u8])->usize{let ptr=&raw const *s;ptr.len()}
+        fn raw_mut(s:&mut [u8])->usize{let ptr=&raw mut *s;ptr.len()}
+    "#,
+    );
+    let models = |name| {
+        values(&k, name)
+            .filter_map(|v| match v {
+                Rvalue::Model(m, _) => Some(m.as_str()),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(models("write"), ["len", "index_mut"]);
+    assert_eq!(models("increment"), ["len", "index", "index_mut"]);
+    assert_eq!(models("loan"), ["len", "index_mut"]);
+    assert_eq!(models("shared"), ["len", "index_ref"]);
+    for f in ["write", "increment", "loan"] {
+        let b = body(&k, f);
+        assert_eq!(b.local_names.len(), b.locals.len());
+        assert!(
+            b.blocks
+                .iter()
+                .flat_map(|b| &b.assigns)
+                .any(|a| a.dest.projection == [Proj::Deref])
+        );
+        assert!(terms(&k, f).any(|t| matches!(t, Term::Assert(_, true, ..))));
+    }
+    for f in ["raw", "raw_mut"] {
+        let b = k.bodies.iter().find(|b| b.name == f).unwrap();
+        assert!(b.error.is_some(), "{f}");
+    }
+}

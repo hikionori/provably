@@ -7,6 +7,7 @@ cargo provably check samples/telemetry.rs --backend antt
 cargo provably check samples/collections.rs --backend z3
 cargo provably check samples/maps.rs --backend z3
 cargo provably check samples/vector.rs --backend antt
+cargo provably check samples/slices.rs --backend z3
 cargo provably check samples/fallible.rs --backend z3
 ```
 
@@ -46,16 +47,27 @@ length, so a property cannot observe those arbitrary symbolic cells.
 `&str` and `&String` expose `len()` in UTF-8 bytes and `is_empty()`. Character
 count, slicing and byte reads on text remain unsupported.
 
-### Mutable vectors
+### Mutable slices and vectors
 
-For `&mut Vec<T>`, a checked mutable index creates an exclusive loan of the
+For `&mut [T]` or `&mut Vec<T>`, a checked mutable index creates an exclusive loan of the
 selected scalar. It captures the index at borrow time, just like a fixed
 array loan. Each write through it updates the lender without changing the
 length. Check [the vector examples](../samples/vector.rs) for a replacement
 function that returns the previous value, proves exactly which modeled cells
 can change and enables a caller to preserve another cell.
 
-At a modular call the verifier gives the vector a fresh poststate. If the
+The [slice examples](../samples/slices.rs) also cover assignment, compound
+assignment with checked overflow and reborrowing. The compiler adapter
+recognizes a pair of adjacent instructions used by the pinned compiler to
+read slice length. The first must produce a compiler-only
+`FakeForPtrMetadata` temporary with a direct mutable slice source. The next
+must consume it to obtain the length. The temporary must have exactly one
+definition and one use. The adapter replaces this pair with the slice length
+observation, preserving the compiler's bounds assertion. A handwritten
+`&raw const` or `&raw mut` fails this check. Each access also verifies its
+own length and prefix guards.
+
+At a modular call the verifier gives the collection a fresh poststate. If the
 caller depends on unchanged length or contents, include corresponding
 postconditions in the callee's contract. A frame over the first 16 elements
 says nothing about later elements. Growing, truncating, changing capacity,

@@ -1,6 +1,7 @@
 //! Recognize the *definitions* of supported library calls on this compiler.
 //! A method with the same name on a local type, or an extension trait on a
 //! library type, must remain a normal dependency.
+pub(crate) mod slices;
 use crate::mir_data::Ty;
 use rustc_hir::attrs::lang_items::LangItem;
 use rustc_middle::{
@@ -168,7 +169,7 @@ pub fn call<'tcx>(
     if args.len() == 2
         && let ty::Ref(_, owner, from) = *arg(0).kind()
         && from.is_mut()
-        && let Some((item, "vec")) = sequence(tcx, owner)
+        && let Some((item, "vec" | "slice")) = sequence(tcx, owner)
         && (item.is_bool() || item.is_integral())
         && name.as_str() == "index_mut"
         && tcx
