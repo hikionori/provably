@@ -1,6 +1,6 @@
 # Checking a Cargo project
 
-Install the CLI and verification tools as described in the [README](../README.md). The compiler adapter requires the pinned nightly and its compiler development libraries. From the Provably checkout, build it with `bash scripts/bootstrap-driver.sh` and set `PROVABLY_DRIVER` to the absolute path of `driver/target/release/provably-driver`. Installing that executable next to the CLI also works.
+Follow the [checkout installation guide](INSTALL.md) to install the CLI, Rust markers and verification tools. The compiler adapter requires the pinned nightly and its compiler development libraries. From the Provably checkout, build it with `bash scripts/bootstrap-driver.sh` and set `PROVABLY_DRIVER` to the absolute path of `driver/target/release/provably-driver`. Installing that executable next to the CLI also works.
 
 Run these commands from a project that uses the matching Provably markers. Substitute the names of the actual package, binary, function and features.
 

@@ -1,0 +1,81 @@
+#!/usr/bin/env bash
+# Exercise only disposable local prefixes. Precondition: the checkout has
+# completed bootstrap and fetched the locked Rust dependencies.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+tmp=$(mktemp -d)
+trap 'rm -rf -- "$tmp"' EXIT
+prefix="$tmp/private prefix"
+export CARGO_NET_OFFLINE=true
+unset ANTT Z3 PROVABLY_DRIVER
+export XDG_CACHE_HOME="$tmp/user-cache"
+
+expect_refusal() {
+    if bash scripts/install.sh --offline --prefix "$1" >"$tmp/conflict.log" 2>&1; then
+        echo "unexpected install success for $1" >&2
+        exit 1
+    fi
+    grep -F -- "$2" "$tmp/conflict.log"
+}
+
+mkdir -p "$tmp/occupied/bin" "$tmp/unmanaged/libexec/provably"
+printf 'keep this file\n' >"$tmp/occupied/bin/cargo-provably"
+expect_refusal "$tmp/occupied" 'refusing to overwrite'
+grep -Fxq 'keep this file' "$tmp/occupied/bin/cargo-provably"
+expect_refusal "$tmp/unmanaged" 'unmanaged directory'
+mkdir -p "$tmp/dangling/bin"
+ln -s -- elsewhere "$tmp/dangling/bin/provably-driver"
+expect_refusal "$tmp/dangling" 'refusing to overwrite'
+[[ $(readlink "$tmp/dangling/bin/provably-driver") == elsewhere ]]
+
+bash scripts/install.sh --offline --prefix "$prefix"
+current="$prefix/libexec/provably/current"
+installed=$(realpath "$current")
+(cd "$installed" && sha256sum --check --strict --quiet INSTALL.sha256)
+for module in reals/src/Rational.antt solver/examples/src/Rational.antt; do
+    cmp "target/tools/antt/lib/$module" "$installed/tools/antt/lib/$module"
+done
+bash scripts/install.sh --offline --prefix "$prefix"
+[[ $(realpath "$current") == "$installed" ]]
+
+export PATH="$prefix/bin:$PATH" CARGO_TARGET_DIR="$tmp/target"
+cd "$tmp"
+cargo +nightly-2026-08-15 new --offline --lib --vcs none consumer
+cd consumer
+cargo +nightly-2026-08-15 add --offline provably --path "$installed/provably"
+cat > src/lib.rs <<'RS'
+use provably::prelude::*;
+
+#[requires(amount <= balance)]
+#[ensures(result + amount == balance)]
+pub fn withdraw(balance: u64, amount: u64) -> u64 { balance - amount }
+RS
+cargo +nightly-2026-08-15 check --locked --offline
+cargo +nightly-2026-08-15 provably doctor | tee "$tmp/doctor.log"
+grep -Fq -- "$installed/tools/antt" "$tmp/doctor.log"
+grep -Fq -- "$installed/tools/z3/bin/z3" "$tmp/doctor.log"
+grep -Fq -- "$installed/bin/provably-driver" "$tmp/doctor.log"
+cargo +nightly-2026-08-15 provably
+cargo +nightly-2026-08-15 provably check --locked --backend z3 --no-cache
+sed -i 's/balance - amount/0/' src/lib.rs
+if cargo +nightly-2026-08-15 provably check --backend z3 --format json > "$tmp/failure.json"; then
+    echo 'unexpected success on mutated Rust' >&2
+    exit 1
+fi
+python3 -I - "$tmp/failure.json" <<'PY'
+import json
+import sys
+
+with open(sys.argv[1], encoding="utf-8") as report:
+    rows = json.load(report)["results"]
+assert len(rows) == 1 and rows[0]["function"].endswith("::withdraw"), rows
+assert rows[0]["status"] in ("Unknown", "Disproven") and rows[0]["counterexample"], rows
+PY
+
+# A missing installed component must not pick up the development checkout.
+mv "$installed/tools/z3/bin/z3" "$tmp/held-z3"
+if cargo +nightly-2026-08-15 provably doctor; then
+    echo 'unexpected fallback for missing bundled Z3' >&2
+    exit 1
+fi
+echo 'Offline installation, isolation and mutation checks passed.'

@@ -14,6 +14,14 @@ if [[ "$(uname -sm)" != 'Linux x86_64' ]]; then
     exit 1
 fi
 
+if [[ ${PROVABLY_OFFLINE:-0} == 1 ]]; then
+    export CARGO_NET_OFFLINE=true
+    if [[ ! -f target/tools/z3/bin/z3 || ! -f target/tools/rattle.tar.gz ]]; then
+        echo 'Offline bootstrap needs the existing Z3 installation and Rattle archive. Run bash scripts/bootstrap.sh online first.' >&2
+        exit 1
+    fi
+fi
+
 bash scripts/bootstrap-driver.sh
 
 mkdir -p target/tools
