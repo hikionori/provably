@@ -18,3 +18,11 @@ Known issues at baseline include compiling functions separately, trusting a rege
 Open questions include how to preserve source identity across macro expansions, which standard library implementations can have validated summaries, and how to reduce repeated proof checking without trusting stale results.
 
 The initial AnTT build took 6m22s. After linking completed, all four original tests passed with --include-ignored in 2.48s. Single release CLI measurements including rustc were 1.296s for the four valid samples (11 obligations) and 0.753s for the two invalid samples (exit 1). These are one-run baselines, not statistical estimates.
+
+## First integrated checkpoint
+
+The CLI now selects the compiler adapter by default. The text interpreter is isolated in cli/tests/legacy.rs. Signed and unsigned checked arithmetic through 64 bits, target-sized integers, casts, scalar match, direct modular calls, finite products and nonescaping loans feed typed formulas. Both AnTT and Z3 verified samples/valid.rs and samples/induction.rs. The latter demonstrates inferred and supplied loop invariants, decreases, a lowered integer range and direct recursion. Calls wait for all dependencies. Candidate inputs are distinguished from failures replayed against compiled standalone Rust.
+
+Both real backends agreed with compiled Rust on the 42-function corpus and 84 mutants (39 panics and 45 wrong returns). The induction tests rejected changes to invariants, increments, descent and the range bound. Debug workspace tests and Clippy passed. On this host, 15 release runs of withdraw after warmup with caching disabled measured median proof times of 335 ms (AnTT with core) and 13 ms (Z3), with about 26 ms frontend time. Timing depends on concurrent load. This checkpoint still needs a full integrated release and ignored suite.
+
+The remaining gates include generic and trait instantiation, richer collection models, validated proof workflows and stabilization. The current induction rule admits one natural loop with no opaque mutation, excludes nested loops and handles only direct self-recursion with a proved decreasing measure. Mathematical termination excludes stack and allocator exhaustion.
