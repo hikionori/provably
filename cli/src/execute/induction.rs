@@ -21,6 +21,12 @@ pub(super) struct Loop {
     decreases: String,
 }
 
+#[derive(Clone)]
+pub(super) struct Iteration {
+    before: Expr,
+    pub(super) mutated_inputs: BTreeSet<usize>,
+}
+
 fn graph(b: &Body) -> Result<Vec<Vec<usize>>> {
     let mut edges = vec![];
     for bb in &b.blocks {
@@ -222,6 +228,7 @@ impl Loop {
         let b = f.b;
         let mut modified = BTreeSet::new();
         let mut mutated_inputs = BTreeSet::new();
+        let mut mutable_call = false;
         let mut write = |dest: &crate::mir_data::Place| -> Result<()> {
             if dest.projection.contains(&Proj::Deref) {
                 ensure!(
@@ -243,11 +250,21 @@ impl Loop {
                 Term::Call(name, _, dest, Some(_)) => {
                     let (callee, _) = f.registry.get(name).context("unresolved loop call")?;
                     ensure!(
-                        callee.locals[..=callee.args]
-                            .iter()
-                            .all(|t| matches!(t, Ty::Int(_) | Ty::Bool | Ty::Unit)),
-                        "unsupported non-scalar call in loop"
+                        callee.locals[..=callee.args].iter().all(|t| matches!(
+                            t,
+                            Ty::Int(_)
+                                | Ty::Bool
+                                | Ty::Unit
+                                | Ty::Ref(..)
+                                | Ty::Tuple(_)
+                                | Ty::Array(..)
+                                | Ty::Adt(_)
+                        )),
+                        "unsupported ownership transfer in loop"
                     );
+                    mutable_call |= callee.locals[1..=callee.args]
+                        .iter()
+                        .any(|ty| matches!(ty, Ty::Ref(_, true)));
                     write(dest)?;
                 }
                 Term::Drop(..) | Term::Call(..) => {
@@ -262,6 +279,13 @@ impl Loop {
                 );
                 write(&a.dest)?;
             }
+        }
+        if mutable_call {
+            // A temporary may choose among several inputs on different
+            // paths. Forget all potential lenders, even for a field write.
+            // Execution additionally checks the exact slot at each call.
+            mutated_inputs
+                .extend((1..=b.args).filter(|i| matches!(b.locals[*i], Ty::Ref(_, true))));
         }
         ensure!(
             modified.is_disjoint(&mutated_inputs),
@@ -326,7 +350,7 @@ impl Loop {
     pub fn cut(&self, f: &Function<'_>, st: &mut State, p: &mut Problem) -> Result<bool> {
         let span = &f.b.blocks[self.header].span;
         let (inv, after) = self.evaluate(f, st, p)?;
-        let phase = if st.measures.contains_key(&self.header) {
+        let phase = if st.iterations.contains_key(&self.header) {
             "preservation"
         } else {
             "initiation"
@@ -339,7 +363,8 @@ impl Loop {
         for g in after.guards {
             st.goal(p, span, format!("definedness: loop measure {phase}"), g)?;
         }
-        if let Some(before) = st.measures.get(&self.header) {
+        if let Some(iteration) = st.iterations.get(&self.header) {
+            let before = &iteration.before;
             st.goal(
                 p,
                 span,
@@ -398,7 +423,13 @@ impl Loop {
             st.facts.push(clause.value);
         }
         st.facts.extend(measure.guards);
-        st.measures.insert(self.header, measure.value);
+        st.iterations.insert(
+            self.header,
+            Iteration {
+                before: measure.value,
+                mutated_inputs: self.mutated_inputs.clone(),
+            },
+        );
         Ok(false)
     }
 }

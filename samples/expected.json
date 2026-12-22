@@ -16,6 +16,7 @@
   "intervals.rs": ["Interval::<i16>::ordered", "Interval::<i16>::upper", "Interval::<u8>::lower", "Interval::<u8>::ordered", "checked", "forward::<Interval<u8>>", "measured", "score::<u8>", "start", "warmest"],
   "invalid.rs": ["overflow", "wrong"],
   "logical.rs": ["at_or", "both", "bundle", "either", "ordered", "quote", "replace_byte", "same_pair", "short_sum", "sum_triplet", "write_after_prefix"],
+  "loop_calls.rs": ["consume", "drain", "empty_front", "finish", "front", "limit", "reset"],
   "loops.rs": ["advance", "count_to", "drain", "nested", "round_trip", "step"],
   "maps.rs": ["count", "lookup", "other", "require_flag"],
   "ordering.rs": ["increasing_bounds", "nondecreasing", "normalize_bounds", "ordered_pair", "ordered_window", "rising", "single_point", "touches_bound", "unanimous", "valid_bounds"],

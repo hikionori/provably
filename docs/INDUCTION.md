@@ -15,11 +15,37 @@ An omitted measure may be inferred from a simple strict comparison. For `i < n`,
 1. Prove all invariant clauses and their definedness on every initial edge into the loop. Validate the measure's domain. An empty invariant list means true.
 2. Replace every possibly written local with a fresh typed value. A field write invalidates the whole root. A write through a stable mutable input invalidates its entire pointee. Only a direct, unrebound input loan is admitted. Branches cannot preserve a fact about a modified value by leaving an assignment out of the syntactic write set.
 3. Assume the invariant and its definedness for these arbitrary values. Retain facts about the original inputs and unchanged locations. Save the new measure. An inner cut retains its enclosing measure.
-4. Check the header test, arithmetic, assertions and calls on each path. A call returning to the loop must have a successfully verified scalar or unit interface and no mutable input. Track its destination as a write. Treat exits and breaks as normal paths into subsequent code.
+4. Check the header test, arithmetic, assertions and calls on each path. Track each call destination as a write. An eligible call can use plain values or shared borrows and can update stable borrowed inputs under the rule below. Treat exits and breaks as normal paths into subsequent code.
 5. On each back edge, prove all invariants again. Require the saved integer measure to be nonnegative and the new one to be strictly smaller. A continue takes this same check. The proof of nonnegativity is required on iterations that repeat, so no infinite sequence of repeating steps is possible.
 6. Stop a branch only at a justified back edge, normal return or a separately checked impossible edge. Reject any unaccounted cycle, unsupported destruction or resource exhaustion.
 
 Loop clauses refer to the current unambiguous MIR locals. `old(argument)` refers to the entry to the function. A local first declared in the loop has no entry value. `for` loops have an additional [compiler model](FRONTEND.md) for their iterator state.
+
+## Calls that update a lender
+
+In [the bucket example](../samples/loop_calls.rs), the loop reads through
+a shared array and passes a mutable borrow of the first element to a
+verified helper. It must prove the helper's positive-count precondition
+and use its checked decrement to prove descent. The caller states a loop
+invariant preserving the second field and another connecting the steps
+to the entry count. The callee's result alone cannot establish either
+invariant across arbitrary iterations.
+
+If a loop contains a call with a mutable parameter, the induction cut
+replaces **all mutable input referents** with arbitrary typed values.
+This overapproximates even an update to one field. On each actual call
+edge the verifier resolves the loan back to its original input slot and
+requires that slot to have been replaced at every active enclosing cut.
+Calls through a mutable loan of a local variable and rebinding of affected
+input references are unsupported. A temporary borrow of an input field is
+allowed as a call argument. Direct assignments through arbitrary temporary
+loans, escaping borrows and transfers of allocating owners remain outside
+the loop model. A verified helper can update a supported vector by reference.
+
+The [induction tests](../cli/tests/induction.rs) include two possible lenders
+on separate branches, a nested loop, a mutation that consumes the wrong
+bucket, a stalled counter and a helper whose weak postcondition gives too
+little information to prove progress.
 
 ## Recursion
 

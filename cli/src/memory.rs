@@ -441,6 +441,18 @@ impl Memory {
         &self.inputs
     }
 
+    /// Return the original MIR argument number for a mutable loan or any
+    /// subplace borrowed from it. Local slots and shared inputs do not qualify.
+    pub fn mutable_input_root(&self, value: &Value) -> Option<usize> {
+        let Value::Ref(target, true) = value else {
+            return None;
+        };
+        self.inputs
+            .iter()
+            .position(|v| matches!(v, Value::Ref(input, true) if input.slot == target.slot))
+            .map(|i| i + 1)
+    }
+
     pub fn place_ty(&self, krate: &Crate, p: &Place) -> Result<Ty> {
         let mut t = self.types.get(p.local).context("invalid local")?;
         let mut projections = p.projection.iter();

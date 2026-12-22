@@ -19,7 +19,7 @@ struct State {
     mem: Memory,
     facts: Vec<Expr>,
     seen: Vec<usize>,
-    measures: BTreeMap<usize, Expr>,
+    iterations: BTreeMap<usize, induction::Iteration>,
 }
 
 fn local(index: usize) -> Place {
@@ -248,6 +248,25 @@ impl Function<'_> {
             .iter()
             .map(|o| st.mem.operand(o))
             .collect::<Result<Vec<_>>>()?;
+        // At every enclosing induction cut, the entire lender of each
+        // mutable argument must already have been made arbitrary. A local
+        // reborrow can project into that lender but cannot invent a root.
+        if !st.iterations.is_empty() {
+            for (arg, ty) in args.iter().zip(&b.locals[1..=b.args]) {
+                if matches!(ty, Ty::Ref(_, true)) {
+                    let input = self
+                        .entry
+                        .mutable_input_root(arg)
+                        .context("unsupported mutable loop call through a local lender")?;
+                    ensure!(
+                        st.iterations
+                            .values()
+                            .all(|it| it.mutated_inputs.contains(&input)),
+                        "loop call writes an input outside its induction cut"
+                    );
+                }
+            }
+        }
         let old = st.mem.clone();
         let pre = Scope {
             krate: self.c,
@@ -318,7 +337,7 @@ impl Function<'_> {
     fn execute(&self, p: &mut Problem, max_steps: usize) -> Result<()> {
         let induction = induction::Loop::analyze(self)?;
         let initial = State {
-            measures: BTreeMap::new(),
+            iterations: BTreeMap::new(),
             mem: self.entry.clone(),
             facts: self.hypotheses.clone(),
             seen: vec![],
@@ -333,7 +352,7 @@ impl Function<'_> {
                 steps <= max_steps && work.len() <= max_steps,
                 "path limit exceeded"
             );
-            st.measures
+            st.iterations
                 .retain(|h, _| induction[h].members.contains(&bb));
             if let Some(site) = induction.get(&bb) {
                 visited.insert(bb);

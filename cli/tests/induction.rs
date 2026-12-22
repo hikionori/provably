@@ -164,7 +164,7 @@ fn no_hidden_effects_or_vacuous_loop_selectors() {
         "#[decreases(at_loop(2, n))] #[ensures(result == 0)] fn f(mut n:u8)->u8 {while n>0{n-=1;} n}",
         "#[decreases(at_loop(true, n))] #[ensures(result == 0)] fn f(mut n:u8)->u8 {while n>0{n-=1;} n}",
         "#[decreases(*x)] #[ensures(*x == 0)] fn f(x:&mut u8) {while *x>0{let p=&mut *x; *p-=1;}}",
-        "#[ensures(*x == 0)] fn zero(x:&mut u8) {*x=0;} #[decreases(*x)] #[ensures(*x==0)] fn f(x:&mut u8) {while *x>0{zero(x);}}",
+        "#[ensures(*x == 0)] fn zero(x:&mut u8) {*x=0;} #[decreases(x)] #[ensures(result==0)] fn f(mut x:u8)->u8 {while x>0{zero(&mut x);} x}",
     ] {
         let rows = check(src, "z3", &["--function", "f"]);
         assert_eq!(
@@ -173,4 +173,124 @@ fn no_hidden_effects_or_vacuous_loop_selectors() {
             "{rows}"
         );
     }
+}
+
+#[path = "../../samples/loop_calls.rs"]
+mod helpers;
+const HELPERS: &str = include_str!("../../samples/loop_calls.rs");
+
+#[test]
+fn compiled_loop_helpers_preserve_neighboring_fields() {
+    for n in 0..=255 {
+        for other in [0, 1, 255] {
+            let mut cells = [n, other];
+            assert_eq!(helpers::empty_front(&mut cells), n);
+            assert_eq!(cells, [0, other]);
+            if n <= other {
+                assert_eq!(helpers::finish((n, other)), other);
+            }
+        }
+    }
+    for n in [0, 1, 16, 17, 300] {
+        let mut xs = vec![1; n];
+        helpers::drain(&mut xs);
+        assert!(xs.is_empty());
+    }
+}
+
+#[test]
+#[ignore = "requires compiler adapter, AnTT and Z3"]
+fn verified_loop_calls_use_fresh_poststates_and_preserve_all_cuts() {
+    for backend in ["z3", "antt"] {
+        let rows = check(HELPERS, backend, &[]);
+        assert_eq!(rows.as_array().unwrap().len(), 7);
+        for row in rows.as_array().unwrap() {
+            assert_eq!(row["status"], "Proven", "{row}");
+        }
+        let zero = "#[ensures(*x == 0)] fn zero(x:&mut u8) {*x=0;} #[decreases(*x)] #[ensures(*x==0)] fn f(x:&mut u8) {while *x>0{zero(x);}}";
+        let checked = check(zero, backend, &["--function", "f"]);
+        assert_eq!(checked[1]["status"], "Proven", "{checked}");
+        let weak = zero.replace("#[ensures(*x == 0)]", "#[ensures(true)]");
+        let refused = check(&weak, backend, &["--function", "f"]);
+        assert_eq!(refused[1]["status"], "Unknown", "{refused}");
+        assert!(
+            refused[1]["message"]
+                .as_str()
+                .unwrap()
+                .contains("loop decreases"),
+            "{refused}"
+        );
+
+        for (from, to, reason) in [
+            (
+                "consume(&mut buckets[0])",
+                "consume(&mut buckets[1])",
+                "call consume requires",
+            ),
+            ("steps += 1", "steps += 0", "loop preservation"),
+        ] {
+            let mutated = HELPERS.replace(from, to);
+            assert_ne!(mutated, HELPERS);
+            let reports = check(&mutated, backend, &["--function", "empty_front"]);
+            let row = reports.as_array().unwrap().last().unwrap();
+            assert_eq!(row["status"], "Unknown", "{row}");
+            assert!(row["message"].as_str().unwrap().contains(reason), "{row}");
+        }
+        let broken = HELPERS.replace("*remaining -= 1", "*remaining -= 0");
+        let rows = check(&broken, backend, &["--function", "empty_front"]);
+        assert_eq!(rows[0]["status"], "Unknown", "{rows}");
+        assert_eq!(rows[2]["status"], "Blocked", "{rows}");
+    }
+}
+
+#[test]
+#[ignore = "requires compiler adapter and Z3"]
+fn a_branch_or_nested_loop_cannot_hide_a_changed_lender() {
+    let source = r#"
+    #[ensures(*x==0)] fn clear(x:&mut u8) { *x=0; }
+
+    #[loop_invariant(i<=n)] #[decreases(n-i)]
+    #[ensures(*a == old(*a) && *b == old(*b))]
+    fn stale(a:&mut u8,b:&mut u8,n:u8,choose:bool) {
+        let mut i=0;
+        while i<n {
+            if choose {clear(a)} else {clear(b)}
+            i+=1;
+        }
+    }
+
+    #[decreases(at_loop(0,n))]
+    #[decreases(at_loop(1,*x))]
+    #[ensures(*x==old(*x))]
+    fn nested(x:&mut u8,mut n:u8) {
+        while n>0 {
+            while *x>0 {clear(x);}
+            n-=1;
+        }
+    }
+
+    #[decreases(n)]
+    #[ensures(*x == old(*x))]
+    fn local(x:&mut u8,mut n:u8) {
+        let mut y = *x;
+        while n>0 {clear(&mut y); n-=1;}
+    }
+    "#;
+    let rows = check(source, "z3", &[]);
+    assert_eq!(rows[0]["status"], "Proven", "{rows}");
+    for i in [1, 2] {
+        assert_eq!(rows[i]["status"], "Unknown", "{rows}");
+        assert!(
+            rows[i]["message"].as_str().unwrap().contains("ensures"),
+            "{rows}"
+        );
+    }
+    assert_eq!(rows[3]["status"], "Unsupported", "{rows}");
+    assert!(
+        rows[3]["message"]
+            .as_str()
+            .unwrap()
+            .contains("local lender"),
+        "{rows}"
+    );
 }

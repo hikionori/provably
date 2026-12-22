@@ -42,8 +42,8 @@ identical solver witnesses. The two negative functions in
 [invalid.rs](../samples/invalid.rs) must reproduce a panic and a wrong return
 respectively. Keep their specifications unchanged when working on failures.
 
-On the integrated branch, 34 files yielded **214 proved functions and two
-replayed violations**, with 958 obligations per backend. These totals include
+On the integrated branch, 35 files yielded **221 proved functions and two
+replayed violations**, with 988 obligations per backend. These totals include
 the 42 originals below, several concrete generic instances and the two
 negative demonstrations. They exclude the generated mutations, ledger
 workspace, test-only Rust sources and verifier unit tests. Function counts,
