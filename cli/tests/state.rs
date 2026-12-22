@@ -276,3 +276,158 @@ fn reject_escaping_references_and_interior_mutability() {
         assert_eq!(row(&r, name)["status"], "Unsupported", "{name}");
     }
 }
+
+// Exact library signatures are intentional: replacing &Vec with a slice
+// would fail to exercise the Vec method and Index implementations.
+#[allow(
+    clippy::ptr_arg,
+    clippy::borrowed_box,
+    clippy::manual_slice_size_calculation
+)]
+#[path = "../../samples/collections.rs"]
+mod collections;
+const COLLECTIONS: &str = include_str!("../../samples/collections.rs");
+
+#[test]
+fn compiled_collection_observations() {
+    use collections::*;
+    assert_eq!(first(&[], 27), 27);
+    assert_eq!(first(&[2], 4), 2);
+    let mut v = vec![99];
+    assert_eq!(second(&v), 0);
+    v.push(255);
+    assert_eq!(second(&v), 255);
+    let text = String::from("∅");
+    assert_eq!(utf8_bytes(&text), 3);
+    assert!(!empty(&text));
+    assert!(empty(""));
+    assert_eq!(bytes(&[10, 20, 30]), 12);
+    let numbers = [i16::MIN; 16];
+    assert_eq!(prefix(&numbers, 15), i16::MIN);
+    assert_eq!(value(None, 87), 87);
+    assert_eq!(value(Some(2), 87), 2);
+    assert!(failed(Err(-1)));
+    assert!(!failed(Ok(0)));
+    let mut x = Box::new(253);
+    twice(&mut x);
+    assert_eq!(boxed(&x), 255);
+}
+
+#[test]
+#[ignore = "requires the compiler adapter, Z3 and AnTT"]
+fn collection_proofs_use_real_backends() {
+    for backend in ["z3", "antt"] {
+        let r = verify(COLLECTIONS, backend, true);
+        let rows = r["results"].as_array().unwrap();
+        assert_eq!(rows.len(), 11);
+        assert!(rows.iter().all(|v| v["status"] == "Proven"));
+    }
+}
+
+#[test]
+#[ignore = "requires the compiler adapter, Z3 and AnTT"]
+fn antt_rechecks_symbolic_array_reads_and_writes() {
+    let r = verify(TELEMETRY, "antt", true);
+    for f in ["read_byte", "write_byte"] {
+        assert_eq!(row(&r, f)["status"], "Proven");
+    }
+}
+
+#[test]
+#[ignore = "requires the compiler adapter and Z3"]
+fn sequences_do_not_imply_a_small_length_or_make_empty_reads_safe() {
+    let r = verify(
+        r#"
+        #[ensures(result <= 16)] fn wrong_limit(xs:&[u8])->usize { xs.len() }
+        #[ensures(result == xs.get(0).unwrap_or(0))]
+        fn missing_check(xs:&[u8])->u8 { xs[0] }
+
+        #[requires(i < xs.len())]
+        #[ensures(result <= 255)]
+        fn unrepresented(xs:&Vec<u8>,i:usize)->u8 { xs[i] }
+
+        #[ensures(result == xs[0])]
+        fn partial_spec(xs:&[u8])->u8 { 0 }
+
+        #[requires(xs.len()==0)]
+        #[ensures(result == xs.get(0).unwrap_or(7))]
+        fn empty_fallback(xs:&[u8])->u8 { 7 }
+
+        #[requires(xs.len() > isize::MAX / 4)]
+        #[ensures(result == 1)]
+        fn impossible_allocation(xs:&[u32])->u8 { 0 }
+    "#,
+        "z3",
+        false,
+    );
+    check_failure(&r, "wrong_limit", "ensures");
+    check_failure(&r, "missing_check", "index out of bounds");
+    check_failure(&r, "unrepresented", "modeled sequence prefix");
+    assert_eq!(row(&r, "partial_spec")["status"], "Unsupported");
+    assert_eq!(row(&r, "empty_fallback")["status"], "Proven");
+    assert_eq!(row(&r, "impossible_allocation")["status"], "Blocked");
+}
+
+#[test]
+#[ignore = "requires the compiler adapter and Z3"]
+fn borrowed_box_mutations_are_visible_to_lenders() {
+    let mutant = COLLECTIONS.replace("*nested += 1;", "*nested = 1;");
+    let r = verify(&mutant, "z3", false);
+    check_failure(&r, "bump", "ensures #1");
+    assert_eq!(row(&r, "twice")["status"], "Blocked");
+    let r = verify(
+        r#"
+        #[ensures(result == **x)]
+        fn explicit(x:&Box<i8>)->i8 { *std::ops::Deref::deref(x) }
+
+        #[ensures(**x == value)]
+        fn set(x:&mut Box<i8>, value:i8) { *std::ops::DerefMut::deref_mut(x)=value; }
+
+        #[ensures(result == **x)]
+        fn direct(x:&Box<i8>)->i8 { **x }
+
+        #[ensures(result == 0)]
+        fn owned(x:Box<u8>)->u8 { 0 }
+
+        #[ensures(result == 0)]
+        fn nested(x:&Box<Box<u8>>)->u8 { 0 }
+    "#,
+        "z3",
+        false,
+    );
+    for name in ["explicit", "set"] {
+        assert_eq!(row(&r, name)["status"], "Proven", "{name}");
+    }
+    for name in ["direct", "owned", "nested"] {
+        assert_ne!(row(&r, name)["status"], "Proven", "{name}");
+    }
+}
+
+#[test]
+#[ignore = "requires the compiler adapter and Z3"]
+fn read_only_collection_faults_have_models() {
+    let src = COLLECTIONS
+        .replace("data[0]", "fallback")
+        .replace("data[index]", "data[0]")
+        .replace("samples.len() * 4\n", "samples.len() * 2\n")
+        .replace("data[1]", "data[0]")
+        .replace("    name.len()\n", "    0\n")
+        .replace("    text.is_empty()\n", "    !text.is_empty()\n")
+        .replace("sample.unwrap_or(fallback)", "sample.unwrap_or(0)")
+        .replace("!response.is_ok()", "response.is_ok()")
+        .replace("*x.as_ref()", "1");
+    let r = verify(&src, "z3", false);
+    for name in [
+        "first",
+        "prefix",
+        "bytes",
+        "second",
+        "utf8_bytes",
+        "empty",
+        "value",
+        "failed",
+        "boxed",
+    ] {
+        check_failure(&r, name, "ensures");
+    }
+}
