@@ -76,3 +76,18 @@ test("uses the configured backend, refuses dirty files, and stops its client", a
     await api.deactivate();
     assert.equal(state.started, 0);
 });
+
+test("does not announce a result for a stale or inactive editor", async () => {
+    const { api, context, state, vscode } = extension(true);
+    await api.activate(context);
+    const editor = vscode.window.activeTextEditor;
+    editor.document.version = 1;
+    const editing = state["provably.check"]();
+    editor.document.version++;
+    await editing;
+    const switching = state["provably.check"]();
+    vscode.window.activeTextEditor = undefined;
+    await switching;
+    assert.deepEqual(state.messages, []);
+    await api.deactivate();
+});

@@ -46,7 +46,7 @@ async function activate(context) {
         const result = await client.sendRequest("provably/check", {
             textDocument: { uri: doc.uri.toString(), version },
         });
-        if (doc.version !== version || doc.isClosed) return;
+        if (doc.version !== version || doc.isClosed || vscode.window.activeTextEditor?.document !== doc) return;
         if (result.proven) {
             return vscode.window.showInformationMessage(
                 `Provably checked ${result.results} result(s) with ${result.backend}. See Problems for assumptions.`,

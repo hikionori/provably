@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from pathlib import Path
 from urllib.parse import unquote, urlsplit
 
 from transport import RpcError, send
@@ -14,7 +15,9 @@ def position(text: str, span: Json) -> Json:
 
     def point(line, column):
         i = max(0, min(len(lines) - 1, line - 1))
-        prefix = lines[i].rstrip("\r")[: max(0, column - 1)]
+        # The compiler omits a UTF-8 BOM. Some editors retain it in their buffer.
+        offset = int(i == 0 and text.startswith("\ufeff"))
+        prefix = lines[i].rstrip("\r")[: offset + max(0, column - 1)]
         return {"line": i, "character": len(prefix.encode("utf-16-le")) // 2}
 
     line = span.get("line", 1)
@@ -41,6 +44,13 @@ def diagnostic(row: Json, text: str, span: Json) -> Json:
         details.append(f"Unique contract result for this input (Z3) {replay['z3_unique_result']}")
     if row.get("assumptions"):
         details.append(f"Assumptions {row['assumptions']}")
+    invariants = (row.get("specification") or {}).get("invariants")
+    if invariants:
+        details.append(f"Type invariants {invariants}")
+    if row.get("dependencies"):
+        details.append(f"Dependencies {row['dependencies']}")
+    if row.get("level") == "L2":
+        details.append("Safety only. No functional postcondition was checked.")
     return {
         "source": "Provably",
         "code": row["code"],
@@ -74,7 +84,7 @@ class Lsp:
         self.initialized = False
         self.stopped = False
 
-    def path(self, uri: str):
+    def path(self, uri: str) -> Path:
         parsed = urlsplit(uri)
         require(
             parsed.scheme == "file"
@@ -92,61 +102,96 @@ class Lsp:
             params["version"] = self.documents[uri].version
         send({"method": "textDocument/publishDiagnostics", "params": params}, lsp=True)
 
-    def check(self, uri: str, saved: str | None):
-        doc = self.documents[uri]
-        try:
-            path = self.path(uri)
-            if saved is not None:
-                require(saved == doc.text, "save differs from the synchronized editor buffer")
+    def saved_paths(self, uri: str) -> dict[str, Path]:
+        paths = {}
+        for key in self.documents if self.workspace else [uri]:
+            path = self.path(key)
+            disk = path.read_text(encoding="utf-8-sig")
+            buffer = self.documents[key].text.removeprefix("\ufeff").replace("\r\n", "\n")
             require(
-                path.read_text(encoding="utf-8") == doc.text.replace("\r\n", "\n"),
-                "save this buffer before checking",
+                disk == buffer,
+                "save this buffer before checking"
+                if key == uri
+                else "save all open Rust documents before checking the workspace",
             )
-            if self.workspace:
-                for other, buffer in self.documents.items():
-                    if other != uri:
-                        require(
-                            self.path(other).read_text(encoding="utf-8")
-                            == buffer.text.replace("\r\n", "\n"),
-                            "save all open Rust documents before checking the workspace",
-                        )
+            paths[key] = path
+        return paths
+
+    def check(self, uri: str, saved: str | None):
+        try:
+            if saved is not None:
+                require(
+                    saved == self.documents[uri].text,
+                    "save differs from the synchronized editor buffer",
+                )
+            paths = self.saved_paths(uri)
             try:
-                result = self.verifier.check(None if self.workspace else path)
+                result = self.verifier.check(None if self.workspace else paths[uri])
             except FileNotFoundError as exc:
                 raise Error(
                     "Cannot start cargo-provably. Check PATH or set an absolute "
                     "verifier path with --verifier (VS Code setting provably.executable)."
                 ) from exc
-            require(
-                path.read_text(encoding="utf-8") == doc.text.replace("\r\n", "\n"),
-                "document changed during verification",
-            )
-            diagnostics = []
-            elsewhere = 0
-            here = 0
+            require(self.saved_paths(uri) == paths, "document paths changed during verification")
+
+            # The results may include dependencies in other modules. Publish each
+            # diagnostic against the version and UTF-16 text of its own buffer.
+            by_path: dict[Path, list[Json]] = {}
+            elsewhere = []
             for row in result.results:
                 span = row.get("span") or {}
-                if row["function"] == "<selection>":
-                    diagnostics.append(diagnostic(row, doc.text, {}))
-                    here += 1
-                    continue
-                if span.get("file") and source_path(self.verifier.root, span["file"]) != path:
-                    elsewhere += int(row["status"] != "Proven")
-                    continue
-                here += 1
-                if row["status"] != "Proven" or row.get("assumptions") or row.get("level") == "L2":
-                    diagnostics.append(diagnostic(row, doc.text, span))
-            if elsewhere:
-                diagnostics.append(problem(f"{elsewhere} issue(s) elsewhere in the workspace"))
-            if not here:
-                diagnostics.append(problem("The verifier returned no results for this document"))
-            self.publish(uri, diagnostics)
+                require(
+                    isinstance(span, dict) and isinstance(row.get("specification", {}), dict),
+                    "invalid source diagnostic",
+                )
+                path = (
+                    paths[uri]
+                    if row["function"] == "<selection>"
+                    else source_path(self.verifier.root, span.get("file"))
+                )
+                by_path.setdefault(path, []).append(row)
+                if path != paths[uri] and row["status"] != "Proven":
+                    relative = path.relative_to(self.verifier.root)
+                    elsewhere.append(
+                        f"{relative}:{span.get('line', 1)} {row['code']} {row['function']}"
+                    )
+
+            for key, path in paths.items():
+                issues = []
+                rows = by_path.get(path, [])
+                for row in rows:
+                    spec = row.get("specification") or {}
+                    if (
+                        row["status"] != "Proven"
+                        or row.get("assumptions")
+                        or spec.get("invariants")
+                        or row.get("level") == "L2"
+                    ):
+                        issues.append(
+                            diagnostic(row, self.documents[key].text, row.get("span") or {})
+                        )
+                if key == uri:
+                    if elsewhere:
+                        issues.append(
+                            problem(
+                                f"{len(elsewhere)} issue(s) elsewhere in the workspace\n"
+                                + "\n".join(elsewhere[:5])
+                            )
+                        )
+                    if not rows:
+                        issues.append(problem("The verifier returned no results for this document"))
+                self.publish(key, issues)
+            here = len(by_path.get(paths[uri], []))
             return {
                 "proven": result.proven and here > 0,
                 "results": here,
                 "backend": result.backend,
             }
         except (Error, OSError, ValueError, TypeError) as exc:
+            if self.workspace:
+                for other in self.documents:
+                    if other != uri:
+                        self.publish(other, [])
             self.publish(uri, [problem(str(exc))])
             return {"proven": False, "error": str(exc)}
 
@@ -186,11 +231,28 @@ class Lsp:
             raise RpcError(-32601, "method not found")
         item = params["textDocument"]
         uri = item["uri"]
+        require(isinstance(uri, str), "invalid document URI")
         if method == "textDocument/didOpen":
+            require(
+                type(item["version"]) is int and isinstance(item["text"], str), "invalid document"
+            )
             self.documents[uri] = Document(item["version"], item["text"])
         elif method == "textDocument/didChange":
             changes = params["contentChanges"]
-            require(len(changes) == 1 and "range" not in changes[0], "expected full-text sync")
+            require(
+                uri in self.documents
+                and type(item["version"]) is int
+                and item["version"] > self.documents[uri].version,
+                "stale document version",
+            )
+            require(
+                isinstance(changes, list)
+                and len(changes) == 1
+                and isinstance(changes[0], dict)
+                and "range" not in changes[0]
+                and isinstance(changes[0]["text"], str),
+                "expected full-text sync",
+            )
             self.documents[uri] = Document(item["version"], changes[0]["text"])
             for open_uri in self.documents if self.workspace else [uri]:
                 self.publish(open_uri, [])

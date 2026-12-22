@@ -78,6 +78,7 @@ class Mcp:
 
     def handle(self, method: str, params: Json) -> Json:
         if method == "initialize":
+            require(self.version is None, "already initialized")
             requested = params.get("protocolVersion")
             self.version = requested if requested in VERSIONS else VERSIONS[0]
             return {

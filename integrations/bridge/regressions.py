@@ -137,7 +137,10 @@ def generate(
             row["function"] == function or row["status"] == "Proven",
             "unverified replay dependency",
         )
-    for item in replay.specification()["declarations"]:
+    selection = replay.specification()
+    for target in selection["targets"]:
+        require(target in baseline["targets"], "replay target differs from the lock")
+    for item in selection["declarations"]:
         approved = selected(baseline["declarations"], item["function"])
         require(pretty(item) == pretty(approved), "replay declaration differs from the lock")
     _, guard = verifier.review(None, baseline)

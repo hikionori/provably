@@ -15,7 +15,23 @@ cargo provably doctor
 python3 -I integrations/bridge guard --file samples/valid.rs --lock integrations/valid.contracts.json
 ```
 
-The bridge defaults to **Z3**. Pass `--backend antt` to request AnTT and the core recheck instead. The backend is part of the baseline. All bridge checks request `--no-cache`. The bridge rejects a successful result with missing obligations, inconsistent coverage, an unexpected backend, cached status, an unknown schema or a conflicting exit status. The [trust model](TRUST_MODEL.md) applies to both.
+The bridge defaults to **Z3**. Pass `--backend antt` to request AnTT and the core recheck instead. The backend is part of the baseline. All bridge checks request `--no-cache`. The bridge rejects a successful result with missing obligations, unverified dependencies, inconsistent target coverage, an unexpected backend, cached status, an unknown static level or a conflicting exit status. The [trust model](TRUST_MODEL.md) applies to both.
+
+## Read the verifier report
+
+The [version 1 JSON Schema](../integrations/schema/verification-v1.schema.json) describes `cargo provably check --format json` output. The report contains one result per checked function, coverage by target and optional timings. Diagnostic locations are one-based Unicode code points. Counterexample values are decimal or Boolean strings, preserving full integer precision even in clients that use floating-point JSON numbers. Read the backend and assumptions alongside every proof.
+
+| Code | Status | What to do |
+| --- | --- | --- |
+| PV0000 | Proven | Check level, assumptions, selected target and omitted functions. |
+| PV0001 | Disproven | Inspect the compiled replay and turn it into a regression test. |
+| PV0002 | Unknown | Review the failed obligation. A candidate input alone confirms no Rust failure. |
+| PV0003 | Unsupported | Inspect the rejected construct or target selection. |
+| PV0004 | Blocked | Resolve the unverified dependency, missing tool or proof mismatch. |
+| PV0005 | InternalError | Preserve the input and tool output for investigation. |
+| PV0006 | Blocked | Reconcile contradictory input conditions. |
+
+The CLI exits 0 for complete success on the selected targets, 1 for negative or inconclusive results, and 2 when a blocked, unsupported or internal failure occurs. Use `cargo provably explain PV0002` for a code explanation. Argument or process failures can leave stdout empty. Reject missing or malformed reports and never infer success from an empty diagnostic list. Consumers should accept additive metadata and compare the entire emitted specification, including unfamiliar fields. Schema validation checks the shape of a report. It cannot authenticate a proof, verify numerical limits or compare the target and reviewed policy.
 
 ## 1. Establish the specification
 
@@ -31,6 +47,8 @@ Inspect every declaration, including the exact input domain, preconditions, outp
 
 For Cargo projects, use `--workspace --root /absolute/project` in place of `--file ...`. The bridge checks the workspace's default Cargo configuration. The pattern applies to snapshot, guard and MCP. Paths in `--file` resolve under the root, which defaults to the working directory. The lock path is relative to the command's working directory. Inputs must resolve inside the root. A change of target or backend requires a separately reviewed record.
 
+A workspace record binds each selected package, target kind and library or binary name to its resolved Cargo features, compiler target triple and pointer width. For example, changing the default feature set or switching an x86-64 workspace to i686 will change the comparison even when every function still passes. Reorderings of feature names or targets do not cause a difference. An older workspace record without the `targets` section requires an independently reviewed migration. Generate a separate candidate on the trusted original revision, review the new metadata and protect the approved record before accepting implementation changes. Standalone records keep their original format.
+
 ## 2. Verify a proposed fix
 
 Give the implementer access to the reviewed specification and ask them to change the implementation. Run the guard before and after edits with the same protected record.
@@ -45,7 +63,9 @@ The guard first checks without replay. If the standalone file still matches and 
 
 For example, changing `result == x + 1` to `result >= x` can make the identity implementation pass. The guard rejects the altered guarantee even when Z3 proves it. It also catches removed and added declarations, changed assumptions and changes to a struct's fields. Verification line numbers and the implementation body are deliberately excluded from the record. The comparison checks the verifier's entire emitted specification, without trying to decide whether two formulas are equivalent. Even a strengthening may require re-review.
 
-**Boundary.** The record is reviewable JSON. It cannot authenticate its own author or establish that the chosen configuration is the intended one. It cannot detect an omitted obligation caused by a verifier bug, a malicious tool or file races. A mutable local lock and an unprotected workflow alone cannot prevent a malicious contributor from changing the policy. Use a protected branch or a separately administered read-only copy. Review Cargo features, target selection, dependencies and tool changes separately. Keep files stable during checks.
+For a [logical call](../samples/pure.rs) such as `crate::next(x)`, the lock includes the defining expression and the complete referenced specification in `specification.definitions.next`. The bridge resolves the crate-local key against the caller's exact Cargo target and checks the matching dependency and declaration in the current report. A caller cannot pass the guard if a logical callee is absent, unproven or has a different specification.
+
+**Boundary.** The record is reviewable JSON. It cannot authenticate its own author or establish that the chosen configuration is the intended one. It cannot detect an omitted obligation caused by a verifier bug, a malicious tool or file races. A mutable local lock and an unprotected workflow alone cannot prevent a malicious contributor from changing the policy. Use a protected branch or a separately administered read-only copy. The record omits build scripts, Cargo.lock, arbitrary environment flags, transitive dependency configuration and unannotated function bodies. Review these inputs and tool changes separately. Keep files stable during checks.
 
 ## 3. Turn a replay into a regression test
 
@@ -88,7 +108,7 @@ Run the stdio language server directly or configure a client to launch this comm
 python3 -I /absolute/provably/integrations/bridge lsp --root /absolute/project --backend z3
 ```
 
-By default the server treats each saved Rust document as a standalone input. Add `--workspace` for Cargo modules and workspace checks. It accepts local file URIs inside the selected root, synchronizes full text and checks the on-disk document on save. Changes clear previous diagnostics. Checks reject buffers that differ from disk. Diagnostics use versioned UTF-16 ranges, stable verifier codes, statuses, visible assumptions and candidate or replayed inputs. Workspace mode summarizes issues in other files. The custom request `provably/check` accepts a `textDocument` object with `uri` and optional `version`.
+By default the server treats each saved Rust document as a standalone input. Add `--workspace` for Cargo modules and workspace checks. It accepts local file URIs inside the selected root, synchronizes full text and checks the on-disk document on save. Changes clear previous diagnostics. Checks reject buffers that differ from disk. Diagnostics use versioned UTF-16 ranges, stable verifier codes, statuses, visible assumptions, type invariants and candidate or replayed inputs. A workspace check updates all open Rust documents with their own source locations and versions. The active document also summarizes problems in other modules. Save every open Rust buffer before checking. Stale versions cannot replace a newer synchronized buffer. The custom request `provably/check` accepts a `textDocument` object with `uri` and optional `version`.
 
 The server serializes requests. A long check can delay subsequent notifications. The default outer timeout is 120 seconds per invocation. Adjust it with `--timeout SECONDS`. Compiler or solver processes with their own process groups can outlive the outer timeout. Use separate process isolation and resource limits for untrusted projects.
 
@@ -150,10 +170,13 @@ Protect this workflow and baseline with required independent reviews. A legitima
 Run the integration tests locally after tool setup.
 
 ```sh
+rustup target add i686-unknown-linux-gnu --toolchain nightly-2026-08-15
 PROVABLY_INTEGRATION=1 python3 -I -m unittest discover -s integrations/tests -v
 npm ci --prefix integrations --ignore-scripts --no-audit --no-fund
 node integrations/tests/extension.test.js
 node integrations/tests/lsp.test.js
 ```
 
-Without the environment flag, the Python suite only exercises protocol and error handling with controlled fixtures. The live tests check both proof backends, rejection of contract changes after a successful proof, a Cargo method with a state invariant, standalone and Cargo regression tests before and after a repair, and rejection of a second wrong implementation when a unique result is known. The Node tests cover extension routing with a simulated host and communication with the real language server through VS Code's protocol library.
+Without the environment flag, the Python suite only exercises protocol and error handling with controlled fixtures. The architecture switch subtest requires the i686 standard library. The live tests check both proof backends, rejection of contract changes after a successful proof, a Cargo method with a state invariant, standalone and Cargo regression tests before and after a repair, and rejection of a second wrong implementation when a unique result is known. The Node tests cover extension routing with a simulated host and communication with the real language server through VS Code's protocol library.
+
+Run the optional schema compatibility tests with `python3 -I integrations/schema/test_reports.py -v` in an environment with `jsonschema==4.26.0`. They validate all six statuses against Draft 2020-12, including a deliberately failed solver process, an AnTT export, and malformed mutations. The bridge itself does not require the validator package.

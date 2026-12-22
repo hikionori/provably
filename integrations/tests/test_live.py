@@ -192,11 +192,12 @@ pub fn unsigned_edge(y: u128) -> u128 { y }
         (src / "lib.rs").write_text("pub mod ledger;\n")
         module = src / "ledger.rs"
         program = """
+#[provably::pure]
 #[provably::ensures(result == x)]
 fn identity(x: u8) -> u8 { x }
 
 #[provably::requires(x == 7)]
-#[provably::ensures(result == x + 1)]
+#[provably::ensures(result == crate::ledger::identity(x + 1))]
 pub fn next(x: u8) -> u8 { identity(x + 1) }
 
 #[provably::ensures(result == 8)]
@@ -205,7 +206,7 @@ pub fn consumer() -> u8 { next(7) }
         module.write_text(program)
         args = ["--workspace", "--lock", "reviewed.json"]
         self.bridge("snapshot", *args)
-        module.write_text(program.replace("identity(x + 1)", "identity(x)"))
+        module.write_text(program.replace("{ identity(x + 1) }", "{ identity(x) }"))
         bad = json.loads(self.bridge("guard", *args, expected=1))
         self.assertEqual(bad["guard"]["status"], "Unchanged")
         rows = {r["function"]: r for r in bad["verification"]["results"]}
@@ -213,6 +214,9 @@ pub fn consumer() -> u8 { next(7) }
         self.assertEqual(rows[prefix + "consumer"]["status"], "Blocked")
         self.assertEqual(rows[prefix + "next"]["status"], "Unknown")
         self.assertIsNone(rows[prefix + "next"]["replay"])
+        self.assertEqual(rows[prefix + "next"]["dependencies"], [prefix + "identity"])
+        reference = rows[prefix + "next"]["specification"]["definitions"]["ledger::identity"]
+        self.assertEqual(reference["spec"], rows[prefix + "identity"]["specification"])
         tests = self.bridge("regress", *args, "--function", prefix + "next")
         self.assertIn("assert_eq!(::bank_app::ledger::next(7u8), 8u8)", tests)
         self.assertNotIn("fn regression_identity", tests)
@@ -229,15 +233,58 @@ pub fn consumer() -> u8 { next(7) }
             "regressions",
         ]
         for body, code in [("identity(x)", 101), ("42", 101), ("identity(x + 1)", 0)]:
-            module.write_text(program.replace("identity(x + 1)", body))
+            module.write_text(program.replace("{ identity(x + 1) }", "{ " + body + " }"))
             result = self.command(test, expected=code)
             self.assertIn("1 failed" if code else "1 passed", result)
         self.assertTrue(json.loads(self.bridge("guard", *args))["accepted"])
         self.bridge("regress", *args, "--function", prefix + "next", expected=2)
         module.write_text(
-            program.replace("identity(x + 1)", "identity(x)").replace("pub fn next", "fn next")
+            program.replace("{ identity(x + 1) }", "{ identity(x) }").replace(
+                "pub fn next", "fn next"
+            )
         )
         self.bridge("regress", *args, "--function", prefix + "next", expected=2)
+
+    def test_workspace_guard_binds_resolved_features_and_target(self):
+        src = self.cargo_library("bank")
+        manifest = self.root / "Cargo.toml"
+        initial = manifest.read_text() + "\n[features]\ndefault=[]\naudit=[]\n"
+        manifest.write_text(initial)
+        (src / "lib.rs").write_text(
+            "#[provably::ensures(result == x)] pub fn keep(x:u8)->u8 { x }\n"
+        )
+        args = ["--workspace", "--lock", "reviewed.json"]
+        self.bridge("snapshot", *args)
+        baseline = json.loads((self.root / "reviewed.json").read_text())
+        [target] = baseline["targets"]
+        self.assertEqual(target["target"], "bank::lib::bank")
+        self.assertEqual(target["target_triple"], "x86_64-unknown-linux-gnu")
+        self.assertEqual(target["pointer_width"], 64)
+        self.assertEqual(target["features"], ["default"])
+
+        def require_drift(field, expected):
+            drift = json.loads(self.bridge("guard", *args, expected=1))
+            self.assertFalse(drift["accepted"])
+            self.assertEqual(drift["verification"]["results"][0]["status"], "Proven")
+            self.assertEqual(drift["verification"]["coverage"][0][field], expected)
+            self.assertEqual(drift["guard"]["status"], "Changed")
+            self.assertIn(field, drift["guard"]["diff"])
+
+        manifest.write_text(initial.replace("default=[]", 'default=["audit"]'))
+        require_drift("features", ["audit", "default"])
+        manifest.write_text(initial + '\n[lib]\nname="other"\n')
+        require_drift("target", "bank::lib::other")
+        manifest.write_text(initial)
+        with self.subTest("actual target architecture switch"):
+            target = "i686-unknown-linux-gnu"
+            installed = self.command(
+                ["rustup", "target", "list", "--installed", "--toolchain", "nightly-2026-08-15"]
+            )
+            if target not in installed.splitlines():
+                self.skipTest("requires i686-unknown-linux-gnu Rust standard library")
+            (self.root / ".cargo").mkdir()
+            (self.root / ".cargo/config.toml").write_text(f'[build]\ntarget="{target}"\n')
+            require_drift("target_triple", target)
 
     def test_workspace_covers_method_invariant_and_field_layout(self):
         src = self.cargo_library("vault")
@@ -294,6 +341,27 @@ impl Storage {
         drift = json.loads(self.bridge("guard", *self.options, expected=1))
         self.assertEqual(drift["guard"]["status"], "Changed")
         self.assertIn("frames", drift["guard"]["diff"])
+
+    def test_lock_captures_the_definition_and_full_contract_of_logical_calls(self):
+        program = (BRIDGE.parents[1] / "samples/pure.rs").read_text()
+        self.source.write_text(program)
+        self.bridge("snapshot", *self.options)
+        baseline = json.loads((self.root / "reviewed.json").read_text())
+        specs = {entry["function"]: entry["specification"] for entry in baseline["declarations"]}
+        definition = specs["advance_two"]["definitions"]["next"]
+        self.assertEqual(definition["spec"], specs["next"])
+        self.assertTrue(definition["spec"]["pure"])
+        self.assertTrue(json.loads(self.bridge("guard", *self.options))["accepted"])
+        # The record retains the exact formula even when this rewrite is equivalent.
+        changed = program.replace("result == n + 1", "result == 1 + n")
+        self.assertNotEqual(changed, program)
+        self.source.write_text(changed)
+        drift = json.loads(self.bridge("guard", *self.options, expected=1))
+        self.assertTrue(
+            all(item["status"] == "Proven" for item in drift["verification"]["results"])
+        )
+        self.assertEqual(drift["guard"]["status"], "Changed")
+        self.assertIn("expression", drift["guard"]["diff"])
 
     def test_kernel_backend_stays_distinct(self):
         self.source.write_text("#[provably::ensures(result == x)] pub fn same(x: u8) -> u8 { x }")

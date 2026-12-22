@@ -113,6 +113,108 @@ class Run:
     def proven(self) -> bool:
         return all(item["status"] == "Proven" for item in self.results)
 
+    def validate_dependencies(self):
+        rows = {row["function"]: row for row in self.results}
+        require(len(rows) == len(self.results), "ambiguous declaration identity")
+        for name, row in rows.items():
+            dependencies = row.get("dependencies")
+            if row["status"] == "Proven":
+                require(
+                    isinstance(dependencies, list)
+                    and all(
+                        isinstance(dep, str) and dep in rows and rows[dep]["status"] == "Proven"
+                        for dep in dependencies
+                    ),
+                    f"unverified or missing dependency for {name}",
+                )
+            specification = row.get("specification")
+            if not isinstance(specification, dict) or "definitions" not in specification:
+                continue
+            definitions = specification["definitions"]
+            require(isinstance(definitions, dict), f"invalid logical definitions in {name}")
+            # Definitions use crate-local names. Dependencies are qualified
+            # with the exact package, target kind and target in Cargo reports.
+            prefix = ""
+            if self.target == "--workspace":
+                prefix = "::".join(name.split("::", 3)[:3]) + "::"
+            for local, definition in definitions.items():
+                callee = prefix + local
+                require(
+                    isinstance(dependencies, list)
+                    and callee in dependencies
+                    and callee in rows
+                    and isinstance(definition, dict)
+                    and isinstance(definition.get("expression"), str)
+                    and definition["expression"].strip()
+                    and isinstance(definition.get("spec"), dict)
+                    and definition["spec"].get("pure") is True
+                    and pretty(definition["spec"]) == pretty(rows[callee].get("specification")),
+                    f"unbound or inconsistent logical definition {callee} in {name}",
+                )
+
+    def configurations(self) -> list[Json]:
+        """Validate each compiler target separately. Lock only stable selection data."""
+        coverage = self.report.get("coverage")
+        if not isinstance(coverage, list) or not coverage:
+            raise Error("missing verification coverage")
+        cargo = self.target == "--workspace"
+        groups: dict[str, dict[str, str]] = {}
+        for row in self.results:
+            name = row["function"]
+            key = self.target
+            if cargo:
+                parts = name.split("::", 3)
+                require(len(parts) == 4 and all(parts), f"unqualified Cargo function {name}")
+                key = "::".join(parts[:3])
+            group = groups.setdefault(key, {})
+            group[name] = row["status"]
+        targets = []
+        for item in coverage:
+            require(
+                isinstance(item, dict)
+                and isinstance(item.get("target"), str)
+                and isinstance(item.get("target_triple"), str)
+                and item["target_triple"]
+                and type(item.get("pointer_width")) is int
+                and item["pointer_width"] in (16, 32, 64)
+                and all(
+                    type(item.get(k)) is int
+                    for k in ("annotated", "checked", "proven", "discovered")
+                )
+                and all(
+                    isinstance(item.get(k), list)
+                    and all(isinstance(s, str) and s for s in item[k])
+                    and len(set(item[k])) == len(item[k])
+                    for k in ("omitted", "features")
+                ),
+                "invalid verification coverage",
+            )
+            key = item["target"]
+            if not cargo:
+                key = source_path(self.root, key).relative_to(self.root).as_posix()
+            group = groups.pop(key, {})
+            require(
+                group
+                and len(group) == item["checked"]
+                and sum(status == "Proven" for status in group.values()) == item["proven"]
+                and 0 <= item["annotated"] <= item["discovered"]
+                and (self.selection is not None or 0 < item["annotated"] <= item["checked"])
+                and item["discovered"] == item["checked"] + len(item["omitted"])
+                and not set(group).intersection(item["omitted"])
+                and (cargo or not item["omitted"]),
+                f"inconsistent verification coverage for {key}",
+            )
+            targets.append(
+                {
+                    "target": key,
+                    "target_triple": item["target_triple"],
+                    "features": sorted(item["features"]),
+                    "pointer_width": item["pointer_width"],
+                }
+            )
+        require(not groups, "missing target in verification coverage")
+        return sorted(targets, key=lambda target: target["target"])
+
     def specification(self, *, comparing: bool = False) -> Json:
         """Keep the complete contract of each declaration. Omit volatile span positions."""
         entries = {}
@@ -168,12 +270,16 @@ class Run:
                 "specification": spec,
                 "assumptions": item["assumptions"],
             }
-        return {
+        targets = self.configurations()
+        record: Json = {
             "version": 1,
             "backend": self.backend,
             "target": self.target,
             "declarations": [entries[key] for key in sorted(entries)],
         }
+        if self.target == "--workspace":
+            record["targets"] = targets
+        return record
 
     def guard(self, baseline: Json) -> Json:
         try:
@@ -250,6 +356,11 @@ class Verifier:
                 require(row.get("cached") is False, "expected a fresh check")
             if row["status"] == "Proven":
                 require(row["function"], "missing proven function name")
+                require(row.get("level") in ("L2", "L3", "L4"), "unknown static assurance level")
+                require(
+                    row.get("counterexample") is None and row.get("replay") is None,
+                    "successful proof contradicts reported counterexample",
+                )
                 require(
                     type(row.get("obligations")) is int and row["obligations"] > 0,
                     "missing proof obligations",
@@ -259,26 +370,9 @@ class Verifier:
             code in (0, 1, 2) and run.proven == (code == 0),
             f"unexpected verifier exit {code} for these diagnostic statuses",
         )
-        if run.proven and replay_function is None:
-            coverage = report.get("coverage")
-            if not isinstance(coverage, list) or not coverage:
-                raise Error("missing verification coverage")
-            count = 0
-            for item in coverage:
-                require(
-                    isinstance(item, dict)
-                    and all(
-                        type(item.get(k)) is int
-                        for k in ("annotated", "checked", "proven", "discovered")
-                    )
-                    and 0 < item["annotated"] <= item["checked"] == item["proven"]
-                    and isinstance(item.get("omitted"), list)
-                    and item["discovered"] == item["checked"] + len(item["omitted"])
-                    and (path is None or not item["omitted"]),
-                    "inconsistent verification coverage",
-                )
-                count += item["checked"]
-            require(count == len(results), "coverage and result counts disagree")
+        run.validate_dependencies()
+        if run.proven:
+            run.configurations()
         return run
 
     def review(self, path: Path | None, baseline: Json) -> tuple[Run, Json]:

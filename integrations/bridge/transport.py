@@ -68,6 +68,13 @@ def serve(server, lsp: bool) -> int:
         params = request.get("params", {})
         response = {"id": request.get("id")}
         try:
+            # A notification has no response channel. Never silently execute a
+            # tool invocation or an explicit check without a valid request ID.
+            if method in {"tools/call", "provably/check"} and type(request.get("id")) not in (
+                int,
+                str,
+            ):
+                raise RpcError(-32600, "expected a request ID")
             if params is not None and not isinstance(params, dict):
                 raise RpcError(-32602, "expected an object")
             response["result"] = server.handle(method, params or {})

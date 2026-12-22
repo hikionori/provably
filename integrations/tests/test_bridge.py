@@ -51,6 +51,8 @@ class Bridge(unittest.TestCase):
             "status": "Proven",
             "code": "PV0000",
             "backend": "z3",
+            "level": "L3",
+            "dependencies": [],
             "span": {"file": str(self.path), "line": 1, "column": 5},
             "assumptions": [],
             "message": "checked",
@@ -72,17 +74,26 @@ class Bridge(unittest.TestCase):
         self.write_report()
         self.options = ["--file", self.path.name, "--lock", "reviewed.json"]
 
-    def write_report(self, exit_code=0):
-        count = len(self.report["results"])
-        coverage = [
+    def coverage(self, rows):
+        count = len(rows)
+        name = rows[0]["function"] if rows else ""
+        target = "::".join(name.split("::", 3)[:3]) if "::" in name else str(self.path)
+        return [
             {
+                "target": target,
+                "target_triple": "x86_64-unknown-linux-gnu",
+                "pointer_width": 64,
+                "features": [],
                 "discovered": count,
                 "annotated": count,
                 "checked": count,
-                "proven": count,
+                "proven": sum(item["status"] == "Proven" for item in rows),
                 "omitted": [],
             }
         ]
+
+    def write_report(self, exit_code=0):
+        coverage = self.coverage(self.report["results"])
         (self.root / "result.json").write_text(json.dumps({"coverage": coverage, **self.report}))
         (self.root / "exitcode").write_text(str(exit_code))
 
@@ -163,6 +174,8 @@ class Bridge(unittest.TestCase):
             self.verifier_run().specification()
 
     def test_workspace_maps_to_explicit_selector(self):
+        self.row["function"] = "bank-app::lib::bank_app::redeem"
+        self.write_report()
         args = ["--workspace", "--lock", "reviewed.json"]
         self.call("snapshot", *args)
         argv = parse((self.root / "reviewed.json").read_bytes())
@@ -204,6 +217,11 @@ class Bridge(unittest.TestCase):
                 0,
             ),
             (dict(original, results=[dict(self.row, backend="antt")]), 0),
+            (dict(original, results=[dict(self.row, level="L1")]), 0),
+            (dict(original, results=[dict(self.row, level="bounded")]), 0),
+            (dict(original, results=[dict(self.row, replay={"value": "0u8"})]), 0),
+            (dict(original, results=[dict(self.row, counterexample={"x": "0"})]), 0),
+            (dict(original, results=[dict(self.row, dependencies=["not_checked"])]), 0),
             (dict(original, results=[dict(self.row, code="PV0001")]), 0),
             (dict(original, results=[dict(self.row, obligations=0)]), 0),
             (dict(original, results=[dict(self.row, cached=True)]), 0),
@@ -219,6 +237,82 @@ class Bridge(unittest.TestCase):
         for data in [b'{"x":1,"x":2}', b"NaN", b'{"number":Infinity}', b"null"]:
             with self.assertRaises(Error):
                 parse(data)
+
+    def test_logical_callees_are_bound_to_the_exact_cargo_target_and_specification(self):
+        prefix = "bank::lib::ledger::"
+        callee = dict(deepcopy(self.row), function=prefix + "math::identity")
+        callee["specification"]["pure"] = True
+        self.row.update(function=prefix + "f", dependencies=[callee["function"]], level="L4")
+        definition = {"spec": deepcopy(callee["specification"]), "expression": "x"}
+        self.row["specification"]["definitions"] = {"math::identity": definition}
+        self.report["results"].append(callee)
+        self.write_report()
+        lock = self.verifier.check(None).specification()
+        definition["expression"] = "x + 0"
+        self.write_report()
+        drift = self.verifier.check(None).guard(lock)
+        self.assertEqual(drift["status"], "Changed")
+        self.assertIn("expression", drift["diff"])
+        self.row["dependencies"] = []
+        self.write_report()
+        with self.assertRaisesRegex(Error, "logical definition"):
+            self.verifier.check(None)
+        self.row["dependencies"] = [callee["function"]]
+        definition["spec"]["requires"] = ["x != 0"]
+        self.write_report()
+        with self.assertRaisesRegex(Error, "logical definition"):
+            self.verifier.check(None)
+
+    def test_dependency_checks_allow_proved_recursion_but_reject_broken_chains(self):
+        helper = dict(deepcopy(self.row), function="helper")
+        self.row.update(dependencies=["helper"], level="L4")
+        helper.update(dependencies=["helper"], level="L4")
+        self.report["results"].append(helper)
+        self.assertTrue(self.verifier_run().proven)
+        helper.update(dependencies=["omitted"])
+        with self.assertRaisesRegex(Error, "missing dependency for helper"):
+            self.verifier_run()
+        helper.update(status="Blocked", code="PV0004")
+        self.write_report(1)
+        with self.assertRaisesRegex(Error, "missing dependency for f"):
+            self.verifier.check(self.path)
+
+    def test_coverage_must_match_each_target_and_cannot_hide_proof_failures(self):
+        self.row["function"] = "client::lib::client::f"
+        self.row["dependencies"] = ["ledger::lib::bank::helper"]
+        helper = dict(deepcopy(self.row), function="ledger::lib::bank::helper", dependencies=[])
+        self.report["results"].append(helper)
+        coverage = self.coverage([self.row]) + self.coverage([helper])
+        self.report["coverage"] = coverage
+        self.write_report()
+        baseline = self.verifier.check(None).specification()
+        coverage.reverse()
+        self.write_report()
+        self.assertEqual(self.verifier.check(None).guard(baseline)["status"], "Unchanged")
+        for malformed in [
+            coverage[:1],
+            coverage + [coverage[0]],
+            [dict(coverage[0], target="ledger::bin::bank"), coverage[1]],
+            [dict(coverage[0], features=["a", "a"]), coverage[1]],
+            [dict(coverage[0], proven=0), coverage[1]],
+            [dict(coverage[0], discovered=2, omitted=[helper["function"]]), coverage[1]],
+            [dict(coverage[0], target_triple=""), coverage[1]],
+            [dict(coverage[0], pointer_width=63), coverage[1]],
+        ]:
+            self.report["coverage"] = malformed
+            self.write_report()
+            with self.assertRaises(Error):
+                self.verifier.check(None)
+        for field, value in [
+            ("features", ["next"]),
+            ("target_triple", "aarch64-unknown-linux-gnu"),
+            ("pointer_width", 32),
+        ]:
+            self.report["coverage"] = [dict(coverage[0], **{field: value}), coverage[1]]
+            self.write_report()
+            drift = self.verifier.check(None).guard(baseline)
+            self.assertEqual(drift["status"], "Changed")
+            self.assertIn(field, drift["diff"])
 
     def test_path_and_change_checks(self):
         (self.root / "escape.rs").symlink_to(Path(__file__))
@@ -312,7 +406,11 @@ class Bridge(unittest.TestCase):
                 "z3_unique_result": "1u8",
             },
         )
-        self.replayed = {"schema_version": 1, "results": [replay]}
+        self.replayed = {
+            "schema_version": 1,
+            "results": [replay],
+            "coverage": self.coverage([replay]),
+        }
         (self.root / "replay.json").write_text(json.dumps(self.replayed))
         return args + ["--function", self.row["function"]]
 
@@ -347,6 +445,11 @@ class Bridge(unittest.TestCase):
     def test_filtered_replay_and_postflight_must_also_match_the_lock(self):
         args = self.cargo_candidate()
         original = self.replayed["results"][0]
+        changed_features = [dict(self.replayed["coverage"][0], features=["unapproved"])]
+        (self.root / "replay.json").write_text(
+            json.dumps(dict(self.replayed, coverage=changed_features))
+        )
+        self.assertEqual(self.call("regress", *args, expected=2), b"")
         for changed in [
             dict(original, function=self.other["function"]),
             dict(original, assumptions=["trust me"]),
@@ -360,7 +463,9 @@ class Bridge(unittest.TestCase):
             self.assertEqual(self.call("regress", *args, expected=2), b"")
         (self.root / "replay.json").write_text(json.dumps(self.replayed))
         self.other["specification"]["ensures"] = ["true"]
-        (self.root / "after.json").write_text(json.dumps(self.report))
+        (self.root / "after.json").write_text(
+            json.dumps(dict(self.report, coverage=self.coverage(self.report["results"])))
+        )
         self.assertEqual(self.call("regress", *args, expected=2), b"")
         self.assertIn("--no-replay", self.history()[-1])
 
@@ -443,7 +548,7 @@ class Bridge(unittest.TestCase):
         self.assertIn("error", messages[7])
         self.assertEqual(messages[8]["error"]["code"], -32601)
 
-    def lsp(self, requests):
+    def lsp(self, requests, *options):
         def encode(method, params, ident=None):
             message = {"jsonrpc": "2.0", "method": method, "params": params}
             if ident is not None:
@@ -461,12 +566,87 @@ class Bridge(unittest.TestCase):
                 ("exit", None),
             ]
         )
-        stream = BytesIO(self.call("lsp", data=data))
+        stream = BytesIO(self.call("lsp", *options, data=data))
         messages = []
         while (payload := frame(stream, True)) is not None:
             messages.append(parse(payload))
         self.assertEqual(messages[-1], {"jsonrpc": "2.0", "id": 3, "result": None})
         return messages[:-1]
+
+    def test_mcp_tool_notifications_cannot_execute_the_verifier(self):
+        self.call("snapshot", *self.options)
+        history = self.history()
+        data = b"".join(
+            json.dumps(dict(row, jsonrpc="2.0")).encode() + b"\n"
+            for row in [
+                {"id": 0, "method": "initialize", "params": {"protocolVersion": "2025-11-25"}},
+                {"method": "tools/call", "params": {"name": "provably_check"}},
+                {"id": None, "method": "tools/call", "params": {"name": "provably_regressions"}},
+                {"id": 1, "method": "initialize", "params": {"protocolVersion": "2025-06-18"}},
+            ]
+        )
+        init, malformed, duplicate = map(
+            parse, self.call("mcp", *self.options, data=data).splitlines()
+        )
+        self.assertIn("result", init)
+        self.assertEqual(malformed["error"]["code"], -32600)
+        self.assertIn("already initialized", duplicate["error"]["message"])
+        self.assertEqual(history, self.history())
+
+    def test_lsp_workspace_publishes_each_open_document_and_hides_stale_results(self):
+        self.row["function"] = "book::lib::book::reserve"
+        self.row["level"] = "L4"
+        self.row["specification"]["invariants"] = ["Book: self.used <= self.capacity"]
+        helper = self.root / "jobs.rs"
+        helper.write_text("\ufeff// à😊y\n")
+        missing = dict(
+            deepcopy(self.row),
+            function="book::lib::book::jobs::next",
+            status="Unknown",
+            code="PV0002",
+            level=None,
+            span=dict(self.row["span"], file=str(helper)),
+        )
+        self.report["results"].append(missing)
+        self.write_report(1)
+        active = {"uri": self.path.as_uri(), "version": 11}
+        other = {"uri": helper.as_uri(), "version": 29}
+        methods = [
+            ("textDocument/didOpen", {"textDocument": dict(active, text=self.path.read_text())}),
+            (
+                "textDocument/didOpen",
+                {"textDocument": dict(other, text=helper.read_text(encoding="utf-8-sig"))},
+            ),
+            ("provably/check", {"textDocument": active}, 2),
+            (
+                "textDocument/didChange",
+                {"textDocument": dict(other, version=30), "contentChanges": [{"text": "unsaved"}]},
+            ),
+            ("provably/check", {"textDocument": active}, 4),
+            (
+                "textDocument/didChange",
+                {"textDocument": other, "contentChanges": [{"text": "obsolete"}]},
+                5,
+            ),
+        ]
+        messages = self.lsp(methods, "--workspace")
+        _, report, jobs, check, clear_a, clear_b, clear_c, dirty, refused, stale = messages
+        local = report["params"]
+        self.assertEqual(local["version"], 11)
+        self.assertIn("Type invariants", local["diagnostics"][0]["message"])
+        self.assertIn("jobs.rs:1 PV0002", local["diagnostics"][1]["message"])
+        self.assertEqual(jobs["params"]["uri"], helper.as_uri())
+        self.assertEqual(jobs["params"]["version"], 29)
+        issue = jobs["params"]["diagnostics"][0]
+        self.assertEqual(issue["code"], "PV0002")
+        self.assertEqual(issue["range"]["start"], {"line": 0, "character": 4})
+        self.assertFalse(check["result"]["proven"])
+        for notice in [clear_a, clear_b, clear_c]:
+            self.assertFalse(notice["params"]["diagnostics"])
+        self.assertIn("save all open Rust documents", str(dirty))
+        self.assertFalse(refused["result"]["proven"])
+        self.assertIn("stale document version", str(stale))
+        self.assertEqual(len(self.history()), 1)
 
     def test_lsp_utf16_and_edit_invalidation(self):
         self.row.update(status="Unknown", code="PV0002", counterexample={"x": "15"})
