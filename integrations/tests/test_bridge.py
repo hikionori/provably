@@ -13,12 +13,20 @@ import unittest
 BRIDGE = Path(__file__).resolve().parents[1] / "bridge"
 sys.path.insert(0, str(BRIDGE))
 from transport import frame  # noqa: E402
-from verification import Error, Verifier, parse, regression_tests, source_path  # noqa: E402
+from regressions import cargo_path, regression_tests  # noqa: E402
+from verification import Error, Verifier, parse, source_path  # noqa: E402
 
 CLI_FIXTURE = """#!/usr/bin/env python3
 import json, sys
 from pathlib import Path
 Path("invoked.json").write_text(json.dumps(sys.argv[1:]))
+with Path("history.jsonl").open("a") as log:
+    print(json.dumps(sys.argv[1:]), file=log)
+if "--replay" in sys.argv and Path("replay.json").exists():
+    if Path("after.json").exists():
+        Path("result.json").write_text(Path("after.json").read_text())
+    print(Path("replay.json").read_text())
+    sys.exit(1)
 if Path("change").exists():
     Path(sys.argv[2]).write_text("changed")
 print(Path("result.json").read_text())
@@ -161,7 +169,16 @@ class Bridge(unittest.TestCase):
         self.assertEqual(argv["target"], "--workspace")
         self.assertEqual(
             json.loads((self.root / "invoked.json").read_text()),
-            ["check", "--workspace", "--format", "json", "--backend", "z3", "--no-cache"],
+            [
+                "check",
+                "--workspace",
+                "--format",
+                "json",
+                "--backend",
+                "z3",
+                "--no-cache",
+                "--no-replay",
+            ],
         )
         self.call("guard", *self.options, expected=2)
 
@@ -240,6 +257,156 @@ class Bridge(unittest.TestCase):
         self.write_report(1)
         with self.assertRaises(Error):
             regression_tests(self.verifier.check(self.path))
+
+    def history(self):
+        return [json.loads(line) for line in (self.root / "history.jsonl").read_text().splitlines()]
+
+    def test_changed_lock_stops_before_executing_a_candidate(self):
+        self.row.update(status="Unknown", code="PV0002", counterexample={"x": "1"})
+        self.write_report(1)
+        self.call("snapshot", *self.options)
+        self.row["specification"]["requires"] = ["x == 1"]
+        self.write_report(1)
+        self.call("regress", *self.options, expected=2)
+        drift = parse(self.call("guard", *self.options, expected=1))
+        self.assertEqual(drift["guard"]["status"], "Changed")
+        self.assertTrue(all("--no-replay" in cmd for cmd in self.history()))
+
+    def test_unique_expectations_must_be_distinct_well_typed_literals(self):
+        self.row.update(
+            status="Disproven",
+            code="PV0001",
+            replay={"arguments": ["1u8"], "outcome": "value", "value": "0u8"},
+        )
+        for bad in ["0u8", "-0u8", "1", "true", "256u8", "1u16", "1u8); panic!()", 1]:
+            self.row["replay"]["z3_unique_result"] = bad
+            self.write_report(1)
+            with self.assertRaisesRegex(Error, "invalid unique"):
+                regression_tests(self.verifier.check(self.path))
+        self.row["replay"]["z3_unique_result"] = "1u8"
+        self.write_report(1)
+        self.assertIn(
+            "assert_eq!(super::f(1u8), 1u8)", regression_tests(self.verifier.check(self.path))
+        )
+
+    def cargo_candidate(self):
+        self.row.update(
+            status="Unknown",
+            code="PV0002",
+            counterexample={"x": "1"},
+            function="bank-app::lib::bank_app::ledger::f",
+        )
+        self.other = dict(deepcopy(self.row), function="bank-app::lib::bank_app::other")
+        self.report["results"].append(self.other)
+        self.write_report(1)
+        args = ["--workspace", "--lock", "protected.json"]
+        self.call("snapshot", *args)
+        replay = dict(
+            deepcopy(self.row),
+            status="Disproven",
+            code="PV0001",
+            replay={
+                "arguments": ["1u8"],
+                "outcome": "value",
+                "value": "0u8",
+                "z3_unique_result": "1u8",
+            },
+        )
+        self.replayed = {"schema_version": 1, "results": [replay]}
+        (self.root / "replay.json").write_text(json.dumps(self.replayed))
+        return args + ["--function", self.row["function"]]
+
+    def test_cargo_requires_exact_reviewed_function_and_complete_workspace_lock(self):
+        args = self.cargo_candidate()
+        for bad in [
+            args[:-2],
+            ["--workspace", "--function", args[-1]],
+            args[:-1] + ["f"],
+            args[:-1] + ["bank-app::lib::bank_app::missing"],
+            args[:-1] + ["bank-app::bin::bank_app::ledger::f"],
+            self.options + args[-2:],
+        ]:
+            self.call("regress", *bad, expected=2)
+        self.other["specification"]["ensures"] = ["true"]
+        self.write_report(1)
+        self.call("regress", *args, expected=2)
+        self.assertTrue(all("--no-replay" in cmd for cmd in self.history()))
+        self.other["specification"]["ensures"] = ["result == x"]
+        self.write_report(1)
+        snippet = self.call("regress", *args).decode()
+        self.assertIn("assert_eq!(::bank_app::ledger::f(1u8), 1u8)", snippet)
+        pre, replay, post = self.history()[-3:]
+        self.assertEqual(pre, post)
+        self.assertIn("--no-replay", pre)
+        self.assertIn("--workspace", replay)
+        self.assertEqual(replay[-3:], ["--replay", "--function", args[-1]])
+        locked = parse((self.root / "protected.json").read_bytes())
+        partial = self.verifier.check(None, replay_function=args[-1])
+        self.assertEqual(partial.guard(locked)["status"], "Unavailable")
+
+    def test_filtered_replay_and_postflight_must_also_match_the_lock(self):
+        args = self.cargo_candidate()
+        original = self.replayed["results"][0]
+        for changed in [
+            dict(original, function=self.other["function"]),
+            dict(original, assumptions=["trust me"]),
+            dict(original, cached=True),
+            dict(original, backend="antt"),
+            dict(original, specification=dict(original["specification"], ensures=["true"])),
+        ]:
+            (self.root / "replay.json").write_text(
+                json.dumps(dict(self.replayed, results=[changed]))
+            )
+            self.assertEqual(self.call("regress", *args, expected=2), b"")
+        (self.root / "replay.json").write_text(json.dumps(self.replayed))
+        self.other["specification"]["ensures"] = ["true"]
+        (self.root / "after.json").write_text(json.dumps(self.report))
+        self.assertEqual(self.call("regress", *args, expected=2), b"")
+        self.assertIn("--no-replay", self.history()[-1])
+
+    def test_cargo_path_only_emits_checked_crate_and_module_names(self):
+        for invalid in [
+            "f",
+            "pkg::lib::crate::f",
+            "pkg::lib::x::super::f",
+            "pkg::lib::x::_",
+            "pkg::lib::x::f();panic!()",
+            "pkg::lib::x::f<u8>",
+            "pkg::lib::x::::f",
+        ]:
+            with self.assertRaises(Error):
+                cargo_path(invalid)
+        self.assertEqual(cargo_path("tag::lib::tag::gen::match"), "::tag::r#gen::r#match")
+
+    def test_cargo_mcp_opt_in_is_fixed_by_the_host(self):
+        args = self.cargo_candidate()
+        data = b"".join(
+            json.dumps({"jsonrpc": "2.0", "id": i, "method": m, "params": p}).encode() + b"\n"
+            for i, (m, p) in enumerate(
+                [
+                    ("initialize", {"protocolVersion": "2025-11-25"}),
+                    ("tools/list", {}),
+                    (
+                        "tools/call",
+                        {
+                            "name": "provably_regressions",
+                            "arguments": {"function": self.other["function"]},
+                        },
+                    ),
+                    ("tools/call", {"name": "provably_regressions"}),
+                ]
+            )
+        )
+        without = list(map(parse, self.call("mcp", *args[:-2], data=data).splitlines()))
+        self.assertEqual(len(without[1]["result"]["tools"]), 1)
+        self.assertIn("error", without[3])
+        with_replay = list(map(parse, self.call("mcp", *args, data=data).splitlines()))
+        self.assertEqual(len(with_replay[1]["result"]["tools"]), 2)
+        self.assertIn("error", with_replay[2])
+        self.assertIn(
+            "::bank_app::ledger::f", with_replay[3]["result"]["structuredContent"]["rust"]
+        )
+        self.assertEqual(sum("--replay" in cmd for cmd in self.history()), 1)
 
     def test_mcp_keeps_fixed_scope_and_surfaces_drift(self):
         self.call("snapshot", *self.options)

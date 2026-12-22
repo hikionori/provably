@@ -5,9 +5,7 @@ from __future__ import annotations
 import difflib
 import json
 import os
-import re
 import signal
-import struct
 import subprocess
 from dataclasses import dataclass
 from pathlib import Path
@@ -105,6 +103,7 @@ class Run:
     backend: str
     target: str
     root: Path
+    selection: str | None = None
 
     @property
     def results(self) -> list[Json]:
@@ -114,14 +113,17 @@ class Run:
     def proven(self) -> bool:
         return all(item["status"] == "Proven" for item in self.results)
 
-    def specification(self) -> Json:
+    def specification(self, *, comparing: bool = False) -> Json:
         """Keep the complete contract of each declaration. Omit volatile span positions."""
         entries = {}
         for item in self.results:
             name = item["function"]
             spec = item.get("specification")
             require(
-                item["status"] in {"Proven", "Disproven", "Unknown"},
+                item["status"] in {"Proven", "Disproven", "Unknown"}
+                # A failed dependency can block its caller. Compare its exact
+                # declaration to a protected record, but never bootstrap one.
+                or (comparing and item["code"] == "PV0004"),
                 f"{name} is {item['status']}, cannot establish a baseline ({item['message']})",
             )
             require(
@@ -175,7 +177,8 @@ class Run:
 
     def guard(self, baseline: Json) -> Json:
         try:
-            current = self.specification()
+            require(self.selection is None, "a filtered check cannot validate a workspace")
+            current = self.specification(comparing=True)
         except Error as exc:
             return {"status": "Unavailable", "reason": str(exc)}
         diff = "".join(
@@ -196,8 +199,14 @@ class Verifier:
     timeout: int
     binary: str = "cargo-provably"
 
-    def check(self, path: Path | None) -> Run:
-        """A missing path means the whole workspace, never an empty selection."""
+    def check(
+        self, path: Path | None, *, no_replay: bool = False, replay_function: str | None = None
+    ) -> Run:
+        """A filtered check is solely for opt-in replay of a reviewed Cargo function."""
+        options = ["--no-replay"] if no_replay else []
+        if replay_function is not None:
+            require(path is None and not no_replay, "incompatible replay options")
+            options = ["--replay", "--function", replay_function]
         target = "--workspace"
         if path is not None:
             path = source_path(self.root, str(path))
@@ -213,6 +222,7 @@ class Verifier:
                 "--backend",
                 self.backend,
                 "--no-cache",
+                *options,
             ],
             self.root,
             self.timeout,
@@ -235,21 +245,21 @@ class Verifier:
                 and CODES.get(row["code"]) == row["status"],
                 "invalid verification result",
             )
-            if row["status"] == "Proven":
+            if row["status"] in {"Proven", "Disproven", "Unknown"}:
                 require(row.get("backend") == self.backend, "wrong proof backend")
-                require(row.get("cached") is False, "expected a fresh proof")
+                require(row.get("cached") is False, "expected a fresh check")
+            if row["status"] == "Proven":
                 require(row["function"], "missing proven function name")
                 require(
                     type(row.get("obligations")) is int and row["obligations"] > 0,
                     "missing proof obligations",
                 )
-        run = Run(report, self.backend, target, self.root)
+        run = Run(report, self.backend, target, self.root, replay_function)
         require(
             code in (0, 1, 2) and run.proven == (code == 0),
             f"unexpected verifier exit {code} for these diagnostic statuses",
         )
-        if run.proven:
-            # The bridge never requests a partial --function selection.
+        if run.proven and replay_function is None:
             coverage = report.get("coverage")
             if not isinstance(coverage, list) or not coverage:
                 raise Error("missing verification coverage")
@@ -271,62 +281,33 @@ class Verifier:
             require(count == len(results), "coverage and result counts disagree")
         return run
 
+    def review(self, path: Path | None, baseline: Json) -> tuple[Run, Json]:
+        """Preflight contracts before executing a candidate. Compare again after replay."""
+        run = self.check(path, no_replay=True)
+        guard = run.guard(baseline)
+        if (
+            path is not None
+            and guard["status"] == "Unchanged"
+            and any(candidate(row) for row in run.results)
+        ):
+            run = self.check(path)
+            guard = run.guard(baseline)
+        return run, guard
+
+
+def candidate(row: Json) -> bool:
+    return row["status"] == "Unknown" and isinstance(row.get("counterexample"), dict)
+
 
 def load_lock(path: Path) -> Json:
     data = parse(path.read_bytes())
     require(
-        data.get("version") == 1
+        type(data.get("version")) is int
+        and data["version"] == 1
         and isinstance(data.get("target"), str)
         and isinstance(data.get("declarations"), list)
-        and data["declarations"],
+        and data["declarations"]
+        and all(isinstance(item, dict) for item in data["declarations"]),
         "invalid or empty specification baseline",
     )
     return data
-
-
-# Never emit arbitrary compiler diagnostics or model strings as Rust code.
-INTEGER = re.compile(r"(-?(?:0|[1-9][0-9]{0,38}))([ui])(8|16|32|64|128|size)")
-
-
-def literal(value: object) -> bool:
-    if value in ("true", "false"):
-        return True
-    if not isinstance(value, str) or not (match := INTEGER.fullmatch(value)):
-        return False
-    digits, kind, width = match.groups()
-    # Standalone replay compiles on this host. Preserve the full decimal model.
-    bits = struct.calcsize("P") * 8 if width == "size" else int(width)
-    if kind == "u":
-        return not digits.startswith("-") and int(digits) < 1 << bits
-    return -(1 << (bits - 1)) <= int(digits) < 1 << (bits - 1)
-
-
-def regression_tests(run: Run) -> str:
-    require(run.target != "--workspace", "generate tests for a standalone file")
-    cases = []
-    for item in run.results:
-        replay = item.get("replay")
-        if item["status"] != "Disproven" or not replay:
-            continue
-        name = item["function"]
-        require(re.fullmatch(r"[A-Za-z_][A-Za-z_0-9]*", name), "expected a free function")
-        require(isinstance(replay, dict), "invalid replay")
-        args = replay.get("arguments")
-        require(
-            isinstance(args, list) and all(literal(arg) for arg in args),
-            "expected concrete integer or boolean arguments",
-        )
-        call = f"super::{name}({', '.join(args)})"
-        outcome, value = replay.get("outcome"), replay.get("value")
-        if outcome == "panic":
-            stmt = f"let _ = {call};"
-        elif outcome == "value" and literal(value):
-            stmt = f'assert_ne!({call}, {value}, "reproduced the contract violation");'
-        else:
-            raise Error("unrecognized replay outcome")
-        cases.append(f"    #[test]\n    fn regression_{name}() {{\n        {stmt}\n    }}\n")
-    require(cases, "no confirmed scalar counterexample available")
-    return (
-        "// Compile with overflow checks. Run the verifier again for the full contract.\n"
-        "#[cfg(test)]\nmod provably_regressions {\n" + "\n".join(cases) + "}\n"
-    )

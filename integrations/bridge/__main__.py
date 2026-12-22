@@ -6,8 +6,9 @@ from pathlib import Path
 
 from lsp import Lsp
 from mcp import Mcp
+from regressions import cargo_path, generate, selected
 from transport import serve
-from verification import Error, Verifier, load_lock, pretty, regression_tests, require, source_path
+from verification import Error, Verifier, load_lock, pretty, require, source_path
 
 
 def run() -> int:
@@ -22,7 +23,7 @@ def run() -> int:
         ("mcp", "serve a fixed reviewed verification target over stdio"),
         ("snapshot", "write a new contract baseline for independent review"),
         ("guard", "compare the reviewed baseline and require a successful check"),
-        ("regress", "print Rust tests for confirmed failures in a standalone file"),
+        ("regress", "print Rust tests for confirmed replay failures"),
     ]:
         cmd = commands.add_parser(name, parents=[common], help=help_text)
         if name == "lsp":
@@ -35,11 +36,16 @@ def run() -> int:
         else:
             selectors = cmd.add_mutually_exclusive_group(required=True)
             selectors.add_argument("--file", help="standalone Rust file relative to the root")
-            if name != "regress":
-                selectors.add_argument("--workspace", action="store_true")
-        if name in ("guard", "snapshot", "mcp"):
+            selectors.add_argument("--workspace", action="store_true")
             cmd.add_argument(
-                "--lock", type=Path, required=True, help="baseline path relative to cwd"
+                "--lock",
+                type=Path,
+                required=name != "regress",
+                help="baseline path relative to cwd",
+            )
+        if name in ("regress", "mcp"):
+            cmd.add_argument(
+                "--function", help="opt in to Cargo replay of this exact reviewed library function"
             )
     args = parser.parse_args()
     root = args.root.resolve(strict=True)
@@ -51,37 +57,45 @@ def run() -> int:
     verifier = Verifier(root, args.backend, args.timeout, binary)
     if args.mode == "lsp":
         return serve(Lsp(verifier, args.workspace), lsp=True)
-    path = source_path(root, args.file) if args.file else None
-    if args.mode in ("guard", "mcp"):
-        # Read before running user code. MCP clients cannot request a different target or lock.
-        baseline = load_lock(args.lock)
-        target = path.relative_to(root).as_posix() if path else "--workspace"
-        require(baseline["target"] == target, "target differs from the reviewed baseline")
-        require(
-            baseline.get("backend") == args.backend, "backend differs from the reviewed baseline"
-        )
-        if args.mode == "mcp":
-            return serve(Mcp(verifier, path, baseline), lsp=False)
-
-    result = verifier.check(path)
-    if args.mode == "regress":
-        sys.stdout.write(regression_tests(result))
-    elif args.mode == "snapshot":
-        data = pretty(result.specification())
+    path = source_path(root, args.file) if args.file is not None else None
+    if args.mode == "snapshot":
+        data = pretty(verifier.check(path, no_replay=True).specification())
         with args.lock.open("x", encoding="utf-8") as out:
             out.write(data)
         print(
             f"Review {args.lock} independently. Run guard to check the implementation.",
             file=sys.stderr,
         )
-    else:
-        guard = result.guard(baseline)
-        accepted = result.proven and guard["status"] == "Unchanged"
-        sys.stdout.write(
-            pretty({"accepted": accepted, "guard": guard, "verification": result.report})
+        return 0
+    if args.mode == "regress" and path is None:
+        require(args.function and args.lock, "Cargo replay requires --function and --lock")
+
+    # Read before running user code. MCP clients cannot request a different target or lock.
+    baseline = load_lock(args.lock) if args.lock else None
+    if baseline is not None:
+        target = path.relative_to(root).as_posix() if path else "--workspace"
+        require(baseline["target"] == target, "target differs from the reviewed baseline")
+        require(
+            baseline.get("backend") == args.backend, "backend differs from the reviewed baseline"
         )
-        return 0 if accepted else 1
-    return 0
+    function = getattr(args, "function", None)
+    if function is not None:
+        if path is not None or baseline is None:
+            raise Error("--function requires --workspace and --lock")
+        cargo_path(function)
+        selected(baseline["declarations"], function)
+    if args.mode == "regress":
+        sys.stdout.write(generate(verifier, path, baseline, function))
+        return 0
+    if baseline is None:
+        raise Error("missing review record")
+    if args.mode == "mcp":
+        return serve(Mcp(verifier, path, baseline, function), lsp=False)
+
+    result, guard = verifier.review(path, baseline)
+    accepted = result.proven and guard["status"] == "Unchanged"
+    sys.stdout.write(pretty({"accepted": accepted, "guard": guard, "verification": result.report}))
+    return 0 if accepted else 1
 
 
 if __name__ == "__main__":

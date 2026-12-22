@@ -33,9 +33,12 @@ def diagnostic(row: Json, text: str, span: Json) -> Json:
     if row.get("level"):
         assurance += ", " + row["level"]
     details = [f"{status} {row['function']} ({assurance})", row["message"]]
-    if row.get("counterexample"):
+    if row.get("counterexample") is not None:
         label = "Replayed" if row.get("replay") else "Candidate"
         details.append(f"{label} inputs {row['counterexample']}")
+    replay = row.get("replay")
+    if isinstance(replay, dict) and replay.get("z3_unique_result") is not None:
+        details.append(f"Unique contract result for this input (Z3) {replay['z3_unique_result']}")
     if row.get("assumptions"):
         details.append(f"Assumptions {row['assumptions']}")
     return {

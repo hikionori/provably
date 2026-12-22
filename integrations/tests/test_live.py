@@ -65,10 +65,28 @@ class Live(unittest.TestCase):
         self.assertTrue(json.loads(self.bridge("guard", *self.options))["accepted"])
 
     def test_compile_and_replay_generated_tests(self):
-        tests = self.bridge("regress", "--file", "check.rs")
-        self.assertIn("regression_next", tests)
-        self.assertIn("regression_raise", tests)
+        self.bridge("snapshot", *self.options)
+        tests = self.bridge("regress", *self.options)
+        self.assertIn("assert_eq!(super::next(", tests)
+        self.assertIn("assert_eq!(super::raise(255u8), 255u8)", tests)
         self.compile_regressions(tests, BAD, FIXED)
+
+    def test_nonunique_results_and_raw_identifiers(self):
+        bad = """
+#[provably::ensures(result > 0)]
+pub fn r#match(x: u8) -> u8 { 0 }
+
+#[provably::ensures(result >= 0)]
+pub fn may_panic(n: u8) -> u8 { n + 1 }
+"""
+        self.source.write_text(bad)
+        tests = self.bridge("regress", "--file", "check.rs")
+        self.assertIn("assert_ne!(super::r#match(", tests)
+        self.assertIn("let _ = super::may_panic(255u8)", tests)
+        self.assertNotIn("assert_eq!", tests)
+        self.compile_regressions(
+            tests, bad, bad.replace("{ 0 }", "{ 1 }").replace("{ n + 1 }", "{ n }")
+        )
 
     def test_wide_boundary_replays_round_trip_through_rustc(self):
         bad = """
@@ -153,17 +171,76 @@ pub fn unsigned_edge(y: u128) -> u128 { y }
         self.assertEqual(params["version"], 13)
         self.assertEqual([d["code"] for d in params["diagnostics"]], ["PV0001", "PV0001"])
         self.assertTrue(all("Replayed" in d["message"] for d in params["diagnostics"]))
+        self.assertTrue(
+            all("Unique contract result" in d["message"] for d in params["diagnostics"])
+        )
 
-    def test_workspace_covers_method_invariant_and_field_layout(self):
+    def cargo_library(self, name):
         manifest = self.root / "Cargo.toml"
         manifest.write_text(
-            '[package]\nname="vault"\nversion="0.1.0"\nedition="2024"\n[dependencies]\n'
+            f'[package]\nname="{name}"\nversion="0.1.0"\nedition="2024"\n[dependencies]\n'
             + "provably={path="
             + json.dumps(str(BRIDGE.parents[1]))
             + "}\n"
         )
         src = self.root / "src"
         src.mkdir()
+        return src
+
+    def test_cargo_replay_is_bound_to_the_reviewed_library_function(self):
+        src = self.cargo_library("bank-app")
+        (src / "lib.rs").write_text("pub mod ledger;\n")
+        module = src / "ledger.rs"
+        program = """
+#[provably::ensures(result == x)]
+fn identity(x: u8) -> u8 { x }
+
+#[provably::requires(x == 7)]
+#[provably::ensures(result == x + 1)]
+pub fn next(x: u8) -> u8 { identity(x + 1) }
+
+#[provably::ensures(result == 8)]
+pub fn consumer() -> u8 { next(7) }
+"""
+        module.write_text(program)
+        args = ["--workspace", "--lock", "reviewed.json"]
+        self.bridge("snapshot", *args)
+        module.write_text(program.replace("identity(x + 1)", "identity(x)"))
+        bad = json.loads(self.bridge("guard", *args, expected=1))
+        self.assertEqual(bad["guard"]["status"], "Unchanged")
+        rows = {r["function"]: r for r in bad["verification"]["results"]}
+        prefix = "bank-app::lib::bank_app::ledger::"
+        self.assertEqual(rows[prefix + "consumer"]["status"], "Blocked")
+        self.assertEqual(rows[prefix + "next"]["status"], "Unknown")
+        self.assertIsNone(rows[prefix + "next"]["replay"])
+        tests = self.bridge("regress", *args, "--function", prefix + "next")
+        self.assertIn("assert_eq!(::bank_app::ledger::next(7u8), 8u8)", tests)
+        self.assertNotIn("fn regression_identity", tests)
+        self.assertNotIn("fn regression_consumer", tests)
+        (self.root / "tests").mkdir()
+        (self.root / "tests" / "regressions.rs").write_text(tests)
+        test = [
+            "cargo",
+            "+nightly-2026-08-15",
+            "test",
+            "--locked",
+            "--offline",
+            "--test",
+            "regressions",
+        ]
+        for body, code in [("identity(x)", 101), ("42", 101), ("identity(x + 1)", 0)]:
+            module.write_text(program.replace("identity(x + 1)", body))
+            result = self.command(test, expected=code)
+            self.assertIn("1 failed" if code else "1 passed", result)
+        self.assertTrue(json.loads(self.bridge("guard", *args))["accepted"])
+        self.bridge("regress", *args, "--function", prefix + "next", expected=2)
+        module.write_text(
+            program.replace("identity(x + 1)", "identity(x)").replace("pub fn next", "fn next")
+        )
+        self.bridge("regress", *args, "--function", prefix + "next", expected=2)
+
+    def test_workspace_covers_method_invariant_and_field_layout(self):
+        src = self.cargo_library("vault")
         (src / "lib.rs").write_text("mod storage; pub use storage::Storage;\n")
         module = src / "storage.rs"
         program = """

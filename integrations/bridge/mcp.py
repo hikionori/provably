@@ -5,8 +5,9 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+from regressions import generate
 from transport import RpcError
-from verification import Error, Json, Verifier, pretty, regression_tests, require
+from verification import Error, Json, Verifier, pretty, require
 
 VERSIONS = ("2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05")
 SPEC_URI = "provably://reviewed/specification"
@@ -36,17 +37,21 @@ PROMPTS = {
 
 
 class Mcp:
-    def __init__(self, verifier: Verifier, path: Path | None, baseline: Json):
+    def __init__(
+        self, verifier: Verifier, path: Path | None, baseline: Json, function: str | None = None
+    ):
         self.verifier = verifier
         self.path = path
         self.baseline = baseline
+        self.function = function
         self.version: str | None = None
         self.tools = {
             "provably_check": "Check the configured trusted target and compare its reviewed contracts.",
         }
-        if path:
+        if path or function:
             self.tools["provably_regressions"] = (
-                "Generate Rust snippets from confirmed scalar replays."
+                f"Execute a compiled replay and generate Rust regression tests for "
+                f"{function or baseline['target']}."
             )
 
     def resource(self) -> Json:
@@ -55,13 +60,11 @@ class Mcp:
     def call(self, name: str) -> Json:
         body: Json
         try:
-            run = self.verifier.check(self.path)
-            guard = run.guard(self.baseline)
             if name == "provably_regressions":
-                require(guard["status"] == "Unchanged", "reviewed contracts changed or unavailable")
-                body = {"rust": regression_tests(run)}
+                body = {"rust": generate(self.verifier, self.path, self.baseline, self.function)}
                 failed = False
             else:
+                run, guard = self.verifier.review(self.path, self.baseline)
                 accepted = run.proven and guard["status"] == "Unchanged"
                 body = {"accepted": accepted, "guard": guard, "verification": run.report}
                 failed = not accepted
