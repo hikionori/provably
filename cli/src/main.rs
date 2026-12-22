@@ -32,7 +32,7 @@ use std::{
     name = "cargo provably",
     version,
     about = "Check Rust contracts using checked MIR and explicit proof backends",
-    after_help = "Commands: check [FILE.rs] (default), explain PV0001, doctor, clean, recheck DIR\nWithout a file, check selected Cargo library and binary targets."
+    after_help = "Commands: check [FILE.rs] (default), explain PV0001, doctor, clean, recheck DIR [--timeout-ms MS]\nWithout a file, check selected Cargo library and binary targets."
 )]
 struct Args {
     /// Rust source for standalone checking. Omit for Cargo discovery.
@@ -376,8 +376,15 @@ fn run() -> Result<ExitCode> {
             return Ok(ExitCode::SUCCESS);
         }
         "recheck" => {
-            ensure!(argv.len() == 2, "usage: cargo provably recheck DIR");
-            antt::recheck(&tool("ANTT", "antt"), Path::new(&argv[1]), 30_000)?;
+            #[derive(Parser)]
+            struct Recheck {
+                directory: PathBuf,
+                #[arg(long, default_value_t = 30_000)]
+                timeout_ms: u64,
+            }
+            let args = Recheck::parse_from(argv);
+            ensure!(args.timeout_ms > 0, "require a positive timeout");
+            antt::recheck(&tool("ANTT", "antt"), &args.directory, args.timeout_ms)?;
             println!(
                 "Rechecked saved formulas and proof artifacts. Source freshness was not checked."
             );

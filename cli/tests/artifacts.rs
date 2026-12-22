@@ -41,12 +41,19 @@ fn exported_proof_is_bound_to_a_target_and_its_dependencies() {
     fs::write(&file, src.replace("{x}", "{let copy=x; copy}")).unwrap();
     assert!(!run(&file, "--against", &artifact).status.success());
     let standalone = Command::new(env!("CARGO_BIN_EXE_cargo-provably"))
-        .arg("recheck")
+        .args(["recheck", "--timeout-ms", "90000"])
         .arg(&artifact)
         .output()
         .unwrap();
     assert!(standalone.status.success());
     assert!(String::from_utf8_lossy(&standalone.stdout).contains("freshness was not checked"));
+    let invalid_limit = Command::new(env!("CARGO_BIN_EXE_cargo-provably"))
+        .args(["recheck", "--timeout-ms", "0"])
+        .arg(&artifact)
+        .output()
+        .unwrap();
+    assert!(!invalid_limit.status.success());
+    assert!(String::from_utf8_lossy(&invalid_limit.stderr).contains("positive timeout"));
     fs::write(&file, src.replace("{x}", "{0}")).unwrap();
     let blocked = run(&file, "--against", &artifact);
     assert!(!blocked.status.success());
