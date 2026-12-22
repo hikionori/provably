@@ -83,6 +83,7 @@ pub fn configure(cmd: &mut Command, output: &Path) -> Result<()> {
         .env("RUSTC_WRAPPER", "")
         .env("RUSTC_WORKSPACE_WRAPPER", locate()?)
         .env("LD_LIBRARY_PATH", env::join_paths(search)?)
+        .env_remove("PROVABLY_REPLAY_FUNCTION")
         .env("PROVABLY_OUTPUT", output);
     Ok(())
 }
