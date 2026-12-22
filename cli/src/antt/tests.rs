@@ -448,6 +448,87 @@ fn selector_cases_require_explicit_conjunctive_ranges() {
     }
 }
 
+fn grid_cell(row: i128, col: i128, change: i128) -> Expr {
+    let at = Var(0)
+        .binary(Eq, Int(row))
+        .binary(And, Var(1).binary(Eq, Int(col)));
+    let value = Var(0)
+        .binary(Add, Var(1).binary(Mul, Int(3)))
+        .binary(Add, Int(change));
+    let expected = Int(row + 3 * col);
+    at.ite(value, expected.clone()).binary(Eq, expected)
+}
+
+fn grid() -> Problem {
+    let mut p = Problem::default();
+    for (name, size) in [("row", 3), ("column", 2)] {
+        let index = p.fresh(name, Sort::Int);
+        p.preconditions.push(Int(0).binary(Le, index.clone()));
+        p.preconditions.push(index.binary(Lt, Int(size)));
+    }
+    p
+}
+
+#[test]
+fn only_proven_joint_ranges_up_to_sixteen_cases_expand() {
+    let mut p = grid();
+    p.goals
+        .push(goal(p.preconditions.clone(), grid_cell(2, 1, 0)));
+    let text = encoding::module(&p, &Plan::default()).unwrap();
+    assert!(text.contains("(0 ≤ x0) × (x0 < 3) × (0 ≤ x1) × (x1 < 2)"));
+    assert_eq!(text.matches(" × (◌≡◌").count(), 6);
+    for r in 0..3 {
+        for c in 0..2 {
+            let pair = format!(" × (◌≡◌ {{A = ℕ}} x0 {r} → ◌≡◌ {{A = ℕ}} x1 {c} → ");
+            assert_eq!(text.matches(&pair).count(), 1);
+        }
+    }
+    let lo = Int(0).binary(Le, Var(1));
+    let hi = Var(1).binary(Lt, Int(2));
+    for other in [
+        vec![lo.clone()],
+        vec![hi.clone()],
+        vec![lo.clone(), hi.binary(Or, Var(1).binary(Eq, Int(2)))],
+        vec![lo, Var(1).binary(Lt, Int(6))],
+    ] {
+        p.goals[0].facts.truncate(2);
+        p.goals[0].facts.extend(other);
+        let text = encoding::module(&p, &Plan::default()).unwrap();
+        assert_eq!(text.matches(" × (◌≡◌").count(), 3);
+        assert!(!text.contains(" × (0 ≤ x1)"));
+    }
+}
+
+#[test]
+#[ignore = "requires built AnTT"]
+fn every_joint_case_is_rechecked_and_its_mutation_is_refused() {
+    let mut p = grid();
+    for r in 0..3 {
+        for c in 0..2 {
+            p.goals
+                .push(goal(p.preconditions.clone(), grid_cell(r, c, 0)));
+        }
+    }
+    let antt = tools();
+    let dest = tempfile::tempdir().unwrap();
+    assert!(
+        prove(&p, &antt, Some(dest.path()), LIMIT)
+            .unwrap()
+            .is_empty()
+    );
+    recheck(&antt, dest.path(), LIMIT).unwrap();
+    for r in 0..3 {
+        for c in 0..2 {
+            p.goals
+                .push(goal(p.preconditions.clone(), grid_cell(r, c, 1)));
+        }
+    }
+    assert_eq!(
+        prove(&p, &antt, None, LIMIT).unwrap(),
+        vec![6, 7, 8, 9, 10, 11]
+    );
+}
+
 #[test]
 #[ignore = "requires built AnTT"]
 fn finite_cases_recheck_as_one_goal_and_catch_both_endpoint_mutations() {

@@ -229,18 +229,25 @@ impl Encoding<'_> {
 // Only consider top-level premises of this goal and keep the bounds in the
 // conclusion as independent obligations. No range is guessed or truncated.
 fn selector(e: &Expr, upper: &[Option<i128>]) -> Option<(usize, i128)> {
+    fn guard(c: &Expr, upper: &[Option<i128>]) -> Option<(usize, i128)> {
+        match c {
+            Expr::Binary(Op::Eq | Op::Lt | Op::Le, a, b) => match (a.as_ref(), b.as_ref()) {
+                (Expr::Var(i), Expr::Int(_)) | (Expr::Int(_), Expr::Var(i)) => {
+                    upper[*i].map(|n| (*i, n))
+                }
+                _ => None,
+            },
+            Expr::Binary(Op::And | Op::Or, a, b) => guard(a, upper).or_else(|| guard(b, upper)),
+            Expr::Not(x) => guard(x, upper),
+            _ => None,
+        }
+    }
     let child = |x: &Expr| selector(x, upper);
     match e {
-        Expr::Ite(c, t, f) => {
-            if let Expr::Binary(Op::Eq | Op::Lt | Op::Le, a, b) = c.as_ref()
-                && let (Expr::Var(i), Expr::Int(_)) | (Expr::Int(_), Expr::Var(i)) =
-                    (a.as_ref(), b.as_ref())
-                && let Some(n) = upper[*i]
-            {
-                return Some((*i, n));
-            }
-            child(c).or_else(|| child(t)).or_else(|| child(f))
-        }
+        Expr::Ite(c, t, f) => guard(c, upper)
+            .or_else(|| child(c))
+            .or_else(|| child(t))
+            .or_else(|| child(f)),
         Expr::Not(a) => child(a),
         Expr::Binary(_, a, b) => child(a).or_else(|| child(b)),
         _ => None,
@@ -252,6 +259,12 @@ fn specialize(e: &Expr, id: usize, value: i128) -> Expr {
     match e {
         Expr::Var(i) if *i == id => Expr::Int(value),
         Expr::Not(a) => child(a).negate(),
+        Expr::Binary(op @ (Op::And | Op::Or), a, b) => match (child(a), child(b)) {
+            (Expr::Bool(x), Expr::Bool(y)) => {
+                Expr::Bool(if *op == Op::And { x && y } else { x || y })
+            }
+            (x, y) => x.binary(*op, y),
+        },
         Expr::Binary(op, a, b) => child(a).binary(*op, child(b)),
         Expr::Ite(c, t, f) => match child(c) {
             Expr::Bool(true) => child(t),
@@ -307,9 +320,30 @@ fn conclusion(s: &mut String, env: &Encoding<'_>, facts: &[&Expr], claim: &Expr)
     }
     if let Some((id, n)) = selector(claim, &upper) {
         write!(s, "(0 ≤ x{id}) × (x{id} < {n})").unwrap();
+        // Keep the same limit for two independent dimensions. If a second
+        // bound is absent or too large, its variable stays fully symbolic.
+        upper[id] = None;
+        let second = selector(claim, &upper).filter(|(_, m)| n * m <= 16);
+        if let Some((j, m)) = second {
+            write!(s, " × (0 ≤ x{j}) × (x{j} < {m})").unwrap();
+        }
         for k in 0..n {
-            let at = env.predicate(&specialize(claim, id, k))?;
-            write!(s, " × (◌≡◌ {{A = ℕ}} x{id} {k} → {})", at.text()).unwrap();
+            let row = specialize(claim, id, k);
+            if let Some((j, m)) = second {
+                for l in 0..m {
+                    let at = env.predicate(&specialize(&row, j, l))?;
+                    write!(
+                        s,
+                        " × (◌≡◌ {{A = ℕ}} x{id} {k} → ◌≡◌ {{A = ℕ}} x{j} {l} → {})",
+                        at.text()
+                    )
+                    .unwrap();
+                    ensure!(s.len() <= MAX_MODULE, "unsupported: AnTT module size limit");
+                }
+            } else {
+                let at = env.predicate(&row)?;
+                write!(s, " × (◌≡◌ {{A = ℕ}} x{id} {k} → {})", at.text()).unwrap();
+            }
             ensure!(s.len() <= MAX_MODULE, "unsupported: AnTT module size limit");
         }
         s.push('\n');

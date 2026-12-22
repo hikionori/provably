@@ -64,7 +64,7 @@ Each goal has its own universally quantified inputs and hypotheses. All theorem 
 
 ### Exact finite selector splits
 
-Nested array selections can produce products of arbitrary elements and Boolean indicators. For a conditional that compares index `i` with a literal, the encoder can instead use a finite split. It requires both `0 ≤ i` and `i < n` among this goal's top-level conjunctive premises, with a literal `1 ≤ n ≤ 16`. It chooses at most one such selector per goal. Outside these restrictions the ordinary symbolic encoding still applies.
+Nested array selections can produce products of arbitrary elements and Boolean indicators. For a conditional that compares index `i` with a literal, the encoder can instead use a finite split. It requires both `0 ≤ i` and `i < n` among this goal's top-level conjunctive premises, with a literal `1 ≤ n ≤ 16`. It can choose up to two different selectors per goal and generate at most 16 cases in total. Every other variable stays symbolic.
 
 Under premises `F`, a claim `Q(i)` becomes **one** theorem with the original goal number. For `n = 3`, the theorem has this shape, where each `×` requires proofs of both sides.
 
@@ -75,7 +75,9 @@ F → (0 ≤ i) × (i < 3)
     × (i ≡ 2 → Q(2))
 ```
 
-The kernel checks the bounds and every generated case. Every admitted integer index is one of these three values. Provably still trusts the encoder to recognize the premises, enumerate **every** index once, perform capture-free substitution by variable ID and preserve the meaning of each specialized claim. The kernel does not prove this transformation. Tests mutate both endpoint cases and check that a range under a disjunction cannot enable the rule. No program loop is unrolled by this optimization.
+For a second index `j`, the encoder requires its own explicit bounds `0 ≤ j` and `j < m`. When `n * m ≤ 16` it adds both of those bounds to the conclusion and enumerates the Cartesian product. Each case has the form `i ≡ r → j ≡ c → Q[r/i, c/j]`. This supports nested array writes with guards such as `i == r && j == c`. The encoder folds Boolean conjunctions and disjunctions when both arguments become literals. If the joint domain is too large, it splits only the first selector and leaves the second symbolic.
+
+The kernel checks the bounds and every generated case. Provably still trusts the encoder to recognize the premises, enumerate **every** admitted index or pair once, perform capture-free substitution by variable ID and preserve the meaning of each specialized claim. The kernel does not prove this transformation. Tests mutate both endpoints of a one-dimensional range and each cell of a three-by-two grid. A range under a disjunction cannot enable the rule. No program loop is unrolled by this optimization.
 
 For a comparison with a single conditional as one operand, the encoder can also split the conclusion without an index bound. For instance, `x < if c { a } else { b }` becomes `(C → x < a) × (¬C → x < b)`. The two implications share the original premises and one goal ID. Both proofs are rechecked. The encoder is trusted to emit the exact logical complement of the guard and preserve operand order. Tests mutate the lower and upper endpoint of each half of a byte range with the conditional on each side. Nested conditionals use the finite selector rule where applicable or the ordinary symbolic translation.
 
