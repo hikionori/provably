@@ -22,6 +22,20 @@ cargo provably check --all-features --target x86_64-unknown-linux-gnu
 * Normal module resolution applies, including external modules, nested modules, conditional compilation and generated Rust. Test harnesses, examples, benchmarks, build scripts and dependency crates outside the selection are outside this verification scope. Rust checks dependencies needed for compilation.
 * A compiler capture describes a target. A verifier verdict concerns only the selected functions and the explicitly supported operations in those functions. Compiling a dependency, a macro or an ordinary helper does not establish any contract.
 
+## Calls between selected crates
+
+```sh
+cargo provably check --workspace --function client::bin::client::charge
+```
+
+A caller can use a public free function from another selected Cargo library when the function has no generic parameters and its arguments and return type are integers or booleans. Select the defining library and the caller together. For example, `--workspace` makes eligible libraries available even when `--function` filters the verification roots. Checking only `--package client` still compiles the other package as a dependency, but does not authorize using its contracts.
+
+For each direct call, rustc supplies the upstream metadata file it loaded, the strict version hash of that crate, the definition path hash and the primitive signature. The CLI matches these against a freshly compiled selected library in the same Cargo invocation. The target and pointer width must agree. This distinguishes two dependencies with identical Rust library names, versions, exported paths and signatures, including calls through renamed imports. Matching by display name alone would allow a proof about the wrong implementation.
+
+Every reachable body must verify against its own contracts and dependencies before a caller uses its summary. Failed and missing dependencies block the caller even when a previous run cached its arithmetic problem. Reports use the complete Cargo function IDs. Reference arguments, generic external functions, methods, opaque dependencies and calls to libraries outside the selection remain unsupported across crate boundaries. Compiler identity checks rely on rustc, Cargo, the trusted local build and unchanged files during the run. The compiler hashes provide no authentication.
+
+Cargo proof bindings include the selected compiler capture, absolute source and metadata paths and upstream hashes. Run `--against` from the same checkout and build directory with matching toolchain, features and profile. A dependency edit can invalidate a caller's previously exported proof even when the public specification is unchanged. A standalone source proof carries no Cargo linkage data. Its temporary compiler paths are replaced by the original source location.
+
 ## Resource settings
 
 In a workspace manifest, use the following settings as a starting point.
@@ -51,9 +65,9 @@ A model for a failed obligation can be a spurious counterexample, especially whe
 cargo provably check --workspace --function bank::withdraw --backend z3 --replay
 ```
 
-The CLI supports direct calls to public free functions in public modules of a Rust library (`lib` or `rlib`) compiled for the x86-64 Linux host. Inputs and the return value must be integers or booleans. The CLI selects the library's active features, requests a locked offline build in a fresh directory and captures the MIR used for code generation. It checks the target and artifact identity, requires the same complete compiler capture as the original check, then links that library into a separate harness. The harness runs with the invoking user's privileges. Build scripts, native code and dependencies are in the trust boundary. There is no execution sandbox.
+The CLI supports direct calls to public free functions in public modules of a Rust library (`lib` or `rlib`) compiled for the x86-64 Linux host. Inputs and the return value must be integers or booleans. The CLI selects the library's active features, requests a locked offline build in a fresh directory and captures the MIR used for code generation. It checks the target and artifact identity, requires the same MIR and contracts as the original check, then links that library into a separate harness. The harness runs with the invoking user's privileges. Build scripts, native code and dependencies are in the trust boundary. There is no execution sandbox.
 
-A confirmed failing return or panic under feasible entry conditions can establish `Disproven` for that input. If the codegen capture differs, compilation fails, the target is ineligible, or the input fails to reproduce the violation, a candidate alone still leaves the outcome `Unknown`. Cross-compilation, binary targets, private functions, associated functions and complex arguments cannot be replayed this way. A fresh build can take seconds and uses the configured timeout. A successful proof or cache hit needs no replay. Standalone source checking has separate defaults and accepts `--no-replay` to disable execution.
+A confirmed failing return or panic under feasible entry conditions can establish `Disproven` for that input. If the codegen capture differs, compilation fails, the target is ineligible, or the input fails to reproduce the violation, a candidate alone still leaves the outcome `Unknown`. Cross-compilation, binary targets, private functions, associated functions and complex arguments cannot be replayed this way. Replay also rejects candidates that depend transitively on a cross-crate summary. A code generation build produces different crate hashes and metadata paths, so the replay comparison excludes the linkage record and only accepts a closed set of local calls. A fresh build can take seconds and uses the configured timeout. A successful proof or cache hit needs no replay. Standalone source checking has separate defaults and accepts `--no-replay` to disable execution.
 
 ## Incremental Z3 checks
 
@@ -74,4 +88,4 @@ cargo test --locked -p cargo-provably --bin cargo-provably -- project:: --includ
 cargo test --locked -p cargo-provably --test cargo -- --include-ignored
 ```
 
-No 32-bit linker is needed. The cross-target regression checks signed and unsigned pointer-width limits under i686, verifies that x86-64 has violating inputs, repeats i686 to check cache isolation and rejects replay on the host of a cross-target witness. The other tests exercise real Cargo dispatch, module edits, feature selection, dependent calls, stale captures, failed proofs and cleanup. Summaries currently resolve within a crate. A workspace check does not itself authorize trusting a cross-crate call.
+No 32-bit linker is needed. The cross-target regression checks signed and unsigned pointer-width limits under i686, verifies that x86-64 has violating inputs, repeats i686 to check cache isolation and rejects replay on the host of a cross-target witness. The other tests exercise real Cargo dispatch, module edits, feature selection, dependent calls, stale captures, failed proofs and cleanup. The workspace tests also exercise aliases of identically named libraries, failed dependencies, call preconditions, fresh AnTT verification of a transitive caller and rejection of its old proof after a dependency edit.

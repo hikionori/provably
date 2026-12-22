@@ -23,11 +23,18 @@ struct Workspace {
     _tmp: tempfile::TempDir,
     root: PathBuf,
     cache: PathBuf,
+    cli: PathBuf,
 }
 
 impl Workspace {
     fn new() -> Self {
         let tmp = tempfile::tempdir().unwrap();
+        // The cache intentionally keys on the verifier executable bytes.
+        // Keep one binary throughout this fixture, even when a developer
+        // concurrently rebuilds another integration test in the checkout.
+        let cli = tmp.path().join("bin/cargo-provably");
+        fs::create_dir(cli.parent().unwrap()).unwrap();
+        fs::copy(env!("CARGO_BIN_EXE_cargo-provably"), &cli).unwrap();
         let root = tmp.path().join("sample workspace");
         let cache = tmp.path().join("user-cache");
         let write = |file: &str, source: &str| {
@@ -101,13 +108,14 @@ fn optional(x: u16) -> u16 { x }
         );
         Self {
             _tmp: tmp,
+            cli,
             root,
             cache,
         }
     }
 
     fn command(&self) -> Command {
-        let mut cmd = Command::new(env!("CARGO_BIN_EXE_cargo-provably"));
+        let mut cmd = Command::new(&self.cli);
         cmd.arg("provably")
             .current_dir(&self.root)
             .env("CARGO_NET_OFFLINE", "true")
@@ -235,7 +243,7 @@ fn active_features_and_explicit_workspace_requests_match_the_compiled_crates() {
 #[ignore = "requires the pinned driver, Z3, AnTT and antt-core"]
 fn cargo_subcommand_defaults_to_antt_and_rechecks_the_selected_module() {
     let ws = Workspace::new();
-    let cli = Path::new(env!("CARGO_BIN_EXE_cargo-provably"));
+    let cli = &ws.cli;
     let inherited = std::env::var_os("PATH").unwrap();
     let path =
         std::iter::once(cli.parent().unwrap().to_owned()).chain(std::env::split_paths(&inherited));
@@ -392,4 +400,206 @@ pub fn mismatch(x:u8) -> u8 {
         "{mismatch:?}"
     );
     assert!(mismatch[0]["replay"].is_null());
+}
+
+const LINKED_LEAF: &str = r#"use provably::prelude::*;
+
+#[requires(x > 0)]
+#[ensures(result == x)]
+pub fn leaf(x: u8) -> u8 { x }
+
+#[ensures(result == *x)]
+pub fn borrowed(x: &u8) -> u8 { *x }
+"#;
+
+/// Two dependencies intentionally share their library name, version,
+/// exported symbol and signature. Only their compiler identities differ.
+fn linked_workspace() -> Workspace {
+    let ws = Workspace::new();
+    let root = &ws.root;
+    let alter = |file: &str, needle: &str, replacement: &str| {
+        let path = root.join(file);
+        let before = fs::read_to_string(&path).unwrap();
+        assert!(before.contains(needle));
+        fs::write(path, before.replace(needle, replacement)).unwrap();
+    };
+    alter(
+        "Cargo.toml",
+        r#"["ledger", "client"]"#,
+        r#"["ledger", "client", "replica"]"#,
+    );
+    alter(
+        "client/Cargo.toml",
+        "[dependencies]",
+        r#"[dependencies]
+first = { package = "ledger", path = "../ledger" }
+second = { package = "replica", path = "../replica" }"#,
+    );
+    fs::create_dir_all(root.join("replica/src")).unwrap();
+    fs::copy(
+        root.join("ledger/Cargo.toml"),
+        root.join("replica/Cargo.toml"),
+    )
+    .unwrap();
+    alter(
+        "replica/Cargo.toml",
+        r#"name = "ledger""#,
+        r#"name = "replica""#,
+    );
+    alter(
+        "replica/Cargo.toml",
+        "[dependencies]",
+        r#"[lib]
+name = "ledger"
+
+[dependencies]
+original = { package = "ledger", path = "../ledger" }"#,
+    );
+
+    fs::write(root.join("ledger/src/lib.rs"), LINKED_LEAF).unwrap();
+    fs::write(
+        root.join("replica/src/lib.rs"),
+        r#"use provably::prelude::*;
+
+#[ensures(result == 0)]
+pub fn leaf(x: u8) -> u8 { 0 }
+
+#[requires(x > 0)]
+#[ensures(result == x)]
+pub fn bridge(x: u8) -> u8 { original::leaf(x) }
+
+#[requires(x > 0)]
+#[ensures(result == 0)]
+pub fn wrong(x: u8) -> u8 { original::leaf(x) }
+"#,
+    )
+    .unwrap();
+    fs::write(
+        root.join("client/src/main.rs"),
+        r#"use provably::prelude::*;
+use second::leaf as zero;
+fn main() {}
+
+#[requires(x > 0)]
+#[ensures(result == x)]
+pub fn compare(x: u8) -> u8 { first::leaf(x) - zero(x) }
+
+#[requires(x > 0)]
+#[ensures(result == x)]
+pub fn transit(x: u8) -> u8 { second::bridge(x) }
+
+#[ensures(result == x)]
+pub fn unguarded(x: u8) -> u8 { first::leaf(x) }
+
+#[ensures(result == x)]
+pub fn borrowed_use(x: u8) -> u8 { first::borrowed(&x) }
+"#,
+    )
+    .unwrap();
+    ws
+}
+
+#[test]
+#[ignore = "requires the pinned compiler driver and Z3"]
+fn workspace_calls_bind_exact_targets_and_revalidate_every_dependency() {
+    let ws = linked_workspace();
+    let select = ["--workspace", "--function", "compare"];
+    let first = ws.check(&select, true);
+    assert_eq!(first.len(), 3, "{first:?}");
+    let caller = report(&first, "::compare");
+    let ids = caller["dependencies"].as_array().unwrap();
+    assert_eq!(ids.len(), 2);
+    for package in ["ledger", "replica"] {
+        let name = format!("{package}::lib::ledger::leaf");
+        assert!(ids.iter().any(|id| id == &name), "{caller:?}");
+    }
+    let warm = ws.check(&select, true);
+    assert!(warm.iter().all(|r| r["cached"] == true), "{warm:?}");
+    let missing = ws.check(&["--package", "client", "--function", "compare"], false);
+    assert_eq!(report(&missing, "::compare")["status"], "Blocked");
+    let post = ws.check(&["--workspace", "--function", "wrong", "--replay"], false);
+    let wrong = report(&post, "::wrong");
+    assert_eq!(wrong["status"], "Unknown");
+    assert!(
+        wrong["message"].as_str().unwrap().contains("cross-crate"),
+        "{wrong:?}"
+    );
+    assert!(wrong["replay"].is_null());
+    let guard = ws.check(&["--workspace", "--function", "unguarded"], false);
+    assert_eq!(
+        report(&guard, "::unguarded")["counterexample"]["x"],
+        "0",
+        "{guard:?}"
+    );
+    let refs = ws.check(&["--workspace", "--function", "borrowed_use"], false);
+    assert_eq!(report(&refs, "::borrowed_use")["status"], "Blocked");
+
+    fs::write(
+        ws.root.join("ledger/src/lib.rs"),
+        LINKED_LEAF.replace("{ x }", "{ 0 }"),
+    )
+    .unwrap();
+    let failed = ws.check(&select, false);
+    let call = report(&failed, "::compare");
+    assert_eq!(call["status"], "Blocked", "{failed:?}");
+    assert_eq!(call["cached"], false);
+    assert_ne!(
+        report(&failed, "ledger::lib::ledger::leaf")["status"],
+        "Proven"
+    );
+    assert_eq!(
+        report(&failed, "replica::lib::ledger::leaf")["status"],
+        "Proven"
+    );
+    let chain = ws.check(&["--workspace", "--function", "transit"], false);
+    for name in ["::bridge", "::transit"] {
+        assert_eq!(report(&chain, name)["status"], "Blocked", "{chain:?}");
+    }
+}
+
+#[test]
+#[ignore = "requires the pinned compiler, Z3, AnTT and antt-core"]
+fn transitive_workspace_proof_is_bound_to_upstream_implementations() {
+    let ws = linked_workspace();
+    let bundle = ws.root.join("certificate");
+    let run = |mode: &str| {
+        ws.command()
+            .args([
+                "check",
+                "--workspace",
+                "--function",
+                "transit",
+                "--format",
+                "json",
+                mode,
+            ])
+            .arg(&bundle)
+            .output()
+            .unwrap()
+    };
+    let proof = run("--export");
+    assert!(proof.status.success(), "{}", output(&proof));
+    let doc: Value = serde_json::from_slice(&proof.stdout).unwrap();
+    let rows = doc["results"].as_array().unwrap();
+    assert_eq!(rows.len(), 3, "{rows:?}");
+    assert_eq!(report(rows, "::transit")["backend"], "antt");
+    assert_eq!(
+        report(rows, "::bridge")["dependencies"][0],
+        "ledger::lib::ledger::leaf"
+    );
+    let fresh = run("--against");
+    assert!(fresh.status.success(), "{}", output(&fresh));
+    // A valid implementation with the same specification still changes the
+    // compiler's upstream crate identity and invalidates the old certificate.
+    fs::write(
+        ws.root.join("ledger/src/lib.rs"),
+        LINKED_LEAF.replace("{ x }", "{ x + 0 }"),
+    )
+    .unwrap();
+    let stale = run("--against");
+    assert!(!stale.status.success(), "{}", output(&stale));
+    let doc: Value = serde_json::from_slice(&stale.stdout).unwrap();
+    let rows = doc["results"].as_array().unwrap();
+    assert_eq!(report(rows, "::leaf")["status"], "Proven", "{rows:?}");
+    assert_eq!(report(rows, "::transit")["status"], "Blocked", "{rows:?}");
 }
