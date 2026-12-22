@@ -198,3 +198,34 @@ fn parallel_writes_leave_a_complete_entry() -> Result<()> {
     assert_eq!(fs::read_dir(cache.location.namespace)?.count(), 1);
     Ok(())
 }
+
+#[test]
+fn independent_handles_serialize_cleanup_and_replacement() -> Result<()> {
+    let f = Fixture::new()?;
+    let cache = f.open()?;
+    let sync = std::sync::Barrier::new(6);
+    std::thread::scope(|scope| {
+        for i in 0..6 {
+            let handle = f.open().unwrap();
+            let sync = &sync;
+            scope.spawn(move || {
+                sync.wait();
+                for _ in 0..24 {
+                    if i % 3 == 0 {
+                        handle.location.clean().unwrap();
+                    }
+                    handle.store(&problem()).unwrap();
+                }
+            });
+        }
+    });
+    assert!(cache.hit(&problem())?);
+    assert_eq!(fs::read_dir(&cache.location.namespace)?.count(), 1);
+    let path = cache.entry(&problem())?.0;
+    fs::hard_link(&path, f.workspace.join("duplicate"))?;
+    assert!(!cache.hit(&problem())?);
+    assert!(cache.store(&problem()).is_err());
+    cache.location.clean()?;
+    assert!(path.exists());
+    Ok(())
+}

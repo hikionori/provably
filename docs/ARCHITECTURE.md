@@ -79,6 +79,11 @@ check. Tool failures in batching can trigger individual checks of the same
 kind. Export and comparison use individual proofs.
 
 The [private cache](../cli/src/cache.rs) stores successful Z3 results only.
+Writers and cleanup take a short advisory lock on the private workspace
+directory for replacement and removal. Parallel Linux writers can otherwise
+observe the outgoing inode with zero links during an atomic rename. Readers
+still require exactly one link, private permissions and the matching digest.
+The lock is released before any compiler or proof work.
 Compiler capture, dependency checks and symbolic execution run again. The
 [artifact binding](../cli/src/binding.rs) instead compares the selected
 function, compiler capture, exact problem and specification, followed by a

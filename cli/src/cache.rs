@@ -102,10 +102,21 @@ impl Location {
         anyhow::bail!("private cache permissions require Unix")
     }
 
+    /// Serialize the short metadata check and rename (or removal) across
+    /// cooperating writers, including separate CLI processes. On Linux a
+    /// concurrent replacement can yield nlink=0 for the outgoing inode.
+    /// Never relax the single-link check, even for that transient case.
+    fn write_lock(&self) -> Result<File> {
+        let dir = File::open(&self.namespace)?;
+        dir.lock()?;
+        Ok(dir)
+    }
+
     fn clean(&self) -> Result<()> {
         if !self.check(false)? {
             return Ok(());
         }
+        let _guard = self.write_lock()?;
         for item in fs::read_dir(&self.namespace)? {
             let entry = item?;
             let name = entry.file_name();
@@ -208,6 +219,7 @@ impl Cache {
     pub fn store(&self, p: &Problem) -> Result<()> {
         let (path, key) = self.entry(p)?;
         self.location.check(true)?;
+        let _guard = self.location.write_lock()?;
         match fs::symlink_metadata(&path) {
             Ok(meta) => ensure!(
                 private_file(&meta),
