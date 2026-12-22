@@ -1,21 +1,143 @@
 # Verification model
 
-A verdict concerns the functions selected under one compiler configuration. It does not quantify over other features, targets, callers violating preconditions or versions of a dependency.
+A result concerns one selected function, its observed type arguments, its
+checked dependencies and one compiler configuration. The semantics below
+describe the implemented fragment. A mechanized correctness proof of the
+translation is still open. See the [trust model](TRUST_MODEL.md) for assumptions
+that apply before interpreting any result.
 
-| Level | Meaning |
+## Levels and outcomes
+
+| Level | Evidence and scope |
 | --- | --- |
-| L0 | Rust compilation. Ordinary marker attributes impose no dynamic checks. |
-| L1 | Runtime enforcement on executed paths only, when specifically enabled and implemented. |
-| L2 | For all admitted inputs, supported machine operations are safe along each reachable path. |
-| L3 | L2 and all declared postconditions at every normal return. Preconditions restrict the input domain. |
-| L4 | L3 with verified dependencies or enforced state invariants within a specified boundary. |
-| L5 | Saved theorem artifacts checked by a second kernel with explicit assumptions. This adds evidence about formulas, not proof of the compiler or translator. |
+| L0 | Ordinary Rust compilation. Static attributes register metadata and insert no runtime checks. |
+| L1 | Explicit `#[runtime_contracts]` checks supported scalar requirements and normal returns on executed calls using Rust operators and the build's overflow settings. |
+| L2 | Static safety of modeled operations on every admitted execution. `#[verify]` requests a checked scalar or unit return domain without requiring a user postcondition. |
+| L3 | Static safety and the stated functional postconditions at every normal return. |
+| L4 | A verified functional contract with direct dependencies, or checked invariants or frames at the relevant boundaries. Each dependency has a separate verdict. |
+| L5 | A selected AnTT subject has recheckable evidence and explicit metadata via `--export` or `--against`. The theorem is about generated formulas. |
 
-These are assurance categories, not a claim that all levels are available. Enumeration, concrete replay and bounded exploration alone never count as induction.
+L0 and L1 are build modes. They never grant a static success. Put the runtime
+marker above all contracts in a separate configuration, as in the
+[ledger tutorial](../examples/ledger/README.md). L1 supports a smaller
+expression language and can panic during evaluation. Use static checks on
+the original body in a separate build. The results of a successful static
+check carry `level` L2, L3 or L4. An export or comparison additionally carries
+`evidence_level` L5 on that subject. Ordinary AnTT runs also recheck proofs
+but retain no user bundle. A safety-only function stays L2 even when it calls
+a checked dependency.
 
-A safety or postcondition goal with facts F and claim C means that every valuation satisfying F satisfies C. Branches partition path facts. A safety assertion must be proved before its success condition can justify later operations. Preconditions need a feasible valuation independent of path conditions. A tactic refusal establishes no counterexample. A model for a modular call may exploit an underspecified result, so report it as a candidate until confirmed.
+A successful exit requires nonempty coverage and `Proven` for every requested
+result and transitive dependency. `Disproven` requires a reproduced violation.
+`Unknown` includes inconclusive proof search, unconfirmed models and resource
+limits. `Unsupported` identifies a construct or configuration outside the
+implemented semantics. `Blocked` identifies unmet prerequisites such as an
+unproved callee, contradictory inputs or an unavailable tool. `InternalError`
+covers inconsistent tool responses and internal failures. See the
+[diagnostic reference](INTEGRATIONS.md#read-the-verifier-report).
 
-Legacy contracts are comparisons over naturals with truncated subtraction. Body arithmetic must respect the machine range. An assumption about a call is justified only by a successful check of the callee and a call-site proof of its requirements.
+## Mathematical statement
+
+For a function f with entry values x, let D(x) be the machine domains and
+well-formedness conditions of supported values, I(x) the active input type
+invariants, R(x) its requirements and A(x) its explicit assumptions. Define
+P(x) = D(x) ∧ I(x) ∧ R(x) ∧ A(x). A proof requires all of the following.
+
+1. Z3 must answer satisfiable for P. Unsatisfiable is PV0006 and unknown
+   feasibility leaves the check open. Each partial input clause also has
+   independent domain obligations described below.
+2. Every generated goal (F, C) must satisfy ∀v. F(v) ⇒ C(v). Variables v
+   include inputs, arbitrary loop states and fresh call results. The
+   premises F contain only domain facts, path conditions, checked assumptions
+   and previously justified claims. A later fact cannot prove an earlier
+   assertion. The goal list must be nonempty and well-sorted.
+3. Every path must reach a checked normal return, an impossible edge with a
+   proof of falsity, or a justified induction boundary. A normal return must
+   exist in the explored control flow. Every normal return must satisfy all
+   postconditions, result and returned mutable-state invariants, and frames.
+   The induction rules additionally require termination of covered cycles.
+
+This theorem is relative to the admitted input domain. Outside callers must
+establish P, including `#[assumes]`. The tool reports assumptions and saves
+their separate categories. The implementation does not show that P describes
+every input the application intended to allow.
+
+### Transition rules
+
+A symbolic state contains typed local slots, nonescaping referents, path
+facts, a record of visited blocks and active loop measures. Entry values are
+snapshotted. Assignment evaluates the operands in MIR order, generates any
+required guards and writes the destination place. A checked operation with
+safety condition G first issues (F, G), then continues under F ∧ G. A proof
+of the entire function requires that initial goal too.
+
+A switch on e takes each arm k under F ∧ e = k. Its default edge assumes
+the conjunction of all corresponding disequalities. Signed patterns are
+interpreted at their actual width. An assertion must establish its expected
+Boolean value. Explicit panic and unreachable edges require F ⇒ false.
+Two branches that reach the same block retain distinct path states. Work
+limits cannot silently discard paths.
+
+A call first evaluates arguments and records the old state. Its entry
+clauses, including invariant and assumption checks, become obligations.
+Once the dependency has verified, each call introduces a new result and
+new values for mutable referents. Only their types, checked postconditions,
+invariants and frames constrain them. Separate calls cannot accidentally
+share a result. A direct self-call must justify its induction hypothesis
+by a strict decrease. Mutual cycles are blocked. [Loop induction](INDUCTION.md)
+proves initiation and preservation after replacing possibly modified places
+with arbitrary typed values. Each repeating edge must decrease a measure
+from a nonnegative value. There is no bounded unrolling verdict.
+
+## Machine and specification arithmetic
+
+Body values include bool, i8 through i128 and u8 through u128, plus isize
+and usize at the selected target's pointer width. Unsigned w-bit values
+lie in [0, 2^w − 1] and signed ones in [−2^(w−1), 2^(w−1) − 1].
+Addition, subtraction, multiplication and signed negation must have
+representable results. Integer division truncates toward zero. Remainder
+is x − trunc(x/y)y. Division and remainder by zero and signed MIN with
+divisor −1 are forbidden. A cast into a machine interval starting at L
+uses L + ((x − L) mod 2^w), with a nonnegative modulus result. Boolean
+casts use zero and one. See [bit operations](BITS.md) for the constant
+mask and checked shift rules. Floating point, arbitrary bitwise operands
+and unmodeled wrapping methods have no implicit arithmetic interpretation.
+
+Specification operators use mathematical integers and booleans. Use
+unsuffixed literals and machine constants such as `u64::MAX`. Addition
+and multiplication have no machine overflow. For compatibility with the
+original examples, infix subtraction truncates at zero in signatures
+containing only unsigned or non-integer data. It is ordinary signed
+subtraction if any reachable signature field is signed. Invariants use
+their declaring type's arithmetic mode. `math_sub(a,b)` always denotes
+a − b and `nat_sub(a,b)` denotes max(a − b, 0). Prefer these explicit
+forms when mixing types or evolving a signature.
+
+## Values, contracts and state
+
+* Inputs are named, `result` is reserved and logical names must resolve
+  unambiguously. A postcondition sees entry values for by-value arguments
+  and the exit state of the original lender for mutable inputs. `old(e)`
+  reads the function entry snapshot. `#[frame(self.capacity)]` proves
+  equality with the old value on every exit.
+* Check type invariants recursively for active variants at entry, when
+  passing those typed values to another verified function, and on results
+  and returned mutable state. Internal violations are allowed between those
+  boundaries. A borrow of a scalar field does not carry its parent invariant.
+  [Ownership](OWNERSHIP.md) specifies moves, reborrows and drop restrictions.
+* A `#[ghost(name = expression)]` is an immutable scalar entry snapshot.
+  A `#[hint(predicate)]` becomes a proof goal before any subsequent use.
+  A `#[lemma]` is a pure unit-returning function with an explicit conclusion.
+  Invoking it is an ordinary verified call. Pure functions cannot accept
+  mutable references and may only call other verified pure functions.
+* [Collection models](COLLECTIONS.md) distinguish a real length from its
+  represented prefix. Fixed arrays have finite layouts. Dynamic sequence
+  observations require proof of all necessary representation bounds.
+  A missing bound leaves an obligation open.
+* [Concrete generic instances](FRONTEND.md) are distinct proof subjects.
+  An implementation must prove inherited conclusions from the trait's
+  domain. Extra implementation requirements are themselves proof goals.
+  No result ranges over arbitrary type parameters or future implementations.
 
 ## Partial expressions in contracts
 
