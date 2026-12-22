@@ -2,8 +2,8 @@
 //! A modular model alone is not evidence of a failing Rust execution.
 use crate::{
     driver,
-    ir::{Expr, Goal, Problem, bounds},
-    memory::{Memory, Value},
+    ir::{Expr, Goal, Op, Problem, Sort, bounds},
+    memory::{Memory, Value, range},
     mir_data::{Body, Crate, Ty},
     process,
     smt::{Answer, Solver},
@@ -18,6 +18,10 @@ pub struct Replay {
     pub arguments: Vec<String>,
     pub outcome: &'static str,
     pub value: Option<String>,
+    /// An optional regression oracle for these concrete arguments only.
+    /// Computed by Z3 independently of the proof backend.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub z3_unique_result: Option<String>,
 }
 
 fn literal(ty: &Ty, s: &str, width: u8) -> Result<(Expr, String)> {
@@ -26,6 +30,51 @@ fn literal(ty: &Ty, s: &str, width: u8) -> Result<(Expr, String)> {
         Ty::Int(n) => (bounds(n, width)?.literal(s)?, format!("{s}{n}")),
         _ => bail!("replay requires scalar arguments and return"),
     })
+}
+
+/// For a replayed input, look for one well-typed output satisfying all
+/// postconditions, then refute every distinct output under the same facts.
+/// This query uses no path facts or implementation result from the failed VC.
+fn unique_result(scope: &Scope<'_>, entry: &[Expr], solver: &Solver<'_>) -> Result<Option<String>> {
+    if scope.spec.ensures.is_empty() {
+        return Ok(None);
+    }
+    let ty = &scope.body.locals[0];
+    let sort = match ty {
+        Ty::Int(_) => Sort::Int,
+        Ty::Bool => Sort::Bool,
+        _ => return Ok(None),
+    };
+    let mut p = Problem {
+        preconditions: entry.to_vec(),
+        ..Problem::default()
+    };
+    let output = p.fresh("result", sort);
+    let width = scope.krate.pointer_width;
+    p.preconditions.push(range(ty, width, output.clone())?);
+    let value = Value::Scalar(output.clone(), ty.clone());
+    let post = Scope {
+        result: Some(&value),
+        ..*scope
+    };
+    p.preconditions
+        .extend(post.exit()?.into_iter().map(|(_, e)| e));
+    p.goals.push(Goal {
+        kind: "regression output".to_string(),
+        facts: p.preconditions.clone(),
+        claim: Expr::Bool(false),
+        span: scope.body.span.clone(),
+    });
+    let Some(model) = solver.model(&p, 0)? else {
+        return Ok(None);
+    };
+    let [candidate] = model.as_slice() else {
+        bail!("expected exactly one regression output")
+    };
+    let (expr, text) = literal(ty, candidate, width)?;
+    p.goals[0].claim = output.binary(Op::Eq, expr);
+    let (feasible, alternatives) = solver.check(&p, true)?;
+    Ok((feasible == Answer::Sat && alternatives == [Answer::Unsat]).then_some(text))
 }
 
 #[derive(Clone, Copy)]
@@ -135,6 +184,7 @@ fn main() {{
         arguments,
         outcome: "panic",
         value: None,
+        z3_unique_result: None,
     };
     let claims = if text == "panic" {
         vec![("panic".to_owned(), Expr::Bool(false))]
@@ -149,6 +199,16 @@ fn main() {{
         }
         .exit()?
     };
+    // Undefined logical expressions do not establish a violation of Rust.
+    // Check every exit guard before considering any concrete claim.
+    let entry_len = p.preconditions.len();
+    let (guards, claims): (Vec<_>, Vec<_>) = claims
+        .into_iter()
+        .partition(|(kind, _)| kind.starts_with("definedness: "));
+    if claims.is_empty() {
+        return Ok(None);
+    }
+    p.preconditions.extend(guards.into_iter().map(|(_, e)| e));
     for (kind, claim) in claims {
         p.goals.push(Goal {
             kind,
@@ -158,5 +218,15 @@ fn main() {{
         });
     }
     let (feasible, answers) = solver.check(&p, true)?;
-    Ok((feasible == Answer::Sat && answers.contains(&Answer::Sat)).then_some(replay))
+    if feasible != Answer::Sat || !answers.contains(&Answer::Sat) {
+        return Ok(None);
+    }
+    // An inconclusive or failed optional query cannot invalidate the observed
+    // violation or authorize an assertion about the corrected output.
+    if let Ok(Some(expected)) = unique_result(&scope, &p.preconditions[..entry_len], solver)
+        && replay.value.as_ref() != Some(&expected)
+    {
+        replay.z3_unique_result = Some(expected);
+    }
+    Ok(Some(replay))
 }
