@@ -265,3 +265,44 @@ fn cargo_subcommand_defaults_to_antt_and_rechecks_the_selected_module() {
     assert_ne!(doc["results"][0]["status"], "Proven");
     assert!(doc["results"][0]["counterexample"].is_object());
 }
+
+#[test]
+#[ignore = "requires i686 and x86_64 Linux rust-std, the pinned driver and Z3"]
+fn pointer_width_controls_bounds_cfg_and_cache_validity() {
+    let ws = Workspace::new();
+    fs::write(
+        ws.root.join("ledger/src/lib.rs"),
+        r#"use provably::prelude::*;
+#[ensures(result <= 4294967295)]
+pub fn upper(x: usize) -> usize { x }
+#[ensures(result >= -2147483648)]
+pub fn lower(x: isize) -> isize { x }
+#[cfg(target_pointer_width = "32")]
+#[ensures(result == x)]
+pub fn selected_32(x: usize) -> usize { x }
+#[cfg(target_pointer_width = "64")]
+#[ensures(result == x)]
+pub fn selected_64(x: usize) -> usize { x }
+"#,
+    )
+    .unwrap();
+    let narrow = ["--target", "i686-unknown-linux-gnu"];
+    let rows = ws.check(&narrow, true);
+    assert_eq!(rows.len(), 3);
+    assert_eq!(report(&rows, "::selected_32")["status"], "Proven");
+    let wide = ws.check(&["--target", "x86_64-unknown-linux-gnu"], false);
+    assert_eq!(wide.len(), 3);
+    assert_eq!(report(&wide, "::selected_64")["status"], "Proven");
+    let candidate = |name| {
+        let row = report(&wide, name);
+        assert_eq!(row["cached"], false);
+        row["counterexample"]["x"]
+            .as_str()
+            .unwrap()
+            .parse::<i128>()
+            .unwrap()
+    };
+    assert!(candidate("::upper") > i128::from(u32::MAX));
+    assert!(candidate("::lower") < i128::from(i32::MIN));
+    assert!(ws.check(&narrow, true).iter().all(|r| r["cached"] == true));
+}

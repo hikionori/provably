@@ -50,3 +50,16 @@ Use trusted workspaces and tools. Cargo can execute build scripts and procedural
 On Unix the cache lives under `$XDG_CACHE_HOME/provably-z3-v1` or `$HOME/.cache/provably-z3-v1`, with a separate directory per workspace. The CLI checks path ownership and permissions, refuses symbolic links and workspace-local cache locations, and publishes each result by atomic rename. A missing or malformed entry cannot establish a successful result. The cache stores digests only. SHA-256 keys detect mismatched contents, but anyone with access as the invoking user could still fabricate a result. This relies on a trusted account, workspace, executable installation, dynamic libraries and environment. Never import this directory as a proof bundle or share it between trust domains.
 
 Use `--no-cache` to force fresh solver queries, including for independent checks in CI. AnTT never uses these entries. `cargo provably clean` removes only the current workspace's private Z3 entries. It leaves Cargo build products and user files untouched.
+
+## Reproduce the Cargo integration tests
+
+The full ignored suite uses the real compiler adapter, both proof backends and a 32-bit Rust standard library. On x86-64 Linux, run these commands from the checkout.
+
+```sh
+bash scripts/bootstrap.sh
+rustup target add i686-unknown-linux-gnu --toolchain nightly-2026-08-15
+cargo test --locked -p cargo-provably --bin cargo-provably -- project:: --include-ignored
+cargo test --locked -p cargo-provably --test cargo -- --include-ignored
+```
+
+No 32-bit linker is needed. The cross-target regression checks signed and unsigned pointer-width limits under i686, verifies that x86-64 has violating inputs, and repeats i686 to check cache isolation. The other tests exercise real Cargo dispatch, module edits, feature selection, dependent calls, stale captures, failed proofs and cleanup. Summaries currently resolve within a crate. A workspace check does not itself authorize trusting a cross-crate call.
