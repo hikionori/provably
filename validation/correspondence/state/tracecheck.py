@@ -66,8 +66,11 @@ def model_values(name, row):
         return None
     labels = CASES[name].labels
     require(set(model) == set(labels), name, "model labels", model)
-    return tuple({"true": True, "false": False}[model[label]] if d == BOOL else int(model[label])
-                 for label, d in zip(labels, domains(name), strict=True))
+    values = tuple({"true": True, "false": False}[model[label]] if d == BOOL else int(model[label])
+                   for label, d in zip(labels, domains(name), strict=True))
+    for label, value, domain in zip(labels, values, domains(name), strict=True):
+        require(model[label] == str(value).lower() and value in domain, name, "model literal", label)
+    return values
 
 
 def check(row, observed_paths):
@@ -123,7 +126,8 @@ def check(row, observed_paths):
             path, kind, facts, claim = rule
             actual = goal["kind"]
             if " ensures #" in kind:
-                actual = actual.split(" (", 1)[0]
+                clause = int(kind.rsplit("#", 1)[1]) - 1
+                kind += f" ({row['specification']['ensures'][clause]})"
             require(actual == kind, name, stage, j, "kind", actual, kind)
             block = body["blocks"][path[-1]]
             span = block["assigns"][0]["span"] if kind.startswith("arithmetic safety:") else block["span"]
@@ -157,7 +161,7 @@ def check(row, observed_paths):
     active = [0] * len(spec.goals)
     failures = [0] * len(spec.goals)
     model = model_values(name, row)
-    witnessed = False
+    witnessed = set()
     n = 0
     for v in product(*(fringe(d) for _, d in live)):
         n += 1
@@ -176,7 +180,7 @@ def check(row, observed_paths):
                     if not expected[claim]:
                         failures[index] += 1
                         if v[:len(case.labels)] == model:
-                            witnessed = True
+                            witnessed.add(index)
 
     bad = [i for i, count in enumerate(failures) if count]
     inactive = [i for i, count in enumerate(active) if not count]
@@ -187,7 +191,12 @@ def check(row, observed_paths):
     for g in row.get("open_goals", []):
         original = trace["problem"]["goals"][g["index"]]
         require(g["kind"] == original["kind"] and g["span"] == original["span"], name, "open goal identity")
-    require(witnessed == bool(bad) == (model is not None), name, "model does not witness an open goal")
+    require(bool(witnessed) == bool(bad) == (model is not None), name, "model does not witness an open goal")
+    if bad:
+        # All open goals in these fixtures yield a model. The CLI retains the
+        # first candidate for abstract failures. Confirmed cases have one goal.
+        require(bad[0] in witnessed and row["span"] == row["open_goals"][0]["span"],
+                name, "wrong witness goal")
 
     changed = sum(a != b for a, b in zip(trace["problem"]["goals"], trace["normalized"]["goals"], strict=True))
     return dict(goals=len(spec.goals), returns=len(spec.returns), paths=len(set(expected_paths)),

@@ -6,17 +6,18 @@ Two fresh-context investigations built the checks here independently of the
 Rust translator. These are finite tests by project agents. No third party
 has certified the implementation.
 
-| Study | Compiled inputs | Independent reference | Checked goals | Faults caught |
+| Study | Compiled inputs | Independent reference | Checked goals | Original fault controls |
 | --- | ---: | --- | ---: | ---: |
 | [Scalars](scalar/README.md) | 269,328 | Source contract parser, branch instrumentation and concrete MIR interpreter | 183 | 15 |
 | [State](state/README.md) | 133,236 | Explicit transition and obligation rules with a separate cell-based MIR interpreter | 118 | 15 |
 
-Each study runs the same compiled observations against both backends. Counts
-are per fixture and input, counted once. A compiled input may be outside
-the declared precondition. A reached return need not imply a successful
-postcondition. The state validator also examines 1,115,240 assignments to
-live variables per backend, including independent callee results and loop
-cut points. Those are logical assignments, not extra Rust executions.
+The studies share each native observation across both backends. They count
+402,564 fixture/input pairs once each. Of those, 402,556 also have a MIR
+trace. The remaining eight exercise the blocked and unsupported state
+controls. A compiled input may fall outside the declared precondition.
+A reached return can still violate a postcondition. The state validator
+separately examines 1,115,240 logical assignments to live variables per
+backend, including independent callee results and loop cut points.
 
 The only shared expression implementation here is [logic.py](logic.py),
 a Python interpreter for the published JSON terms. It uses arbitrary
@@ -25,6 +26,16 @@ expected source specifications. The references predict these separately.
 Fault tests perturb copies of the emitted data. They check that the
 validators detect missing obligations, altered bindings, stale state,
 incorrect formulae and inconsistent evidence.
+
+Both studies also use [reports.py](reports.py) to check target coverage,
+source declarations, printed clauses, assumptions, dependencies, proof
+mode, diagnostic code, provenance and assurance level. Additional tests
+exercise these fields and the attribution of replayed inputs and results.
+These tests leave the original fault counts above unchanged. Source checks
+are specific to the one-line declarations and attributes in these fixtures.
+They bind each declaration to its location, check exit, loop and call
+sites against source text and require all goals to stay within the
+function. Other operation spans still come from the captured MIR.
 
 ## Reproduce
 

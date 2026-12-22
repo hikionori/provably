@@ -8,9 +8,54 @@ from mir import execute, prefixes, safety_sites, scalar
 from native import ROOT, literal, parse
 from spec import bounds, check, sort
 
+VERDICTS = {"originals": "Proven", "mutants": "Disproven", "partial": "Unknown"}
+
 
 def compact(text):
     return "".join(text.split())
+
+
+def unique_result(case, args):
+    """Find the allowed machine result for a replay using only the parsed source contract."""
+    env = dict(zip(case.args, args, strict=True))
+    clauses = [c for c in case.clauses if c.kind == "ensures"]
+    if case.result == "bool":
+        candidates = (False, True)
+    elif case.result == "u128":
+        # This equality has exactly one integer solution. Its result type is too
+        # large to enumerate. Refuse a new wide contract until it has its own rule.
+        check(case.name == "wide" and [compact(c.text) for c in clauses] == ["result+n==u128::MAX"],
+              "unexpected wide contract")
+        candidates = (bounds("u128")[1] - env["n"],)
+    else:
+        lo, hi = bounds(case.result)
+        check(hi - lo < 65536, "unhandled result domain", case.result)
+        candidates = range(lo, hi + 1)
+    allowed = []
+    for candidate in candidates:
+        env["result"] = candidate
+        if all(all(guards) and truth for guards, truth in (clause.evaluate(env) for clause in clauses)):
+            allowed.append(candidate)
+    check(len(allowed) <= 1, "ambiguous replay specification", case.name, args)
+    return literal(allowed[0], case.result) if allowed else None
+
+
+def model_inputs(case, model):
+    check(set(model) == set(case.args), "model labels", model)
+    args = tuple(parse(model[n], t) for n, t in case.args.items())
+    check(model == {n: str(v).lower() for n, v in zip(case.args, args, strict=True)},
+          "model literals", model)
+    return args
+
+
+def check_replay(case, args, value, replay):
+    check(replay["arguments"] == [literal(v, t) for v, t in zip(args, case.args.values(), strict=True)],
+          "replay arguments")
+    check(replay["outcome"] == ("panic" if value is None else "value") and
+          replay["value"] == literal(value, case.result), "replay result", args, replay)
+    expected = unique_result(case, args)
+    check(replay.get("z3_unique_result") == expected and
+          ("z3_unique_result" in replay) == (expected is not None), "replay expectation", args, replay)
 
 
 def metadata(path, case, row):
@@ -82,6 +127,7 @@ class Inventory:
         for ret in trace["returns"]:
             path = tuple(ret["path"])
             check(path in returns, "extra or repeated return", path)
+            check(ret["poststate"] == [], "unexpected scalar poststate", path)
             ids = indices[path][returns.pop(path):]
             first = ret["first_goal"]
             check(ids == list(range(first, first + ret["goal_count"])), "exit range", path)
@@ -143,7 +189,7 @@ class Comparison:
     def observe(self, inputs, native):
         rust, switches = native
         run = execute(self.body, inputs)
-        check(type(run.result) == type(rust) and run.result == rust, "native/MIR", inputs, rust, run)
+        check(type(run.result) is type(rust) and run.result == rust, "native/MIR", inputs, rust, run)
         check(",".join(run.switches) == switches, "source branches", inputs, switches, run)
         self.counts["switches"] += len(run.switches)
         self.counts["typed"] += 1
@@ -227,7 +273,7 @@ class Comparison:
 
     def verdict(self, group, row):
         check(not row["cached"] and row["obligations"] == len(self.ir.goals), "fresh verdict")
-        expected = {"originals": "Proven", "mutants": "Disproven", "partial": "Unknown"}[group]
+        expected = VERDICTS[group]
         check(bool(self.fails) == (group != "originals"), "unexpected concrete outcome", group)
         check(row["status"] == expected, "backend outcome", expected, row["status"], row["message"])
         opened = [g["index"] for g in row.get("open_goals", [])]
@@ -238,17 +284,14 @@ class Comparison:
         if expected == "Proven":
             check(row["counterexample"] is None and row["replay"] is None, "spurious witness")
             return
-        model = row["counterexample"]
-        args = tuple(parse(model[n], t) for n, t in self.case.args.items())
+        args = model_inputs(self.case, row["counterexample"])
         check(args in self.violations, "unconfirmed model", args)
         failures, value = self.violations[args]
-        check(opened[0] in failures, "wrong witness goal", args)
+        check(opened[0] in failures and row["span"] == row["open_goals"][0]["span"],
+              "wrong witness goal", args)
         replay = row["replay"]
         if group == "partial":
             check(replay is None and self.counts["undefined_entry"] + self.counts["undefined_exit"] == 1,
                   "partial contract should not replay")
             return
-        check(replay["arguments"] == [literal(v, t) for v, t in zip(args, self.case.args.values())],
-              "replay arguments")
-        check(replay["outcome"] == ("panic" if value is None else "value") and
-              replay["value"] == literal(value, self.case.result), "replay result", args, replay)
+        check_replay(self.case, args, value, replay)

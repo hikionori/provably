@@ -114,7 +114,7 @@ class Parser:
         if token in ("nat_sub", "math_sub"):
             self.take("(")
             x, y = self.grouped(","), self.grouped(")")
-            check(x.ty == y.ty == int, "subtraction operands")
+            check(x.ty is y.ty is int, "subtraction operands")
             return Expr(token, int, (x, y))
         if token in ("!", "-"):
             x = self.atom()
@@ -149,7 +149,7 @@ class Parser:
 
     def predicate(self):
         expr = self.parse()
-        check(not self.tokens and expr.ty == bool, "expected a clause", self.tokens)
+        check(not self.tokens and expr.ty is bool, "expected a clause", self.tokens)
         return expr
 
 

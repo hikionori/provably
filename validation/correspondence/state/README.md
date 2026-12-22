@@ -90,14 +90,21 @@ between backends. Counts do not double when the study runs both.
   facts are checked separately over the full byte domain and both adjacent
   integers. The one infeasible panic path in `permit` is excluded by its
   precondition. Every other goal must have at least one active valuation.
-* [study.py](study.py) checks coverage, dependencies, models, open-goal
-  indices, replay outcomes and verdicts. A model for an abstract obligation
+* [study.py](study.py) and the shared [report checks](../reports.py) verify
+  coverage, source declarations and clauses, dependencies, proof mode,
+  assurance level, provenance and verdicts. For these fixtures the reported
+  model must extend to a failure of the first open goal, including when
+  two branches share a source span. Both confirmed replays must match the
+  reference inputs, compiled observation and unique permitted Boolean
+  output. A model for an abstract obligation
   can describe an unreachable loop state. For example, a skipped clear may
   have an abstract nonempty set at the cut even when the entry set was empty.
   The independent concrete witness uses a nonempty input.
-  [test_state.py](test_state.py) exercises 15 faults in copies of real traces
-  or reports, including a missing instance, dropped precondition, changed
-  normalized fact, duplicated back edge, stale loan and incorrect verdict.
+  [test_state.py](test_state.py) retains 15 original fault tests, including
+  a missing instance, dropped precondition, changed normalized fact,
+  duplicated back edge, stale loan and incorrect verdict. Six further tests
+  check evidence labels, printed contracts, source locations, goal labels,
+  model attribution and replay values on copies of real reports.
 
 ## Limits
 

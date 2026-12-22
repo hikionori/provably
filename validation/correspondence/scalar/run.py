@@ -10,12 +10,13 @@ import sys
 from collections import Counter
 from pathlib import Path
 
-DIRECTORY = Path(__file__).resolve().parent
-sys.path[:0] = [str(DIRECTORY), str(DIRECTORY.parent)]
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from compare import Comparison, metadata
+from compare import VERDICTS, Comparison, metadata
 from controls import controls
 from native import ENV, HERE, ROOT, compile_and_run
+from reports import check_row, read_report, same_trace
 from spec import cases, check
 
 
@@ -32,21 +33,13 @@ def cli(path, backend, names):
            "json", "--backend", backend, "--no-cache"]
     result = subprocess.run(cmd, cwd=ROOT, env=ENV, text=True, capture_output=True, timeout=300)
     check(result.stdout, "CLI failure", cmd, result.returncode, result.stderr)
-    report = json.loads(result.stdout)
-    rows = report["results"]
+    rows = read_report(result.stdout, path, names)
     check([r["function"] for r in rows] == names, "result inventory", names)
-    coverage, = report["coverage"]
-    check(coverage["discovered"] == coverage["annotated"] == coverage["checked"] == len(names)
-          and coverage["omitted"] == [] and
-          coverage["proven"] == sum(r["status"] == "Proven" for r in rows), "coverage", coverage)
     for row in rows:
-        check(row["backend"] == backend and not row["cached"], "unexpected proof source")
-        if path.stem == "unsupported":
-            check(row["status"] == REJECTIONS[row["function"]] and not row.get("trace")
-                  and not row["obligations"], "rejection boundary", row)
-        else:
-            check(row.get("trace") and row["trace"]["pointer_width"] == coverage["pointer_width"],
-                  "missing trace", row["function"], row["message"])
+        name = row["function"]
+        status = REJECTIONS[name] if path.stem == "unsupported" else VERDICTS[path.stem]
+        deps = ["::core::num::<impl u8>::wrapping_add"] if name == "wrap" else []
+        check_row(row, path, backend, status, deps)
     code = {"originals": 0, "mutants": 1, "partial": 1, "unsupported": 2}[path.stem]
     if result.returncode != code:
         problems = [(r["function"], r["status"], r["message"]) for r in rows if r["status"] != "Proven"]
@@ -104,7 +97,7 @@ def study(backends):
             trace = rows[0]["trace"]
             for row in rows:
                 metadata(path, case, row)
-                check(row["trace"] == trace, "backend trace disagreement", case.name)
+                check(same_trace(row["trace"], trace), "backend trace disagreement", case.name)
             comparison = Comparison(case, trace)
             comparison.run(native[case.name])
             for row in rows:

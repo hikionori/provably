@@ -15,7 +15,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import mir
 import tracecheck
-from reference import CASES, PANIC, admitted, concrete, inputs, meets_contract, require
+from reference import BOOL, CASES, PANIC, admitted, concrete, inputs, meets_contract, require
+from reports import check_row, read_report, same_trace
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[2]
@@ -38,21 +39,11 @@ def command(*args, stdin=None, code=0):
 def suite(backend):
     rows = {}
     for file, code in [("cases.rs", 2), ("rejected.rs", 2)]:
-        path = str((HERE / file).relative_to(ROOT))
-        result = json.loads(command(RELEASE / "cargo-provably", "check", path, "--trace", "--format", "json",
-                                    "--backend", backend, "--no-cache", code=code))
+        path = HERE / file
+        result = command(RELEASE / "cargo-provably", "check", path.relative_to(ROOT), "--trace",
+                         "--format", "json", "--backend", backend, "--no-cache", code=code)
         expected = {"direct"} if file == "rejected.rs" else set(CASES) - {"direct"}
-        require(result["schema_version"] == 1, "report schema")
-        (coverage,) = result["coverage"]
-        for key in ("checked", "annotated", "discovered"):
-            require(coverage[key] == len(expected), file, key)
-        require(coverage["omitted"] == [] and coverage["target"] == path, file, "coverage")
-        require(coverage["pointer_width"] == 64 and coverage["target_triple"] == "x86_64-unknown-linux-gnu",
-                file, "target")
-        require(coverage["proven"] == sum(CASES[k].status == "Proven" for k in expected), file, "proven")
-        batch = {row["function"]: row for row in result["results"]}
-        require(len(batch) == len(result["results"]) and set(batch) == expected, file, "instance coverage")
-        rows.update(batch)
+        rows.update((row["function"], row) for row in read_report(result, path, expected))
     check_rows(rows, backend)
     return rows
 
@@ -61,16 +52,11 @@ def check_rows(rows, backend):
     require(set(rows) == set(CASES), "instance coverage", sorted(set(rows) ^ set(CASES)))
     for name, case in CASES.items():
         row = rows[name]
-        require(row["function"] == name and row["status"] == case.status, name, "status", row["status"])
-        require(row["backend"] == backend and row["cached"] is False, name, "backend or cache")
-        require(row["dependencies"] == ([case.callee] if case.callee else []), name, "dependencies")
+        require(row["function"] == name, name, "function identity")
+        path = HERE / ("rejected.rs" if name == "direct" else "cases.rs")
+        check_row(row, path, backend, case.status, [case.callee] if case.callee else [])
         if name in NONPROOF:
-            require(row.get("trace") is None and not row["obligations"] and NONPROOF[name] in row["message"],
-                    name, "unexpected nonproof")
-        else:
-            require(row.get("trace"), name, "missing trace")
-        if name.startswith("end::<"):
-            require(row["specification"]["ghosts"] == {"N": name[-2]}, name, "const parameter")
+            require(NONPROOF[name] in row["message"], name, "unexpected nonproof")
 
 
 def requests():
@@ -133,6 +119,9 @@ def replay(row):
     require(observed["arguments"] == list(map(encode, model)), name, "replay arguments")
     expected = ("panic", None) if out == PANIC else ("value", encode(out[0]))
     require((observed["outcome"], observed["value"]) == expected, name, "replay outcome")
+    # Both replayable state cases return a Boolean without mutable outputs.
+    required, = (v for v in BOOL if meets_contract(name, model, (v,)))
+    require(observed.get("z3_unique_result") == encode(required), name, "replay expectation")
 
 
 def study(backends):
@@ -145,7 +134,7 @@ def study(backends):
             records, paths = executions(rows, observations)
         else:
             for name, row in rows.items():
-                require(row.get("trace") == previous[name].get("trace"), name, "different backend traces")
+                require(same_trace(row.get("trace"), previous[name].get("trace")), name, "different backend traces")
         for name, row in rows.items():
             replay(row)
             if name not in NONPROOF:
