@@ -1,9 +1,31 @@
 //! Contract markers persist through macro expansion and conditional compilation.
-use proc_macro::TokenStream;
+use proc_macro::{Delimiter, Group, TokenStream, TokenTree};
 use quote::quote;
 use syn::{Expr, ItemFn, parse_macro_input};
 
+// macro_rules! inserts invisible groups around expression fragments. The
+// default token printer drops these, changing e.g. 2 * ($x + 1) into 2 * $x + 1.
+// Render groups explicitly before encoding the contract for the compiler adapter.
+fn explicit_groups(stream: TokenStream) -> TokenStream {
+    stream
+        .into_iter()
+        .map(|t| match t {
+            TokenTree::Group(g) => {
+                let delimiter = match g.delimiter() {
+                    Delimiter::None => Delimiter::Parenthesis,
+                    d => d,
+                };
+                let mut group = Group::new(delimiter, explicit_groups(g.stream()));
+                group.set_span(g.span());
+                TokenTree::Group(group)
+            }
+            token => token,
+        })
+        .collect()
+}
+
 fn marker(name: &str, attr: TokenStream, item: TokenStream) -> TokenStream {
+    let attr = explicit_groups(attr);
     let text = format!("provably:{name}({attr})");
     let _: Expr = parse_macro_input!(attr as Expr);
     let mut output: TokenStream = quote!(#[doc = #text]).into();
