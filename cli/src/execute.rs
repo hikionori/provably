@@ -285,7 +285,13 @@ impl Function<'_> {
         let result = fresh(&b.locals[0], &format!("{name}.result"))?;
         for (i, v) in args.iter().enumerate() {
             if let Ty::Ref(t, true) = &b.locals[i + 1] {
-                let post = fresh(t, &format!("{name}.post{i}"))?;
+                let post = crate::memory::fresh_referent(
+                    self.c,
+                    t,
+                    &format!("{name}.post{i}"),
+                    &mut |n, t| p.fresh(n, t),
+                    &mut st.facts,
+                )?;
                 st.mem.write_ref(v, post)?;
             }
         }

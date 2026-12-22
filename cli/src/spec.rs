@@ -197,7 +197,7 @@ impl Specification {
         let mut signed = false;
         match ty {
             Ty::Int(n) => signed = n.starts_with('i'),
-            Ty::Ref(t, _) | Ty::Array(t, _) | Ty::Sequence(t, _) => {
+            Ty::Ref(t, _) | Ty::Array(t, _) | Ty::Sequence(t, _) | Ty::Boxed(t) => {
                 signed = self.collect(c, t, depth + 1)?
             }
             Ty::Tuple(ts) => {
