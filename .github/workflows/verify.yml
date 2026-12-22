@@ -102,6 +102,7 @@ jobs:
           python3 -IB validation/primary/test_primary.py
           python3 -IB validation/supplementary/test_supplementary.py
           python3 -IB validation/performance/test_study.py
+          python3 -IB validation/check_results.py
           python3 -IB validation/correspondence/scalar/test_reference.py
           python3 -IB validation/correspondence/state/test_state.py
           python3 -IB validation/correspondence/scalar/run.py --check-results

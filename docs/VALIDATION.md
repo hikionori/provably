@@ -11,6 +11,15 @@ instructions](SOUNDNESS_AUDIT.md), [translation checks](../validation/correspond
 [current benchmarks](BENCHMARKS.md) and [real-project study](REAL_WORLD_EVALUATION.md).
 The earlier timings on this page identify specific historical builds.
 
+Run `python3 -IB validation/check_results.py` with Python 3.12 from
+the repository root to check the committed evidence without a build.
+It recounts the audit changes, recomputes the timing summaries, checks
+the project cohort and compares the recorded SHA-256 digests of the CLI,
+compiler adapter, Z3, AnTT and core checker across the four studies. It
+can detect inconsistent saved data. It cannot authenticate an arbitrary
+checkout or establish that a newer build passes. Use the linked runners
+to obtain fresh measurements.
+
 ## Reproduce
 
 Use the pinned toolchain and prepare the checkout tools as described in
