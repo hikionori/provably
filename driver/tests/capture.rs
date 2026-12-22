@@ -458,3 +458,59 @@ fn for_loops_use_only_std_integer_ranges_and_respect_shadowing() {
         assert!(b.error.is_some(), "unexpected model for {unsupported}");
     }
 }
+
+#[test]
+fn slice_indexing_and_calls_require_resolved_primitive_models() {
+    let k = case(
+        r#"
+        fn slice(s:&[u8],n:usize)->u8{s[n]}
+        fn vec(v:&Vec<i8>,n:usize)->i8{v[n]}
+        fn length(s:&str)->usize{s.len()}
+        fn optional(x:Option<u8>,d:u8)->u8{x.unwrap_or(d)}
+        fn result(x:Result<bool,u8>)->bool{x.is_ok()}
+        struct Custom;
+        impl Custom { fn len(&self)->usize{7} }
+        fn local(x:&Custom)->usize{x.len()}
+        struct MustDrop;
+        impl Drop for MustDrop {fn drop(&mut self){panic!()}}
+        fn unsafe_fallback(x:Result<u8,MustDrop>)->u8{x.unwrap_or(42)}
+    "#,
+    );
+    let models = |name| {
+        values(&k, name)
+            .filter_map(|v| {
+                if let Rvalue::Model(m, ..) = v {
+                    Some(m.as_str())
+                } else {
+                    None
+                }
+            })
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(models("slice"), ["len", "index"]);
+    assert!(terms(&k, "slice").any(|t| matches!(t, Term::Assert(_, true, ..))));
+    assert_eq!(models("vec"), ["index_ref"]);
+    assert_eq!(models("length"), ["len"]);
+    assert_eq!(models("optional"), ["unwrap_or"]);
+    assert_eq!(models("result"), ["is_ok"]);
+    assert!(models("local").is_empty());
+    assert!(terms(&k, "local").any(|t| matches!(t,Term::Call(n,..) if n=="Custom::len")));
+    let d = k
+        .bodies
+        .iter()
+        .find(|b| b.name == "unsafe_fallback")
+        .unwrap();
+    assert!(d.error.is_some());
+    assert!(d.blocks.iter().any(|b| matches!(b.term, Term::Call(..))));
+}
+
+#[test]
+fn same_spelled_user_adts_do_not_acquire_library_models() {
+    let k = case(
+        r#"
+        mod core { pub mod option { pub enum Option<T> { Some(T), None } } }
+        fn spoof(v:core::option::Option<u8>)->bool{true}
+    "#,
+    );
+    assert!(matches!(&body(&k, "spoof").locals[1], Ty::Unsupported(_)));
+}

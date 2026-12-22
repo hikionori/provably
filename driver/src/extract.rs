@@ -1,5 +1,5 @@
 //! Translate rustc's typed MIR. Never recover semantics from pretty-printed MIR.
-use crate::{mir_data::*, range};
+use crate::{mir_data::*, model, range};
 use rustc_hir::{
     AttrArgs, Attribute, BlockCheckMode, PatKind,
     attrs::lang_items::LangItem,
@@ -279,6 +279,9 @@ impl<'tcx> Context<'tcx> {
 
     fn ty(&mut self, t: ty::Ty<'tcx>) -> Ty {
         let tcx = self.tcx;
+        if let Some(sequence) = model::ty(tcx, t) {
+            return sequence;
+        }
         match *t.kind() {
             ty::Bool => Ty::Bool,
             ty::Uint(_) | ty::Int(_) => Ty::Int(t.to_string()),
@@ -306,6 +309,20 @@ impl<'tcx> Context<'tcx> {
                     return Ty::Unsupported(t.to_string());
                 }
                 let name = with_no_trimmed_paths!(with_no_visible_paths!(t.to_string()));
+                // Logical contracts use these canonical names. A same-spelled
+                // user module must not acquire the standard library's model.
+                if did.is_local()
+                    && matches!(
+                        name.split('<').next(),
+                        Some(
+                            "core::option::Option"
+                                | "core::result::Result"
+                                | "core::ops::range::Range"
+                        )
+                    )
+                {
+                    return Ty::Unsupported(format!("reserved standard type name {name}"));
+                }
                 if let Some(prev) = self.seen.get(&name) {
                     return if prev == &t {
                         Ty::Adt(name)
@@ -383,9 +400,28 @@ impl<'tcx> Context<'tcx> {
         }
     }
 
-    fn rvalue(&mut self, r: &mir::Rvalue<'tcx>) -> Result<Rvalue> {
+    fn rvalue(&mut self, mir: &mir::Body<'tcx>, r: &mir::Rvalue<'tcx>) -> Result<Rvalue> {
         use mir::{AggregateKind, BorrowKind, CastKind, Rvalue as R};
+        let slice = |t: ty::Ty<'tcx>| {
+            matches!(*t.kind(),
+                ty::Ref(_,elem,m) if !m.is_mut() && matches!(elem.kind(),ty::Slice(_))
+                    && matches!(model::ty(self.tcx,elem),Some(Ty::Sequence(_,kind)) if kind=="slice")
+            )
+        };
         Ok(match r {
+            R::Use(Operand::Copy(p), _)
+                if let [ProjectionElem::Deref, ProjectionElem::Index(i)] =
+                    p.projection.as_ref()
+                    && slice(mir.local_decls[p.local].ty) =>
+            {
+                let local = |l: mir::Local| {
+                    Op::Copy(Place {
+                        local: l.as_usize(),
+                        projection: Vec::new(),
+                    })
+                };
+                Rvalue::Model("index".into(), vec![local(p.local), local(*i)])
+            }
             R::Use(op, _) => Rvalue::Use(self.operand(op)?),
             R::BinaryOp(op, values) => Rvalue::Binary(
                 binary(*op)?.into(),
@@ -394,6 +430,9 @@ impl<'tcx> Context<'tcx> {
             ),
             R::UnaryOp(mir::UnOp::Neg, v) => Rvalue::Unary("Neg".into(), self.operand(v)?),
             R::UnaryOp(mir::UnOp::Not, v) => Rvalue::Unary("Not".into(), self.operand(v)?),
+            R::UnaryOp(mir::UnOp::PtrMetadata, v) if slice(v.ty(&mir.local_decls, self.tcx)) => {
+                Rvalue::Model("len".into(), vec![self.operand(v)?])
+            }
             R::Cast(CastKind::IntToInt, op, to) => Rvalue::Cast(self.operand(op)?, self.ty(*to)),
             R::Aggregate(kind, values) => {
                 let tag = match &**kind {
@@ -436,7 +475,7 @@ impl<'tcx> Context<'tcx> {
             match &st.kind {
                 StatementKind::Assign(pair) => assigns.push(Assign {
                     dest: place(pair.0)?,
-                    value: self.rvalue(&pair.1)?,
+                    value: self.rvalue(mir, &pair.1)?,
                     span: self.span(st.source_info.span),
                 }),
                 StatementKind::Nop
@@ -499,7 +538,19 @@ impl<'tcx> Context<'tcx> {
                             | LangItem::PanicNounwind
                     )
                 ) && !did.is_local();
-                if let Some(modeled) = ranges.lower(&mut assigns, &span, &term.kind)? {
+                if let Some(tag) = model::call(self.tcx, mir, &term.kind)? {
+                    let next = target.ok_or("diverging call has no standard model")?;
+                    let operands = args
+                        .iter()
+                        .map(|a| self.operand(&a.node))
+                        .collect::<Result<Vec<_>>>()?;
+                    assigns.push(Assign {
+                        dest: place(*destination)?,
+                        value: Rvalue::Model(tag.to_owned(), operands),
+                        span: span.clone(),
+                    });
+                    Term::Goto(next.as_usize())
+                } else if let Some(modeled) = ranges.lower(&mut assigns, &span, &term.kind)? {
                     modeled
                 } else if panic && target.is_none() {
                     Term::Call(

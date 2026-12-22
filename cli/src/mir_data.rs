@@ -3,7 +3,7 @@
 //! Version changes are required for both structural and semantic changes.
 use serde::{Deserialize, Serialize};
 
-pub const VERSION: u32 = 2;
+pub const VERSION: u32 = 3;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Crate {
@@ -66,6 +66,8 @@ pub enum Ty {
     Array(Box<Ty>, usize),
     /// Pointee and mutability.
     Ref(Box<Ty>, bool),
+    /// Element followed by the compiler-recognized library type.
+    Sequence(Box<Ty>, String),
     Adt(String),
     Unsupported(String),
 }
@@ -118,6 +120,8 @@ pub enum Rvalue {
     Ref(Place, bool),
     Discriminant(Place),
     Len(Place),
+    /// A modeled primitive selected by compiler identity and concrete type.
+    Model(String, Vec<Op>),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

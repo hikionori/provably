@@ -140,3 +140,16 @@ A regression test interprets the emitted step and compares the result and final
 cursor to compiled Rust for all 65,536 unsigned and 65,536 signed 8-bit pairs.
 This differential check exercises the translation. The tests do not establish
 a theorem about all standard library implementations or widths.
+
+## Sequence and enum operations
+
+[Model recognition](../driver/src/model.rs) checks resolved method definitions,
+receiver and output types. A shared slice of integers or booleans carries
+logical length and elements. MIR reads of `(*slice)[i]` preserve the preceding
+bounds assertion. The adapter lowers metadata reads to a length operation only
+on supported shared slices. String length counts bytes. Corresponding
+`Vec` and enum method models are separate operations in the exchange format.
+A call on a user-defined type does not acquire a model by being named `len`.
+A fallback operation that might run a destructor cannot use the pure
+`unwrap_or` model. The set of callable methods and restrictions on supported
+contracts are further limited by the executor.
