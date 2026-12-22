@@ -39,6 +39,7 @@ fn setup(k: &Crate, args: usize, locals: Vec<Ty>) -> Result<(Memory, Problem)> {
         name: "f".into(),
         docs: vec![],
         arg_names: (0..args).map(|i| format!("a{i}")).collect(),
+        local_names: vec![],
         span: Span {
             file: "test.rs".into(),
             line: 1,

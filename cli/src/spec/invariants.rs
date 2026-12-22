@@ -1,0 +1,120 @@
+//! Invariant closure over products and active enum payloads. A tag guard is
+//! essential. Inactive variants of symbolic inputs carry arbitrary fields.
+use super::{Scope, TypeSpec};
+use crate::{
+    ir::{Expr, Op},
+    memory::Value,
+    mir_data::Ty,
+};
+use anyhow::{Context, Result, bail, ensure};
+
+impl Scope<'_> {
+    pub(super) fn invariants(&self, exit: bool) -> Result<Vec<(String, Expr)>> {
+        let mut out = vec![];
+        if self.spec.invariants.is_empty() {
+            return Ok(out);
+        }
+        if exit {
+            self.visit(
+                self.result.context("missing invariant result")?,
+                "result",
+                None,
+                &mut out,
+            )?;
+        }
+        ensure!(
+            self.args.len() == self.body.args,
+            "invariant arity mismatch"
+        );
+        for (i, value) in self.args.iter().enumerate() {
+            if !exit || matches!(self.body.locals[i + 1], Ty::Ref(_, true)) {
+                self.visit(
+                    &self.now.deref(value)?,
+                    &self.body.arg_names[i],
+                    None,
+                    &mut out,
+                )?;
+            }
+        }
+        Ok(out)
+    }
+
+    fn visit(
+        &self,
+        value: &Value,
+        path: &str,
+        guard: Option<&Expr>,
+        out: &mut Vec<(String, Expr)>,
+    ) -> Result<()> {
+        let apply = |name: &str, out: &mut Vec<_>| -> Result<&TypeSpec> {
+            let spec = self
+                .spec
+                .types
+                .get(name)
+                .context("unregistered boundary type")?;
+            for (i, clause) in spec.invariants.iter().enumerate() {
+                let mut claim = self
+                    .type_predicate(clause, value, spec.signed)
+                    .with_context(|| format!("invalid invariant for {name}: {clause}"))?;
+                if let Some(g) = guard {
+                    claim = g.clone().negate().binary(Op::Or, claim);
+                }
+                ensure!(out.len() < 4096, "invariant expansion limit");
+                out.push((format!("invariant {path} #{} ({clause})", i + 1), claim));
+            }
+            Ok(spec)
+        };
+        match value {
+            Value::Unit | Value::Scalar(..) => (),
+            Value::Product(Ty::Tuple(_) | Ty::Array(..), fields) => {
+                for (i, field) in fields.iter().enumerate() {
+                    self.visit(field, &format!("{path}.{i}"), guard, out)?;
+                }
+            }
+            Value::Product(Ty::Adt(name), fields) => {
+                let spec = apply(name, out)?;
+                let shape = spec
+                    .layout
+                    .variants
+                    .first()
+                    .context("missing struct fields")?;
+                ensure!(
+                    spec.layout.kind == "struct" && shape.fields.len() == fields.len(),
+                    "invalid {name} layout"
+                );
+                for (field, (key, _)) in fields.iter().zip(&shape.fields) {
+                    self.visit(field, &format!("{path}.{key}"), guard, out)?;
+                }
+            }
+            Value::Enum(Ty::Adt(name), tag, variants) => {
+                let spec = apply(name, out)?;
+                ensure!(
+                    spec.layout.kind == "enum" && variants.len() == spec.layout.variants.len(),
+                    "invalid {name} variants"
+                );
+                for (fields, shape) in variants.iter().zip(&spec.layout.variants) {
+                    let mut active = tag
+                        .clone()
+                        .binary(Op::Eq, Expr::Int(shape.discriminant.parse()?));
+                    if active == Expr::Bool(false) {
+                        continue;
+                    }
+                    if let Some(g) = guard {
+                        active = g.clone().binary(Op::And, active);
+                    }
+                    ensure!(fields.len() == shape.fields.len(), "invalid {name} payload");
+                    for (field, (key, _)) in fields.iter().zip(&shape.fields) {
+                        self.visit(
+                            field,
+                            &format!("{path}.{}.{key}", shape.name),
+                            Some(&active),
+                            out,
+                        )?;
+                    }
+                }
+            }
+            _ => bail!("invalid invariant subject at {path}"),
+        }
+        Ok(())
+    }
+}
