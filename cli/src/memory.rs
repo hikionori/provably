@@ -146,6 +146,7 @@ fn validate(krate: &Crate, ty: &Ty, depth: usize, budget: &mut usize) -> Result<
             }
         }
         Ty::Ref(..) => bail!("unsupported escaping or nested reference"),
+        Ty::BoolMap(..) => bail!("map and set require a shared reference argument"),
         Ty::Sequence(..) => bail!("sequences require a shared reference argument"),
         Ty::Boxed(..) => bail!("unsupported owned Box or embedded destructor"),
         Ty::Unsupported(reason) => bail!("unsupported type: {reason}"),
@@ -261,7 +262,7 @@ fn allocate(
                 Value::Enum(ty.clone(), tag, variants)
             }
         }
-        Ty::Ref(..) | Ty::Sequence(..) | Ty::Boxed(..) | Ty::Unsupported(_) => {
+        Ty::Ref(..) | Ty::Sequence(..) | Ty::BoolMap(..) | Ty::Boxed(..) | Ty::Unsupported(_) => {
             bail!("unsupported value type {ty:?}")
         }
     })
@@ -385,6 +386,9 @@ impl Memory {
                 let v = if matches!(t.as_ref(), Ty::Sequence(..)) {
                     ensure!(!mutable, "unsupported mutable sequence");
                     models::sequence(krate, t, name, fresh, facts)?
+                } else if matches!(t.as_ref(), Ty::BoolMap(..)) {
+                    ensure!(!mutable, "unsupported mutable map or set");
+                    models::bool_map(krate, t, name, fresh, facts)?
                 } else {
                     fresh_referent(krate, t, name, fresh, facts)?
                 };

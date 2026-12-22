@@ -277,12 +277,13 @@ impl Scope<'_> {
                     && get.turbofish.is_none()
                     && get.args.len() == 1
                 {
-                    models::get(
-                        &value(&get.receiver)?,
-                        number(&get.args[0])?,
-                        &method,
-                        &args,
-                    )?
+                    let receiver = value(&get.receiver)?;
+                    let key = if matches!(receiver, Value::Product(Ty::BoolMap(..), _)) {
+                        expect(value(&get.args[0])?, Sort::Bool)?
+                    } else {
+                        number(&get.args[0])?
+                    };
+                    models::get(&receiver, key, &method, &args)?
                 } else {
                     models::method(self.krate, &value(&m.receiver)?, &method, &args)?
                 }

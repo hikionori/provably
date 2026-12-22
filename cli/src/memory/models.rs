@@ -41,6 +41,54 @@ pub(super) fn sequence(
     Ok(Value::Product(ty.clone(), values))
 }
 
+// Every subset of {false,true} has exactly one pair of membership
+// flags. Values outside the domain are symbolic padding and never observable.
+pub(super) fn bool_map(
+    c: &Crate,
+    ty: &Ty,
+    name: &str,
+    fresh: &mut impl FnMut(&str, Sort) -> Expr,
+    facts: &mut Vec<Expr>,
+) -> Result<Value> {
+    let Ty::BoolMap(item, kind) = ty else {
+        bail!("expected map or set")
+    };
+    let mut cells = vec![
+        boolean(fresh(&format!("{name}.has_false"), Sort::Bool)),
+        boolean(fresh(&format!("{name}.has_true"), Sort::Bool)),
+    ];
+    match (kind.as_str(), item.as_ref()) {
+        ("map", Ty::Int(_) | Ty::Bool) => {
+            for key in [false, true] {
+                cells.push(allocate(c, item, &format!("{name}[{key}]"), fresh, facts)?);
+            }
+        }
+        ("set", Ty::Unit) => (),
+        _ => bail!("unsupported bool collection"),
+    }
+    Ok(Value::Product(ty.clone(), cells))
+}
+
+fn map_value(cells: &[Value], key: Expr) -> Result<Expr> {
+    let [no, yes] = cells else {
+        bail!("invalid bool map cells")
+    };
+    Ok(key.ite(yes.expr()?, no.expr()?))
+}
+
+fn member(ty: &Ty, cells: &[Value], key: &Value) -> Result<Expr> {
+    let (k, t) = key.scalar()?;
+    ensure!(t == Ty::Bool, "expected bool key");
+    let Ty::BoolMap(_, kind) = ty else {
+        bail!("expected bool key collection")
+    };
+    ensure!(
+        matches!((kind.as_str(), cells.len()), ("map", 4) | ("set", 2)),
+        "invalid map layout"
+    );
+    map_value(&cells[..2], k)
+}
+
 pub fn model(
     c: &Crate,
     mem: &mut Memory,
@@ -53,6 +101,24 @@ pub fn model(
         .map(|o| mem.operand(o))
         .collect::<Result<Vec<_>>>()?;
     let receiver = mem.deref(args.first().context("missing receiver")?)?;
+    if matches!(kind, "contains" | "contains_key" | "map_index") {
+        let [Value::Ref(_, false), key @ Value::Ref(_, false)] = args.as_slice() else {
+            bail!("expected shared collection and key references")
+        };
+        let key = mem.deref(key)?;
+        if kind != "map_index" {
+            return method(c, &receiver, kind, &[key]);
+        }
+        let Value::Product(ty @ Ty::BoolMap(item, name), cells) = &receiver else {
+            bail!("expected map receiver")
+        };
+        ensure!(name == "map", "expected map");
+        guards.push(("map key absent".into(), member(ty, cells, &key)?));
+        let value = Value::Scalar(map_value(&cells[2..], key.expr()?)?, *item.clone());
+        let slot = mem.slots.len();
+        mem.slots.push(value);
+        return Ok(Value::Ref(super::Address { slot, path: vec![] }, false));
+    }
     if matches!(kind, "box_ref" | "box_mut") {
         let [Value::Ref(addr, mutable)] = args.as_slice() else {
             bail!("expected borrowed Box")
@@ -136,6 +202,28 @@ pub(crate) fn method(c: &Crate, receiver: &Value, name: &str, args: &[Value]) ->
                 Ok(boolean(len.expr()?.binary(Op::Eq, Expr::Int(0))))
             }
         }
+        (Value::Product(ty @ Ty::BoolMap(_, kind), cells), op, [key])
+            if matches!(
+                (kind.as_str(), op),
+                ("set", "contains") | ("map", "contains_key")
+            ) =>
+        {
+            Ok(boolean(member(ty, cells, key)?))
+        }
+        (Value::Product(Ty::BoolMap(..), cells), "len" | "is_empty", []) => {
+            let [no, yes, ..] = cells.as_slice() else {
+                bail!("invalid map layout")
+            };
+            if name == "is_empty" {
+                return Ok(boolean(no.expr()?.binary(Op::Or, yes.expr()?).negate()));
+            }
+            let indicator =
+                |v: &Value| -> Result<Expr> { Ok(v.expr()?.ite(Expr::Int(1), Expr::Int(0))) };
+            Ok(Value::Scalar(
+                indicator(no)?.binary(Op::Add, indicator(yes)?),
+                Ty::Int("usize".into()),
+            ))
+        }
         (Value::Enum(Ty::Adt(id), tag, payloads), op, args) => {
             let option = id.starts_with("core::option::Option<");
             let result = id.starts_with("core::result::Result<");
@@ -179,6 +267,19 @@ pub(crate) fn method(c: &Crate, receiver: &Value, name: &str, args: &[Value]) ->
 /// A total logical observation. An inactive cell is never read as a value
 /// of the sequence, even though the symbolic input has a padded prefix.
 pub(crate) fn get(receiver: &Value, index: Expr, method: &str, args: &[Value]) -> Result<Value> {
+    if let Value::Product(ty @ Ty::BoolMap(item, kind), cells) = receiver {
+        ensure!(kind == "map", "get() on HashSet is not modeled");
+        let valid = member(ty, cells, &boolean(index.clone()))?;
+        return Ok(match (method, args) {
+            ("is_some", []) => boolean(valid),
+            ("is_none", []) => boolean(valid.negate()),
+            ("unwrap_or", [default]) => Value::Scalar(
+                valid.ite(map_value(&cells[2..], index)?, fallback(default, item)?),
+                *item.clone(),
+            ),
+            _ => bail!("unsupported map observation"),
+        });
+    }
     let Value::Product(Ty::Sequence(item, kind), values) = receiver else {
         bail!("expected slice or vector")
     };

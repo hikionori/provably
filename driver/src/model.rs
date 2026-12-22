@@ -46,7 +46,59 @@ fn sequence<'tcx>(tcx: TyCtxt<'tcx>, t: ty::Ty<'tcx>) -> Option<(ty::Ty<'tcx>, &
     }
 }
 
+// Hash and Eq are the standard bool implementations. Require the exact
+// default hasher and allocator too. An arbitrary BuildHasher may panic or
+// mutate state even when the map itself is borrowed through &.
+fn bool_map<'tcx>(tcx: TyCtxt<'tcx>, t: ty::Ty<'tcx>) -> Option<(ty::Ty<'tcx>, &'static str)> {
+    let ty::Adt(def, args) = *t.kind() else {
+        return None;
+    };
+    let id = def.did();
+    if id.is_local() || args.types().next() != Some(tcx.types.bool) {
+        return None;
+    }
+    let (item, kind, start) = if tcx.is_diagnostic_item(sym::HashMap, id) {
+        let v = args.types().nth(1)?;
+        if !v.is_bool() && !v.is_integral() {
+            return None;
+        }
+        (v, "map", 2)
+    } else if tcx.is_diagnostic_item(sym::HashSet, id) {
+        (tcx.types.unit, "set", 1)
+    } else {
+        return None;
+    };
+    let params = &tcx.generics_of(id).own_params;
+    if params.len() != start + 2 {
+        return None;
+    }
+    for p in &params[start..] {
+        if !matches!(
+            p.kind,
+            ty::GenericParamDefKind::Type {
+                has_default: true,
+                ..
+            }
+        ) || args.type_at(p.index as usize)
+            != tcx.type_of(p.def_id).instantiate(tcx, args).skip_norm_wip()
+        {
+            return None;
+        }
+    }
+    Some((item, kind))
+}
+
 pub fn ty<'tcx>(tcx: TyCtxt<'tcx>, t: ty::Ty<'tcx>) -> Option<Ty> {
+    if let Some((item, kind)) = bool_map(tcx, t) {
+        let inner = if item.is_bool() {
+            Ty::Bool
+        } else if item.is_integral() {
+            Ty::Int(item.to_string())
+        } else {
+            Ty::Unit
+        };
+        return Some(Ty::BoolMap(Box::new(inner), kind.into()));
+    }
     if let Some(item) = boxed(tcx, t) {
         let inner = if item.is_bool() {
             Ty::Bool
@@ -117,6 +169,32 @@ pub fn call<'tcx>(
         ty::Ref(_, t, m) if !m.is_mut() => (t, true),
         _ => (arg(0), false),
     };
+    if shared
+        && let Some((item, kind)) = bool_map(tcx, recv)
+        && let ty::Adt(def, _) = *recv.kind()
+    {
+        let key = args.len() == 2
+            && matches!(*arg(1).kind(),ty::Ref(_,t,m) if !m.is_mut() && t.is_bool());
+        if kind == "map"
+            && name.as_str() == "index"
+            && key
+            && tcx
+                .trait_of_assoc(id)
+                .is_some_and(|tr| tcx.is_lang_item(tr, LangItem::Index))
+            && matches!(*output.kind(),ty::Ref(_,t,m) if !m.is_mut() && t==item)
+        {
+            return Ok(Some("map_index"));
+        }
+        if tcx.inherent_impl_of_assoc(id).is_some() && id.krate == def.did().krate {
+            return Ok(match name.as_str() {
+                "len" if args.len() == 1 && output == tcx.types.usize => Some("len"),
+                "is_empty" if args.len() == 1 && output.is_bool() => Some("is_empty"),
+                "contains_key" if kind == "map" && key && output.is_bool() => Some("contains_key"),
+                "contains" if kind == "set" && key && output.is_bool() => Some("contains"),
+                _ => None,
+            });
+        }
+    }
     if let Some((element, kind)) = sequence(tcx, recv)
         && shared
     {

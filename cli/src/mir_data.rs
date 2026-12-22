@@ -3,7 +3,7 @@
 //! Version changes are required for both structural and semantic changes.
 use serde::{Deserialize, Serialize};
 
-pub const VERSION: u32 = 4;
+pub const VERSION: u32 = 5;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Crate {
@@ -11,6 +11,8 @@ pub struct Crate {
     pub version: u32,
     pub name: String,
     pub pointer_width: u8,
+    pub target: String,
+    pub host_target: bool,
     pub bodies: Vec<Body>,
     pub adts: Vec<Adt>,
 }
@@ -70,6 +72,8 @@ pub enum Ty {
     Sequence(Box<Ty>, String),
     /// Box<scalar, Global>, admitted only behind an input reference.
     Boxed(Box<Ty>),
+    /// Exact finite maps indexed by bool, Unit denotes a set.
+    BoolMap(Box<Ty>, String),
     Adt(String),
     Unsupported(String),
 }

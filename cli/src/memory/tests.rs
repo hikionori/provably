@@ -8,6 +8,8 @@ fn krate() -> Crate {
     Crate {
         source: "test.rs".into(),
         version: VERSION,
+        target: "test".into(),
+        host_target: false,
         name: "test".into(),
         pointer_width: 32,
         bodies: vec![],
