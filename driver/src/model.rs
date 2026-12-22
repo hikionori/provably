@@ -1,0 +1,141 @@
+//! Recognize the *definitions* of supported library calls on this compiler.
+//! A method with the same name on a local type, or an extension trait on a
+//! library type, must remain a normal dependency.
+use crate::mir_data::Ty;
+use rustc_hir::attrs::lang_items::LangItem;
+use rustc_middle::{
+    mir,
+    ty::{self, TyCtxt},
+};
+use rustc_span::sym;
+
+fn sequence<'tcx>(tcx: TyCtxt<'tcx>, t: ty::Ty<'tcx>) -> Option<(ty::Ty<'tcx>, &'static str)> {
+    match *t.kind() {
+        ty::Slice(item) => Some((item, "slice")),
+        ty::Str => Some((tcx.types.u8, "str")),
+        ty::Adt(def, args) if !def.did().is_local() => {
+            if tcx.is_lang_item(def.did(), LangItem::String) {
+                Some((tcx.types.u8, "string"))
+            } else if tcx.is_diagnostic_item(sym::Vec, def.did()) {
+                Some((args.types().next()?, "vec"))
+            } else {
+                None
+            }
+        }
+        _ => None,
+    }
+}
+
+pub fn ty<'tcx>(tcx: TyCtxt<'tcx>, t: ty::Ty<'tcx>) -> Option<Ty> {
+    let (item, kind) = sequence(tcx, t)?;
+    let element = if item.is_integral() {
+        Ty::Int(item.to_string())
+    } else if item.is_bool() {
+        Ty::Bool
+    } else {
+        return None;
+    };
+    Some(Ty::Sequence(Box::new(element), kind.into()))
+}
+
+pub fn call<'tcx>(
+    tcx: TyCtxt<'tcx>,
+    body: &mir::Body<'tcx>,
+    term: &mir::TerminatorKind<'tcx>,
+) -> Result<Option<&'static str>, String> {
+    let mir::TerminatorKind::Call {
+        func,
+        args,
+        destination,
+        target: Some(_),
+        ..
+    } = term
+    else {
+        return Ok(None);
+    };
+    let ty::FnDef(id, _) = *func.ty(&body.local_decls, tcx).kind() else {
+        return Ok(None);
+    };
+    if id.is_local()
+        || args.is_empty()
+        || tcx
+            .opt_associated_item(id)
+            .is_none_or(|item| !item.is_method())
+    {
+        return Ok(None);
+    }
+    let Some(name) = tcx.opt_item_name(id) else {
+        return Ok(None);
+    };
+    let arg = |i: usize| args[i].node.ty(&body.local_decls, tcx);
+    let output = destination.ty(&body.local_decls, tcx).ty;
+    let (recv, shared) = match *arg(0).kind() {
+        ty::Ref(_, t, m) if !m.is_mut() => (t, true),
+        _ => (arg(0), false),
+    };
+    if let Some((element, kind)) = sequence(tcx, recv)
+        && shared
+    {
+        // Index<usize> on primitive slices and Vec has one standard impl.
+        if name.as_str() == "index"
+            && matches!(kind, "slice" | "vec")
+            && tcx
+                .trait_of_assoc(id)
+                .is_some_and(|tr| tcx.is_lang_item(tr, LangItem::Index))
+            && args.len() == 2
+            && arg(1) == tcx.types.usize
+            && matches!(*output.kind(),ty::Ref(_,t,m) if !m.is_mut() && t==element)
+        {
+            return Ok(Some("index_ref"));
+        }
+        if tcx.inherent_impl_of_assoc(id).is_some()
+            && args.len() == 1
+            && match *recv.kind() {
+                ty::Adt(def, _) => id.krate == def.did().krate,
+                ty::Slice(_) | ty::Str => tcx.crate_name(id.krate) == sym::core,
+                _ => false,
+            }
+        {
+            return Ok(match name.as_str() {
+                "len" if output == tcx.types.usize => Some("len"),
+                "is_empty" if output.is_bool() => Some("is_empty"),
+                _ => None,
+            });
+        }
+    }
+    let ty::Adt(def, params) = *recv.kind() else {
+        return Ok(None);
+    };
+    if def.did().is_local()
+        || tcx.inherent_impl_of_assoc(id).is_none()
+        || id.krate != def.did().krate
+    {
+        return Ok(None);
+    }
+    let option = tcx.is_lang_item(def.did(), LangItem::Option);
+    let result = tcx
+        .lang_items()
+        .result_ok_variant()
+        .is_some_and(|v| tcx.parent(v) == def.did());
+    if shared && args.len() == 1 && output.is_bool() {
+        return Ok(match name.as_str() {
+            "is_some" if option => Some("is_some"),
+            "is_none" if option => Some("is_none"),
+            "is_ok" if result => Some("is_ok"),
+            "is_err" if result => Some("is_err"),
+            _ => None,
+        });
+    }
+    if !recv.needs_drop(tcx, ty::TypingEnv::fully_monomorphized())
+        && (option || result)
+        && !shared
+        && name.as_str() == "unwrap_or"
+        && args.len() == 2
+        && arg(1) == output
+        && (output.is_integral() || output.is_bool())
+        && params.types().next() == Some(output)
+    {
+        return Ok(Some("unwrap_or"));
+    }
+    Ok(None)
+}
