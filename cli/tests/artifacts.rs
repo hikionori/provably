@@ -24,7 +24,19 @@ fn exported_proof_is_bound_to_a_target_and_its_dependencies() {
     let src =
         "#[ensures(result==x)] fn id(x:u8)->u8{x}\n#[ensures(result==y)] fn keep(y:u8)->u8{id(y)}";
     fs::write(&file, src).unwrap();
-    let out = run(&file, "--export", &artifact);
+    let out = Command::new(env!("CARGO_BIN_EXE_cargo-provably"))
+        .arg(&file)
+        .args([
+            "--function",
+            "keep",
+            "--timings",
+            "--format",
+            "json",
+            "--export",
+        ])
+        .arg(&artifact)
+        .output()
+        .unwrap();
     assert!(
         out.status.success(),
         "{}",
@@ -32,6 +44,8 @@ fn exported_proof_is_bound_to_a_target_and_its_dependencies() {
     );
     let report: Value = serde_json::from_slice(&out.stdout).unwrap();
     let results = &report["results"];
+    assert_eq!(report["counts"]["artifact_serialization"], 3);
+    assert_eq!(report["counts"]["missing_driver_timing"], 0);
     assert_eq!(results[0]["level"], "L3");
     assert!(results[0].get("evidence_level").is_none());
     assert_eq!(results[1]["level"], "L4");

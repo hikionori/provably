@@ -12,6 +12,7 @@ fn hash(data: &[u8]) -> String {
 }
 
 pub fn metadata(c: &Crate, r: &Report, src: Option<&str>) -> Result<Vec<u8>> {
+    let _timer = crate::timing::start("artifact_serialization");
     let mut capture = Sha256::new();
     serde_json::to_writer(&mut capture, c)?;
     Ok(serde_json::to_vec_pretty(&json!({
@@ -30,6 +31,7 @@ pub fn metadata(c: &Crate, r: &Report, src: Option<&str>) -> Result<Vec<u8>> {
 }
 
 pub fn write(dir: &Path, data: &[u8]) -> Result<()> {
+    let _timer = crate::timing::start("artifact_serialization");
     let mut f = tempfile::NamedTempFile::new_in(dir)?;
     f.write_all(data)?;
     f.persist_noclobber(dir.join("binding.json"))?;

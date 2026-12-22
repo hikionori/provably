@@ -111,6 +111,7 @@ fn marker(s: &str) -> Result<(&str, &str)> {
 
 impl Specification {
     pub fn extract(c: &Crate, b: &Body) -> Result<Self> {
+        let _timer = crate::timing::start("contract_extraction");
         let mut s = Self::base(c, b)?;
         s.bind_logical(c, b)?;
         Ok(s)

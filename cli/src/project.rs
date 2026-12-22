@@ -134,6 +134,11 @@ fn cargo(options: &Options, subcommand: &str) -> Command {
 }
 
 fn run(cmd: &mut Command) -> Result<Vec<u8>> {
+    let _timer = crate::timing::start(if cmd.get_args().nth(2).is_some_and(|s| s == "rustc") {
+        "rustc"
+    } else {
+        "cargo"
+    });
     let out = crate::process::run(cmd, 900_000).context("cannot run pinned Cargo via rustup")?;
     ensure!(
         out.status.success(),

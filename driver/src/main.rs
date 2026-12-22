@@ -7,6 +7,8 @@ extern crate rustc_interface;
 extern crate rustc_middle;
 extern crate rustc_span;
 
+#[path = "../../cli/src/capture_timing.rs"]
+mod capture_timing;
 mod extract;
 mod linkage;
 #[path = "../../cli/src/mir_data.rs"]
@@ -22,17 +24,25 @@ use std::{
     io::Write,
     path::{Path, PathBuf},
     process::{Command, ExitCode},
+    time::Instant,
 };
 
 struct Capture {
     cargo: bool,
     replay: Option<String>,
     result: Option<Result<mir_data::Crate, String>>,
+    stage: Instant,
+    timing: capture_timing::CaptureTiming,
 }
 
 impl Callbacks for Capture {
+    fn config(&mut self, _: &mut rustc_interface::interface::Config) {
+        self.timing.startup = std::mem::replace(&mut self.stage, Instant::now()).elapsed();
+    }
+
     fn after_expansion<'tcx>(&mut self, _: &Compiler, tcx: TyCtxt<'tcx>) -> Compilation {
         use rustc_span::Symbol;
+        self.timing.expansion = std::mem::replace(&mut self.stage, Instant::now()).elapsed();
         // Keep the unit's artifact name stable, while forcing the next
         // verification run (with a fresh output directory) through rustc.
         if let Ok(path) = env::var("PROVABLY_OUTPUT") {
@@ -52,6 +62,7 @@ impl Callbacks for Capture {
     }
 
     fn after_analysis<'tcx>(&mut self, _: &Compiler, tcx: TyCtxt<'tcx>) -> Compilation {
+        self.timing.analysis = std::mem::replace(&mut self.stage, Instant::now()).elapsed();
         self.result.get_or_insert_with(|| {
             if let Some(requested) = &self.replay
                 && !public_host_function(tcx, requested)
@@ -60,6 +71,7 @@ impl Callbacks for Capture {
             }
             extract::krate(tcx, self.cargo)
         });
+        self.timing.extraction = std::mem::replace(&mut self.stage, Instant::now()).elapsed();
         Compilation::Continue
     }
 }
@@ -153,6 +165,7 @@ fn target_output(output: &Path, args: &[String]) -> Result<Option<PathBuf>, Stri
 }
 
 fn run() -> Result<ExitCode, String> {
+    let start = Instant::now();
     let args: Vec<_> = env::args().skip(1).collect();
     let rustc = args
         .first()
@@ -169,13 +182,25 @@ fn run() -> Result<ExitCode, String> {
         cargo: Path::new(&output).is_dir(),
         replay: env::var("PROVABLY_REPLAY_FUNCTION").ok(),
         result: None,
+        stage: start,
+        timing: Default::default(),
     };
     rustc_driver::run_compiler(&args, &mut capture);
+    capture.timing.finish = capture.stage.elapsed();
     let krate = capture.result.ok_or("compiler did not produce MIR")??;
+    let serialization = Instant::now();
     let json = serde_json::to_vec(&krate).map_err(|e| e.to_string())?;
     fs::File::create_new(&path)
         .and_then(|mut f| f.write_all(&json))
         .map_err(|e| format!("could not create fresh MIR output {}: {e}", path.display()))?;
+    capture.timing.serialization = serialization.elapsed();
+    // Never use an environment variable or compiler flag to enable profiling.
+    // The Rust program must see the same cfg and env! inputs in both runs.
+    if capture_timing::marker(Path::new(&output)).is_file()
+        && let Ok(file) = fs::File::create_new(path.with_extension("timing"))
+    {
+        let _ = serde_json::to_writer(file, &capture.timing);
+    }
     Ok(ExitCode::SUCCESS)
 }
 

@@ -93,6 +93,7 @@ pub fn run(
     model: &BTreeMap<String, String>,
     solver: &Solver<'_>,
 ) -> Result<Option<Replay>> {
+    let _timer = crate::timing::start("replay");
     ensure!(
         matches!(b.locals[0], Ty::Bool | Ty::Int(_)),
         "replay requires a scalar free function"
@@ -146,16 +147,20 @@ fn main() {{
             .join(", ")
     );
     fs::write(tmp.path().join("replay.rs"), format!("{src}\n{main}"))?;
+    let process_time = crate::timing::start("rustc");
     let build = process::run(rustc.args(["replay.rs", "-o", "replay"]), solver.timeout_ms)?;
+    drop(process_time);
     ensure!(
         build.status.success(),
         "Rust replay failed to compile: {}",
         String::from_utf8_lossy(&build.stderr)
     );
+    let process_time = crate::timing::start("replay_execution");
     let out = process::run(
         Command::new(tmp.path().join("replay")).current_dir(tmp.path()),
         solver.timeout_ms,
     )?;
+    drop(process_time);
     ensure!(
         out.status.success(),
         "Rust replay did not terminate normally"

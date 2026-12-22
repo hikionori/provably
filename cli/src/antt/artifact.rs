@@ -56,6 +56,7 @@ pub(super) fn save(
     cache: &Path,
     listing: &provenance::Evidence,
 ) -> Result<()> {
+    let _timer = crate::timing::start("artifact_serialization");
     if dir.try_exists()? {
         ensure!(
             fs::symlink_metadata(dir)?.is_dir() && fs::read_dir(dir)?.next().is_none(),

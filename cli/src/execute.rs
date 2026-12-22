@@ -77,6 +77,7 @@ fn local(index: usize) -> Place {
 impl State {
     fn goal(&self, p: &mut Problem, span: &Span, kind: String, claim: Expr) -> Result<()> {
         ensure!(p.goals.len() < 4096, "obligation limit exceeded");
+        let _emission = crate::timing::start("vc_generation");
         p.goals.push(Goal {
             kind,
             claim,
@@ -535,6 +536,7 @@ pub fn generate(
     max_steps: usize,
     flow: Option<&mut Flow>,
 ) -> Result<(Problem, usize)> {
+    let construction = crate::timing::start("ir_construction");
     let (b, s) = registry.get(name).context("missing selected function")?;
 
     let mut p = Problem::default();
@@ -565,6 +567,7 @@ pub fn generate(
         }
         for claim in clause.guards {
             ensure!(p.goals.len() < 4096, "obligation limit exceeded");
+            let _emission = crate::timing::start("vc_generation");
             p.goals.push(Goal {
                 kind: format!("definedness: {kind}"),
                 claim,
@@ -581,6 +584,7 @@ pub fn generate(
             .clauses(format!("proof hint ({hint})"))
         {
             ensure!(p.goals.len() < 4096, "obligation limit exceeded");
+            let _emission = crate::timing::start("vc_generation");
             p.goals.push(Goal {
                 kind,
                 claim: claim.clone(),
@@ -591,6 +595,8 @@ pub fn generate(
         }
     }
     let inputs = p.vars.len();
+    drop(construction);
+    let execution = crate::timing::start("symbolic_execution");
     Function {
         c,
         b,
@@ -600,6 +606,7 @@ pub fn generate(
         hypotheses,
     }
     .execute(&mut p, max_steps, flow)?;
+    drop(execution);
     p.validate()?;
     Ok((p, inputs))
 }

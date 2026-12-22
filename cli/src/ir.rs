@@ -229,6 +229,7 @@ impl Problem {
     }
 
     pub fn validate(&self) -> Result<()> {
+        let _timer = crate::timing::start("validation");
         ensure!(!self.goals.is_empty(), "missing proof obligations");
         for e in self.preconditions.iter().chain(
             self.goals

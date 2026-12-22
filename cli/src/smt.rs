@@ -111,12 +111,14 @@ impl Solver<'_> {
         let mut file = tempfile::tempfile()?;
         file.write_all(s.as_bytes())?;
         file.rewind()?;
+        let process_time = crate::timing::start("z3");
         let out = process::run(
             Command::new(self.executable)
                 .args(["-in", "-smt2"])
                 .stdin(file),
             self.timeout_ms,
         )?;
+        drop(process_time);
         let text = String::from_utf8(out.stdout)?;
         ensure!(
             out.status.success() && out.stderr.is_empty(),

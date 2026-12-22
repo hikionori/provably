@@ -1,6 +1,7 @@
 mod antt;
 mod binding;
 mod cache;
+mod capture_timing;
 mod cargo_replay;
 mod check;
 mod diagnostics;
@@ -18,6 +19,7 @@ mod runtime;
 mod smt;
 mod source;
 mod spec;
+mod timing;
 
 use anyhow::{Context, Result, ensure};
 use clap::Parser;
@@ -79,6 +81,7 @@ struct Args {
     no_replay: bool,
     #[arg(long)]
     no_cache: bool,
+    /// Profile compiler, solver, replay and cache operations (human or JSON).
     #[arg(long)]
     timings: bool,
     /// Include captured MIR, return paths and verification conditions in JSON.
@@ -270,9 +273,11 @@ fn check(args: &Args) -> Result<Run> {
         "--trace requires --format json"
     );
     let started = Instant::now();
+    let runtime = timing::start("runtime_check");
     let verified = runtime::check(runtime::Components::Verify {
         antt: args.policy().kernel(),
     })?;
+    drop(runtime);
     check_verified(args, &verified, started)
 }
 
@@ -525,6 +530,9 @@ fn run() -> Result<ExitCode> {
     }
     argv.insert(0, "cargo provably".into());
     let args = Args::parse_from(argv);
+    if args.timings {
+        timing::enable();
+    }
     Ok(match check(&args) {
         Ok(run) => diagnostics::output(
             &run.reports,

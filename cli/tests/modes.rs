@@ -27,6 +27,63 @@ const GOOD: &str = "#[ensures(result == x)] pub fn keep(x: u8) -> u8 {x}";
 const BAD: &str = "#[ensures(result == x)] pub fn wrong(x: u8) -> u8 {if x == 255 {0} else {x}}";
 
 #[test]
+#[ignore = "requires driver, Z3 and AnTT"]
+fn opt_in_profile_counts_actual_captures_obligations_and_tool_calls() {
+    let plain = run(GOOD, &[], None, 0);
+    for key in ["timings", "timings_us", "counts"] {
+        assert!(plain.get(key).is_none());
+    }
+    for mode in ["strict", "fast", "hybrid"] {
+        let doc = run(GOOD, &["--mode", mode, "--timings"], None, 0);
+        let counts = &doc["counts"];
+        let row = &doc["results"][0];
+        for key in [
+            "status",
+            "obligations",
+            "assumptions",
+            "specification",
+            "dependencies",
+        ] {
+            assert_eq!(row[key], plain["results"][0][key]);
+        }
+        for phase in [
+            "driver",
+            "rustc_startup",
+            "mir_extraction",
+            "contract_extraction",
+            "ir_construction",
+            "symbolic_execution",
+            "normalization",
+            "z3",
+        ] {
+            assert_eq!(counts[phase], 1, "{phase} in {doc}");
+            assert!(doc["timings_us"][phase].is_u64());
+        }
+        assert_eq!(counts["vc_generation"], row["obligations"]);
+        assert_eq!(counts["missing_driver_timing"], 0);
+        assert_eq!(counts["cache_lookup"], 0);
+        for phase in ["antt", "antt_report", "antt_core"] {
+            assert_eq!(counts[phase], usize::from(mode != "fast"), "{doc}");
+        }
+    }
+    let failed = run(BAD, &["--mode", "hybrid", "--timings"], None, 1);
+    assert_eq!(failed["results"][0]["provenance"], "ConcreteCounterexample");
+    assert_eq!(failed["counts"]["replay"], 1);
+    assert_eq!(failed["counts"]["replay_execution"], 1);
+    assert_eq!(failed["counts"]["antt"], 0);
+    assert_eq!(failed["counts"]["antt_core"], 0);
+    let unsupported = run(
+        "#[ensures(result == x)] fn f(x:f32)->f32{x}",
+        &["--timings"],
+        None,
+        2,
+    );
+    assert_eq!(unsupported["results"][0]["status"], "Unsupported");
+    assert_eq!(unsupported["counts"]["z3"], 0);
+    assert_eq!(unsupported["counts"]["antt"], 0);
+}
+
+#[test]
 fn legacy_and_mode_options_cannot_conflict() {
     let out = Command::new(env!("CARGO_BIN_EXE_cargo-provably"))
         .args(["--mode", "strict", "--backend", "z3"])

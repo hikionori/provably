@@ -249,12 +249,19 @@ pub fn output(
                 coverage: &'a [Coverage],
                 #[serde(skip_serializing_if = "Option::is_none")]
                 timings: Option<serde_json::Value>,
+                #[serde(skip_serializing_if = "Option::is_none")]
+                timings_us: Option<crate::timing::Values>,
+                #[serde(skip_serializing_if = "Option::is_none")]
+                counts: Option<crate::timing::Values>,
             }
+            let (timings_us, counts) = timing.map(|_| crate::timing::snapshot()).unzip();
             let doc = Document {
                 schema_version: 1,
                 results: reports,
                 coverage,
                 timings: timing.map(|(f, v)| json!({"frontend_us":f,"verification_us":v})),
+                timings_us,
+                counts,
             };
             if let Err(error) = serde_json::to_writer(std::io::stdout().lock(), &doc) {
                 eprintln!("Failed to write verification report: {error}");
@@ -334,6 +341,12 @@ pub fn output(
             }
             if let Some((f, v)) = timing {
                 eprintln!("frontend {f} µs, verification {v} µs");
+                let (totals, counts) = crate::timing::snapshot();
+                for (key, count) in counts {
+                    if count > 0 {
+                        eprintln!("  {key} × {count} · {} µs inclusive", totals[key]);
+                    }
+                }
             }
         }
     }

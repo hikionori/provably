@@ -109,7 +109,9 @@ pub fn link(
         Some(&body.name),
     )?;
     cmd.arg("--target-dir").arg(&build).arg("--offline");
+    let process_time = crate::timing::start("cargo");
     let output = process::run(&mut cmd, timeout_ms)?;
+    drop(process_time);
     ensure!(
         output.status.success(),
         "could not build Cargo replay library: {}",

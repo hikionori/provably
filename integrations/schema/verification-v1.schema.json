@@ -8,6 +8,8 @@
     "schema_version": {"const": 1},
     "results": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/result"}},
     "coverage": {"type": "array", "items": {"$ref": "#/$defs/coverage"}},
+    "timings_us": {"description": "Inclusive phase totals in microseconds. Phases and workers can overlap.", "type": "object", "additionalProperties": {"$ref": "#/$defs/count"}},
+    "counts": {"description": "Instrumented calls per phase, including failed attempts.", "type": "object", "additionalProperties": {"$ref": "#/$defs/count"}},
     "timings": {
       "type": "object",
       "required": ["frontend_us", "verification_us"],

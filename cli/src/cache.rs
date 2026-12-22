@@ -169,6 +169,7 @@ pub struct Cache {
 
 impl Cache {
     pub fn new(workspace: &Path, z3: &Path, verified: &Verified) -> Result<Self> {
+        let _timer = crate::timing::start("cache_open");
         Self::open(
             Location::new(user_base()?, workspace)?,
             &env::current_exe()?,
@@ -199,6 +200,7 @@ impl Cache {
     }
 
     pub fn hit(&self, p: &Problem) -> Result<bool> {
+        let _timer = crate::timing::start("cache_lookup");
         let (path, key) = self.entry(p)?;
         if !self.location.check(false)? {
             return Ok(false);
@@ -217,6 +219,7 @@ impl Cache {
 
     /// Call only after SAT preconditions and UNSAT for every negated goal.
     pub fn store(&self, p: &Problem) -> Result<()> {
+        let _timer = crate::timing::start("cache_write");
         let (path, key) = self.entry(p)?;
         self.location.check(true)?;
         let _guard = self.location.write_lock()?;

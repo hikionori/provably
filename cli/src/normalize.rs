@@ -6,6 +6,7 @@ use anyhow::Result;
 use std::mem;
 
 pub fn problem(mut p: Problem) -> Result<Problem> {
+    let _timer = crate::timing::start("normalization");
     // generate() already validated the input, including its depth and sorts.
     for e in p.preconditions.iter_mut().chain(
         p.goals

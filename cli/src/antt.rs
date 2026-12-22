@@ -168,6 +168,13 @@ fn report(out: &Output, count: usize, script: &Script) -> Result<Vec<usize>> {
     };
     let doc: Value = serde_json::from_slice(&out.stdout)
         .with_context(|| format!("invalid AnTT report: {}", diagnostic()))?;
+    // The project report exposes total session seconds. Per-declaration
+    // elaboration/admission clocks require a separate, single-file experiment.
+    if let Some(seconds) = doc["seconds"].as_f64()
+        && let Ok(elapsed) = std::time::Duration::try_from_secs_f64(seconds)
+    {
+        crate::timing::record("antt_report", elapsed);
+    }
     ensure!(
         doc["exit_status"] == status
             && doc["caught"] == json!([])
@@ -338,6 +345,7 @@ fn check(
             "name":"provably","mounts":mounts,"native-extensions":["nat"]
         }))?,
     )?;
+    let process_time = crate::timing::start("antt");
     let out = run(
         Command::new(antt.join("target/release/antt"))
             .current_dir(&dir)
@@ -345,6 +353,7 @@ fn check(
             .args(["report", "--declared", "-j", "1", "src"]),
         timeout_ms,
     )?;
+    drop(process_time);
     report(&out, count, script)
 }
 
@@ -366,7 +375,9 @@ fn core(
     for i in 0..count {
         cmd.args(["--show", &format!("provably.goal{i}")]);
     }
+    let process_time = crate::timing::start("antt_core");
     let out = run(cmd.current_dir(cache.canonicalize()?).arg("."), timeout_ms)?;
+    drop(process_time);
     checked_listing(&out, script, count)
 }
 

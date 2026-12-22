@@ -609,6 +609,7 @@ pub(super) struct Encoded {
 }
 
 pub(super) fn encode(problems: &[&Problem], plan: &Plan) -> Result<Encoded> {
+    let _timer = crate::timing::start("antt_encoding");
     ensure!(!problems.is_empty(), "missing AnTT problems");
     ensure!(
         problems.len() == 1 || plan.tactic.is_none(),

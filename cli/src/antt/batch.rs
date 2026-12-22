@@ -9,6 +9,7 @@ use std::path::Path;
 /// A native attempt with *any* refusal provides diagnostics alone. The whole
 /// project and cache go away before a successful subset can be checked.
 fn native(problems: &[&Problem], antt: &Path, timeout_ms: u64) -> Result<Vec<(usize, usize)>> {
+    let _timer = crate::timing::start("batches");
     let plan = Plan::default();
     let encoding::Encoded { source, owners } = encoding::encode(problems, &plan)?;
     let script = Script { source, plan };

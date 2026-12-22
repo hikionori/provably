@@ -185,6 +185,7 @@ impl Prepared {
 }
 
 fn prepare(src: &str) -> Result<Prepared> {
+    let _timer = crate::timing::start("source_preparation");
     // syn discards the UTF-8 BOM before computing span byte offsets.
     let src = src.strip_prefix('\u{feff}').unwrap_or(src);
     ensure!(

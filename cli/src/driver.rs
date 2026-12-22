@@ -45,6 +45,7 @@ pub fn locate() -> Result<PathBuf> {
 }
 
 fn rustc() -> Result<PathBuf> {
+    let _timer = crate::timing::start("toolchain_discovery");
     let output = run(
         Command::new("rustup").args(["which", "--toolchain", TOOLCHAIN, "rustc"]),
         15_000,
@@ -70,6 +71,9 @@ pub fn configure(cmd: &mut Command, output: &Path) -> Result<()> {
         "expected absolute compiler output path"
     );
     let rustc = rustc()?;
+    if crate::timing::enabled() {
+        let _ = fs::File::create_new(crate::capture_timing::marker(output));
+    }
     let sysroot = rustc
         .parent()
         .and_then(Path::parent)
@@ -89,6 +93,8 @@ pub fn configure(cmd: &mut Command, output: &Path) -> Result<()> {
 }
 
 pub fn read(path: &Path) -> Result<Crate> {
+    crate::timing::capture(path);
+    let _timer = crate::timing::start("mir_decode");
     let metadata = fs::metadata(path)
         .with_context(|| format!("compiler did not capture {}", path.display()))?;
     ensure!(
@@ -117,6 +123,7 @@ pub fn file(path: &Path) -> Result<Crate> {
     let source = path.canonicalize()?;
     let mut cmd = Command::new(locate()?);
     configure(&mut cmd, &capture)?;
+    let compiler = crate::timing::start("driver");
     let output = run(
         cmd.args([
             "rustc",
@@ -132,6 +139,7 @@ pub fn file(path: &Path) -> Result<Crate> {
         .current_dir(dir.path()),
         60_000,
     )?;
+    drop(compiler);
     ensure!(
         output.status.success(),
         "rustc failed ({})\n{}{}",
