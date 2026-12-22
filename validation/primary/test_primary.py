@@ -22,6 +22,7 @@ from compare import (
     witness,
 )
 from controls import reproduction_witness, trial_oracle
+from locations import locations
 from run import Run
 
 
@@ -48,6 +49,28 @@ class ReportControls(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.path = Path(tmp.name) / "result.json"
+
+    def test_match_postcondition_and_body_to_generated_function(self):
+        text = "pub fn f(x: i8) -> i8 { x }\npub fn f_edit(x: i8) -> i8 { 0 }"
+        rows = [proof(), dict(disproof(), function="f_edit")]
+        for n, row in enumerate(rows, 1):
+            row.update(exit_invariant_goals=0)
+            row["span"].update(line=n, end_line=n)
+        goal = rows[1]["open_goals"][0]
+        goal.update(kind="bb0 ensures #1 (result == x)", span=rows[1]["span"].copy())
+        self.assertEqual(set(locations(text, "f.rs", rows, "antt")), {"f", "f_edit"})
+        for edit in (
+            lambda r: r[0]["span"].update(line=2, end_line=2),
+            lambda r: r[0].update(exit_invariant_goals=1),
+            lambda r: r[1]["open_goals"][0].update(kind="bb0 ensures #1 (result == 0)"),
+            lambda r: r[1]["open_goals"][0]["span"].update(line=1),
+            lambda r: r[1]["open_goals"][0].update(index=True),
+            lambda r: r[1]["open_goals"].clear(),
+        ):
+            altered = copy.deepcopy(rows)
+            edit(altered)
+            with self.assertRaises(ValueError):
+                locations(text, "f.rs", altered, "antt")
 
     def test_reject_duplicate_json_keys(self):
         self.path.write_text('{"status": "InternalError", "status": "Proven"}')

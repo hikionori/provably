@@ -23,6 +23,8 @@ python3 -IB validation/primary/run.py \
   --output "$work/run" --workers 2
 cat "$work/run/summary.json"
 (cd "$work/run" && sha256sum --quiet -c evidence.sha256)
+python3 -IB validation/primary/locations.py --pairs "$work/run/pairs" \
+  --proofs "$work/run/proofs" --algebra "$work/run/algebra"
 ```
 
 The output directory must be new. Keep it outside Git. The unsigned tables
@@ -33,6 +35,17 @@ another 125 MiB temporarily. A complete successful run returns zero and sets
 check fails.
 
 ## Acceptance criteria
+
+The final read-only [location check](locations.py) reconciles both engines
+with the original Z3 reports. Those reports cover every control and edit,
+including cases where the original AnTT driver returned no useful location.
+The script checks the generated body boundaries, expected clause text,
+spans, basic blocks and ordered open goal indices. It pins all 4,048 result
+locations and 2,697 open postconditions per backend. To regenerate the
+digests, pass the three corresponding original raw directories and add
+`--historical`. The compact baseline omits these raw reports. This checks
+diagnostic attribution separately from the table lookup for each witness.
+It does not infer a complete MIR path from a solver input.
 
 | Original cohort | Distinct functions | Wrong bodies | Rust comparisons | Wrong returns |
 | --- | ---: | ---: | ---: | ---: |
