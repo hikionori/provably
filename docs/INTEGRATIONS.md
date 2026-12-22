@@ -21,6 +21,8 @@ The bridge defaults to **Z3**. Pass `--backend antt` to request AnTT and the cor
 
 The [version 1 JSON Schema](../integrations/schema/verification-v1.schema.json) describes `cargo provably check --format json` output. The report contains one result per checked function, coverage by target and optional timings. Diagnostic locations are one-based Unicode code points. Counterexample values are decimal or Boolean strings, preserving full integer precision even in clients that use floating-point JSON numbers. Read the backend and assumptions alongside every proof.
 
+When a backend leaves obligations open, `open_goals` gives each function-local zero-based index, reason and compiler span. These are unresolved implications. Only a concrete replay can establish `Disproven`. SARIF uses exclusive end positions when rustc supplies a nonempty source range. A proven result carries its semantic scope in `level`. Successful AnTT export and fresh artifact comparison add `evidence_level: "L5"` and the artifact path for that function. Dependencies checked in the same invocation have separate reports and are not bundled into this certificate.
+
 | Code | Status | What to do |
 | --- | --- | --- |
 | PV0000 | Proven | Check level, assumptions, selected target and omitted functions. |

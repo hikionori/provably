@@ -119,6 +119,7 @@ class Run:
         for name, row in rows.items():
             dependencies = row.get("dependencies")
             if row["status"] == "Proven":
+                require("open_goals" not in row, f"open obligation reported on a proof of {name}")
                 require(
                     isinstance(dependencies, list)
                     and all(

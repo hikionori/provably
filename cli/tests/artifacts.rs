@@ -30,11 +30,20 @@ fn exported_proof_is_bound_to_a_target_and_its_dependencies() {
         "{}",
         String::from_utf8_lossy(&out.stdout)
     );
+    let report: Value = serde_json::from_slice(&out.stdout).unwrap();
+    let results = &report["results"];
+    assert_eq!(results[0]["level"], "L3");
+    assert!(results[0].get("evidence_level").is_none());
+    assert_eq!(results[1]["level"], "L4");
+    assert_eq!(results[1]["evidence_level"], "L5");
     let meta: Value =
         serde_json::from_slice(&fs::read(artifact.join("binding.json")).unwrap()).unwrap();
     assert_eq!(meta["function"], "keep");
     assert_eq!(meta["dependencies"][0], "id");
-    assert!(run(&file, "--against", &artifact).status.success());
+    let fresh = run(&file, "--against", &artifact);
+    assert!(fresh.status.success());
+    let verified: Value = serde_json::from_slice(&fresh.stdout).unwrap();
+    assert_eq!(verified["results"][1]["evidence_level"], "L5");
     assert!(!run(&file, "--export", &artifact).status.success());
     // Even an equivalent implementation changes the capture, though the
     // caller's formula still uses exactly the same summary.

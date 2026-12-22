@@ -3,7 +3,7 @@
 use crate::{
     antt, binding,
     cache::Cache,
-    diagnostics::{Report, Status},
+    diagnostics::{OpenGoal, Report, Status},
     execute::{self, Registry},
     ir::Problem,
     mir_data::{Body, Crate, Term},
@@ -226,6 +226,11 @@ impl Settings<'_> {
         r.span = p.goals[failures[0]].span.clone();
         for index in failures {
             let goal = &p.goals[index];
+            r.open_goals.push(OpenGoal {
+                index,
+                kind: goal.kind.clone(),
+                span: goal.span.clone(),
+            });
             reasons.push(goal.kind.clone());
             if r.counterexample.is_some() || answers.get(index) == Some(&Answer::Unknown) {
                 continue;

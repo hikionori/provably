@@ -218,6 +218,7 @@ class Bridge(unittest.TestCase):
             ),
             (dict(original, results=[dict(self.row, backend="antt")]), 0),
             (dict(original, results=[dict(self.row, level="L1")]), 0),
+            (dict(original, results=[dict(self.row, open_goals=[{"index": 0}])]), 0),
             (dict(original, results=[dict(self.row, level="bounded")]), 0),
             (dict(original, results=[dict(self.row, replay={"value": "0u8"})]), 0),
             (dict(original, results=[dict(self.row, counterexample={"x": "0"})]), 0),

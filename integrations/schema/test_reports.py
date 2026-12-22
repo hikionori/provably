@@ -63,6 +63,7 @@ class Reports(unittest.TestCase):
                 backend="antt",
             )
             self.assertEqual(proof["results"][0]["artifact"], str(export))
+            self.assertEqual(proof["results"][0]["evidence_level"], "L5")
             self.assertTrue(export.is_dir())
             pending = self.run_cli(SAMPLES / "invalid.rs", "--no-replay", status=1)
             actual = self.run_cli(SAMPLES / "invalid.rs", status=1)
@@ -87,6 +88,8 @@ class Reports(unittest.TestCase):
             ("code", "PV0002"),
             ("obligations", 0),
             ("level", "L1"),
+            ("evidence_level", "L5"),
+            ("open_goals", [{"index": 0}]),
             ("counterexample", {"x": "1"}),
             ("replay", {"outcome": "panic", "arguments": [], "value": None}),
         ]:

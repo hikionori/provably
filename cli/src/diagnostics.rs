@@ -44,6 +44,14 @@ pub const CODES: [(&str, &str); 7] = [
     ),
 ];
 
+/// An undischarged obligation is not itself a confirmed Rust violation.
+#[derive(Debug, Serialize)]
+pub struct OpenGoal {
+    pub index: usize,
+    pub kind: String,
+    pub span: Span,
+}
+
 #[derive(Debug, Serialize)]
 pub struct Report {
     pub function: String,
@@ -56,11 +64,15 @@ pub struct Report {
     pub specification: Specification,
     pub dependencies: Vec<String>,
     pub obligations: usize,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub open_goals: Vec<OpenGoal>,
     pub counterexample: Option<BTreeMap<String, String>>,
     pub replay: Option<Replay>,
     pub cached: bool,
     pub level: Option<&'static str>,
     pub artifact: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub evidence_level: Option<&'static str>,
 }
 
 impl Report {
@@ -76,11 +88,13 @@ impl Report {
             specification: Specification::default(),
             dependencies: vec![],
             obligations: 0,
+            open_goals: Vec::new(),
             counterexample: None,
             replay: None,
             cached: false,
             level: None,
             artifact: None,
+            evidence_level: None,
         }
     }
     pub fn set(&mut self, status: Status, message: impl Into<String>) {
@@ -99,6 +113,9 @@ impl Report {
                 "L3"
             },
         );
+        self.evidence_level =
+            (status == Status::Proven && self.backend == "antt" && self.artifact.is_some())
+                .then_some("L5");
         self.status = status;
         self.code = CODES[status as usize].0;
         self.message = message.into();
@@ -143,11 +160,22 @@ fn uri(file: &str) -> String {
     result
 }
 
+fn region(span: &Span) -> serde_json::Value {
+    let start = (span.line.max(1), span.column.max(1));
+    let end = (span.end_line, span.end_column);
+    let mut region = json!({"startLine":start.0,"startColumn":start.1});
+    if end > start && end.1 > 0 {
+        region["endLine"] = json!(end.0);
+        region["endColumn"] = json!(end.1);
+    }
+    region
+}
+
 fn sarif(reports: &[Report], coverage: &[Coverage]) -> serde_json::Value {
     let results=reports.iter().filter(|r|r.status!=Status::Proven).map(|r|json!({
         "ruleId":r.code,"level":"error",
         "message":{"text":format!("{}: {}",r.function,r.message)},
-        "locations":[{"physicalLocation":{"artifactLocation":{"uri":uri(&r.span.file)},"region":{"startLine":r.span.line.max(1),"startColumn":r.span.column.max(1)}}}],
+        "locations":[{"physicalLocation":{"artifactLocation":{"uri":uri(&r.span.file)},"region":region(&r.span)}}],
         "properties":r
     })).collect::<Vec<_>>();
     let rules = CODES
