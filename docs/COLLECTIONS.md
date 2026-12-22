@@ -11,6 +11,7 @@ cargo provably check samples/slices.rs --backend z3
 cargo provably check samples/fallible.rs --backend z3
 cargo provably check samples/owners.rs --backend antt
 cargo provably check samples/logical.rs --backend antt
+cargo provably check samples/shrink.rs --backend z3
 ```
 
 ## Fixed arrays
@@ -100,8 +101,35 @@ own length and prefix guards.
 At a modular call the verifier gives the collection a fresh poststate. If the
 caller depends on unchanged length or contents, include corresponding
 postconditions in the callee's contract. A frame over the first 16 elements
-says nothing about later elements. Growing, truncating, changing capacity,
-consuming a vector and inspecting its allocation remain unsupported.
+says nothing about later elements. Growing a vector, changing capacity or
+inspecting its allocation remain unsupported.
+
+### Nonallocating updates
+
+[These examples](../samples/shrink.rs) use the following operations on
+standard collections. The compiler adapter emits an explicit assignment
+through the mutable receiver for each state change. The verifier captures
+the return value before the update and consumes the actual loan. A loop
+containing such a write is currently rejected, like any loop that writes
+through a loan.
+
+| Operation | Poststate and guard |
+|---|---|
+| `Vec::clear` and `String::clear` | Length zero for any valid initial length |
+| `Vec::truncate(n)` | Length becomes the minimum of the former length and `n`. Surviving elements retain their values |
+| `Vec::pop()` | Requires a proof that the previous length is at most 16. Returns `None` on empty input. Otherwise returns the former last element and reduces the length by one |
+| `HashMap::clear` and `HashSet::clear` | No keys remain present |
+| `HashMap::remove(&k)` | Returns the previous optional value and removes only `k` |
+| `HashSet::remove(&k)` | Returns whether `k` was present and removes only `k` |
+
+The guard on `pop` is a limit of the element model. Empty input is safe.
+For example, after `xs.truncate(16)`, the call `xs.pop()` is provable even
+when the original sequence was much longer. Neither clearing nor
+truncating exposes old values past the resulting length. Text truncation
+at arbitrary positions still requires a UTF-8 boundary model and is
+unsupported. The verifier relies on standard library behavior for these
+operations, including the absence of custom element destructors, hashing
+callbacks or allocator side effects on other modeled state.
 
 ## Option, Result and borrowed Box
 
@@ -174,8 +202,9 @@ quantify over both boolean keys. No size assumption is needed.
 
 The model requires the standard library definitions, default random state
 and global allocator, resolved by the compiler. Custom hashers could panic
-or have side effects. They are unsupported, as are mutation, nonboolean
-keys, iteration order and capacity. No assumption about collision freedom
+or have side effects. They are unsupported, as are insertion, nonboolean
+keys, iteration order and capacity. Mutable references support the removal
+and clearing operations above. No assumption about collision freedom
 is used.
 
 ## Trust boundary

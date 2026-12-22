@@ -94,7 +94,7 @@ fn member(ty: &Ty, cells: &[Value], key: &Value) -> Result<Expr> {
     map_value(&cells[..2], k)
 }
 
-pub fn model(
+fn model(
     c: &Crate,
     mem: &mut Memory,
     kind: &str,

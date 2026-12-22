@@ -524,7 +524,7 @@ fn exact_map_domain_and_index_guards() {
 
 #[test]
 #[ignore = "requires the compiler adapter and Z3"]
-fn map_model_rejects_custom_hashers_other_keys_and_mutation() {
+fn map_model_rejects_custom_hashers_other_keys_and_insertions() {
     let r = verify(
         r#"
     #[ensures(result <= 2)]
@@ -533,13 +533,16 @@ fn map_model_rejects_custom_hashers_other_keys_and_mutation() {
     fn other_keys(m:&std::collections::HashSet<u8>)->usize {m.len()}
     #[ensures(result <= 2)]
     fn mutable(m:&mut std::collections::HashMap<bool,u8>)->usize {m.len()}
+    #[ensures(result <= 2)]
+    fn insert(m:&mut std::collections::HashMap<bool,u8>,key:bool)->usize {m.insert(key,1);m.len()}
     #[ensures(result==m.get(0).unwrap_or(1))]
     fn bad_spec(m:&std::collections::HashMap<bool,u8>)->u8{0}
     "#,
         "z3",
         false,
     );
-    for name in ["custom", "other_keys", "mutable", "bad_spec"] {
+    assert_eq!(row(&r, "mutable")["status"], "Proven");
+    for name in ["custom", "other_keys", "insert", "bad_spec"] {
         assert_ne!(row(&r, name)["status"], "Proven", "{name}");
     }
 }
@@ -846,3 +849,6 @@ fn reject_custom_destructors_and_nested_owners() {
 
 #[path = "state/logic.rs"]
 mod logic;
+
+#[path = "state/update.rs"]
+mod update;

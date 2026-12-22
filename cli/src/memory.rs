@@ -12,7 +12,7 @@ use anyhow::{Context, Result, bail, ensure};
 use std::{collections::BTreeSet, sync::Arc};
 
 pub(crate) mod models;
-pub use models::{model, model_typed};
+pub use models::model_typed;
 
 const MAX_ARRAY: usize = 256;
 const MAX_NODES: usize = 1024;
