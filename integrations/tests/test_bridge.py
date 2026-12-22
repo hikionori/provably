@@ -129,12 +129,15 @@ class Bridge(unittest.TestCase):
             ["--mode=strict", "--mode", "fast"],
             ["--backend", "antt", "--backend=z3"],
             ["--root", "other", "--root", "."],
+            ["--timeout", "10", "--timeout", "120"],
             ["--file", "other.rs"],
             ["--lock", "other.json"],
         ]:
             self.call("snapshot", *options, *self.options, expected=2)
             self.assertFalse((self.root / "invoked.json").exists())
             self.assertFalse((self.root / "reviewed.json").exists())
+        self.call("lsp", "--workspace", "--workspace", expected=2)
+        self.call("snapshot", "--lock", "reviewed.json", "--workspace", "--workspace", expected=2)
 
     def test_failures_do_not_block_spec_review_or_permit_approval(self):
         original = self.row.copy()
@@ -880,6 +883,20 @@ class Bridge(unittest.TestCase):
         for ending in ["\n", "\r\n"]:
             self.path.write_bytes(text.replace("\n", ending).encode("utf-8-sig"))
             self.assertTrue(self.lsp(requests)[-1]["result"]["proven"])
+
+    def test_lsp_duplicate_open_cannot_replace_an_unsaved_newer_version(self):
+        first = {"uri": self.path.as_uri(), "version": 1, "text": self.path.read_text()}
+        second = {"uri": first["uri"], "version": 2}
+        messages = self.lsp([
+            ("textDocument/didOpen", {"textDocument": first}),
+            ("textDocument/didChange", {"textDocument": second, "contentChanges": [{"text": "edit"}]}),
+            ("textDocument/didOpen", {"textDocument": first}),
+            ("provably/check", {"textDocument": first}, 2),
+            ("provably/check", {"textDocument": second}, 4),
+        ])
+        self.assertIn("error", next(m for m in messages if m.get("id") == 2))
+        self.assertFalse(next(m for m in messages if m.get("id") == 4)["result"]["proven"])
+        self.assertFalse((self.root / "invoked.json").exists())
 
     def test_lsp_utf16_and_edit_invalidation(self):
         self.row.update(CANDIDATE, counterexample={"x": "15"})

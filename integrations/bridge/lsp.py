@@ -239,6 +239,7 @@ class Lsp:
         uri = item["uri"]
         require(isinstance(uri, str), "invalid document URI")
         if method == "textDocument/didOpen":
+            require(uri not in self.documents, "document already open")
             require(
                 type(item["version"]) is int and isinstance(item["text"], str), "invalid document"
             )
@@ -268,6 +269,7 @@ class Lsp:
         else:
             require(uri in self.documents, "open the document first")
             if "version" in item:
-                require(self.documents[uri].version == item["version"], "stale document version")
+                require(type(item["version"]) is int and self.documents[uri].version == item["version"],
+                        "stale document version")
             return self.check(uri, params.get("text"))
         return None

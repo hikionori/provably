@@ -19,7 +19,7 @@ class Once(argparse.Action):
     def __call__(self, parser, namespace, values, option_string=None):
         if getattr(namespace, self.dest, None) is not None:
             parser.error(f"{option_string} can only be specified once")
-        setattr(namespace, self.dest, values)
+        setattr(namespace, self.dest, self.const if self.nargs == 0 else values)
 
 
 def run() -> int:
@@ -31,7 +31,7 @@ def run() -> int:
         "--mode", choices=BACKENDS, action=Once, help="fast (bridge default), strict or hybrid verification"
     )
     policy.add_argument("--backend", choices=LEGACY_MODES, action=Once, help="legacy alias for fast or strict")
-    common.add_argument("--timeout", type=int, default=120, help="wall time per check in seconds")
+    common.add_argument("--timeout", type=int, action=Once, help="wall time per check in seconds (default 120)")
     commands = parser.add_subparsers(dest="action", required=True)
     for name, help_text in [
         ("lsp", "serve versioned diagnostics for saved Rust documents over stdio"),
@@ -46,12 +46,12 @@ def run() -> int:
                 "--verifier", type=Path, action=Once, help="absolute path to trusted cargo-provably"
             )
             cmd.add_argument(
-                "--workspace", action="store_true", help="check workspace on each save"
+                "--workspace", action=Once, nargs=0, const=True, help="check workspace on each save"
             )
         else:
             selectors = cmd.add_mutually_exclusive_group(required=True)
             selectors.add_argument("--file", action=Once, help="standalone Rust file relative to the root")
-            selectors.add_argument("--workspace", action="store_true")
+            selectors.add_argument("--workspace", action=Once, nargs=0, const=True)
             cmd.add_argument(
                 "--lock",
                 type=Path,
@@ -64,6 +64,8 @@ def run() -> int:
                 "--function", action=Once, help="opt in to Cargo replay of this exact reviewed library function"
             )
     args = parser.parse_args()
+    if args.timeout is None:
+        args.timeout = 120
     root = (args.root or Path.cwd()).resolve(strict=True)
     require(root.is_dir() and args.timeout > 0, "expected project directory and positive timeout")
     binary = "cargo-provably"
@@ -72,7 +74,7 @@ def run() -> int:
         binary = str(args.verifier)
     verifier = Verifier(root, args.mode or args.backend or "z3", args.timeout, binary)
     if args.action == "lsp":
-        return serve(Lsp(verifier, args.workspace), lsp=True)
+        return serve(Lsp(verifier, bool(args.workspace)), lsp=True)
     path = source_path(root, args.file) if args.file is not None else None
     if args.action == "snapshot":
         data = pretty(verifier.check(path, replay=False).specification())
