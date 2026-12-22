@@ -145,7 +145,7 @@ pub enum Rvalue {
     Binary(String, Op, Op),
     Unary(String, Op),
     Cast(Op, Ty),
-    /// Tag is tuple, array, or adt:<variant index>.
+    /// The tag is `tuple`, `array` or `adt:<variant index>`.
     Aggregate(String, Vec<Op>),
     Ref(Place, bool),
     Discriminant(Place),
