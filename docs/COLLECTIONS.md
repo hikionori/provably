@@ -11,6 +11,7 @@ cargo provably check samples/slices.rs --backend z3
 cargo provably check samples/fallible.rs --backend z3
 cargo provably check samples/owners.rs --backend antt
 cargo provably check samples/logical.rs --backend antt
+cargo provably check samples/ordering.rs --backend antt
 cargo provably check samples/shrink.rs --backend z3
 cargo provably check samples/quotas.rs --backend z3
 ```
@@ -41,9 +42,11 @@ is 32,768 nodes. Dynamic selection of an array element that contains an
 enum, partially moved value, loan or library owner remains unsupported.
 
 `forall(0, 4, |i| ...)` and `exists(0, 4, |i| ...)` expand over the half-open
-range from zero through three. The bounds must reduce to integer constants with a
-nonempty range of at most 64 values. Nested quantifiers are unsupported.
-This is a complete check over the stated finite range.
+range from zero through three. The bounds must reduce to integer constants
+with a nonempty range. Use distinct index names in nested quantifiers. The
+product of the range sizes along each nesting path may be at most 64.
+The check covers every index in each stated finite range.
+See [Finite quantifiers](VERIFICATION_MODEL.md#finite-quantifiers).
 
 ## Slices, vectors and text
 
@@ -80,20 +83,58 @@ contracts. They introduce no executable methods or runtime dispatch.
 | Expression | Meaning |
 |---|---|
 | `a.contains(x)` | At least one element equals the scalar `x` |
+| `a.is_sorted()` | Adjacent integer elements are nondecreasing |
+| `a.is_strictly_sorted()` | Each integer element is strictly less than the next |
+| `a.all_equal()` | All integer or boolean elements are equal |
 | `a.sum()` | Mathematical integer sum over all elements, with zero for the empty sequence |
 | `a.ext_eq(b)` | Equal lengths and equal scalar elements at every index |
-| `a.prefix_eq(b, n)` | The first `n` scalar elements agree, with both lengths at least `n` |
 
-The first three observations require the complete collection. For every
-slice or vector involved the verifier emits a separate obligation that its
-length is at most 16. Arrays are represented in full. A prefix comparison
-requires `n` to be nonnegative and within both represented ranges. Either
-underlying sequence may be longer than 16. For example,
-`data.prefix_eq(old(data), i)` checks that a write leaves every earlier
-element unchanged. Equality operations require matching element types and
-can compare different collection forms, such as a slice and an array.
-Only integer elements support summation. Arithmetic in the body must still
-be safe for its chosen Rust result type.
+Each observation above requires complete information about the sequence.
+For each slice or vector the verifier emits a separate obligation that
+its length is at most 16. Arrays are represented in full. Equality can
+compare sequences with matching element types across different collection
+forms, such as a slice and an array. Only integers support summation and
+ordering. Arithmetic in the body must still be safe for the Rust result type.
+
+### Prefixes and contiguous ranges
+
+For longer inputs, specify just the part the function observes. For
+example, `data.prefix_eq(old(data), i)` checks that a write leaves every
+element before index `i` unchanged. A prefix comparison requires its count
+to be nonnegative and within both represented ranges. Either sequence can
+be longer than 16.
+
+The [packet examples](../samples/ordering.rs) compare two bounds following
+a header byte. The payload past index 2 may have any length.
+
+```rust
+#[requires(packet.len() >= 3)]
+#[ensures(result == packet.range_is_sorted(1, 3))]
+pub fn valid_bounds(packet: &[i8]) -> bool {
+    packet[1] <= packet[2]
+}
+```
+
+| Expression | Meaning on indices `lo..hi` |
+|---|---|
+| `a.range_is_sorted(lo, hi)` | Nondecreasing integer elements |
+| `a.range_is_strictly_sorted(lo, hi)` | Strictly increasing integer elements |
+| `a.range_all_equal(lo, hi)` | All integer or boolean elements agree |
+| `a.range_contains(lo, hi, x)` | Some element equals `x` |
+
+The endpoints are mathematical integers. Each use must establish
+`0 <= lo`, `lo <= hi` and `hi <= a.len()`. Slices and vectors also require
+`hi <= 16`, even for an empty range. For example, `a.range_all_equal(14, 16)`
+can be verified on a 1,024-element vector, while `a.range_all_equal(15, 17)`
+would require observing an unrepresented element. The verifier checks the
+entire requested range. The total length retains its full Rust domain.
+
+The lower endpoint is included and the upper endpoint is excluded.
+Only adjacent pairs with both indices in the range contribute to ordering
+or equality. This excludes padding beyond the current length, including
+cells removed by `Vec::truncate`. Empty and singleton sequences satisfy
+all three order and equality predicates. Membership is false on the empty
+sequence. These rules apply to both whole sequences and subranges.
 
 ### Mutable slices and vectors
 

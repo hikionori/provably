@@ -855,3 +855,6 @@ mod update;
 
 #[path = "state/products.rs"]
 mod products;
+
+#[path = "state/order.rs"]
+mod order;

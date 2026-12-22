@@ -8,6 +8,8 @@ use crate::{
 };
 use anyhow::{Context, Result, bail, ensure};
 
+mod order;
+
 type Observation = (Vec<Expr>, Value);
 
 fn number(e: Expr) -> Value {
@@ -150,24 +152,6 @@ impl<'a> Sequence<'a> {
     fn observe(&self, name: &str, args: &'a [Value]) -> Result<Observation> {
         let mut guards = vec![self.complete()];
         let value = match (name, args) {
-            ("contains", [x]) => {
-                let needle = fallback(x, self.item)?;
-                ensure!(
-                    size(&needle, 0)? * self.elements.len() <= MAX_VALUE_NODES,
-                    "symbolic membership size limit"
-                );
-                let terms = self
-                    .elements
-                    .iter()
-                    .enumerate()
-                    .map(|(i, x)| {
-                        Ok(self
-                            .active(i)
-                            .binary(Op::And, x.expr()?.binary(Op::Eq, needle.clone())))
-                    })
-                    .collect::<Result<Vec<_>>>()?;
-                boolean(fold(terms, Op::Or, Expr::Bool(false))?)
-            }
             ("sum", []) => {
                 ensure!(
                     matches!(self.item, Ty::Int(_)),
@@ -272,8 +256,11 @@ pub(crate) fn observe(
     args: &[Value],
 ) -> Result<Observation> {
     match receiver {
+        Value::Product(Ty::Array(..) | Ty::Sequence(..), _) if order::recognizes(name) => {
+            Sequence::read(receiver)?.predicate(name, args)
+        }
         Value::Product(Ty::Array(..) | Ty::Sequence(..), _)
-            if matches!(name, "contains" | "sum" | "ext_eq" | "prefix_eq") =>
+            if matches!(name, "sum" | "ext_eq" | "prefix_eq") =>
         {
             Sequence::read(receiver)?.observe(name, args)
         }
