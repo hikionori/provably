@@ -262,6 +262,39 @@ fn specialize(e: &Expr, id: usize, value: i128) -> Expr {
     }
 }
 
+// Splitting a single conditional comparison avoids multiplying the value
+// by its symbolic branch indicator. Keep the whole conditional in the
+// original encoding for nested choices, so this cannot expand recursively.
+fn split_comparison(claim: &Expr) -> Option<(&Expr, Expr, Expr)> {
+    fn straight_line(e: &Expr) -> bool {
+        match e {
+            Expr::Ite(..) => false,
+            Expr::Not(x) => straight_line(x),
+            Expr::Binary(_, x, y) => straight_line(x) && straight_line(y),
+            _ => true,
+        }
+    }
+    let Expr::Binary(op @ (Op::Eq | Op::Lt | Op::Le), a, b) = claim else {
+        return None;
+    };
+    let (cond, yes, no, other, first) = match (a.as_ref(), b.as_ref()) {
+        (Expr::Ite(c, t, f), other) => (c, t, f, other, true),
+        (other, Expr::Ite(c, t, f)) => (c, t, f, other, false),
+        _ => return None,
+    };
+    if ![cond, yes, no, other].into_iter().all(straight_line) {
+        return None;
+    }
+    let branch = |value: &Expr| {
+        if first {
+            value.clone().binary(*op, other.clone())
+        } else {
+            other.clone().binary(*op, value.clone())
+        }
+    };
+    Some((cond, branch(yes), branch(no)))
+}
+
 fn conclusion(s: &mut String, env: &Encoding<'_>, facts: &[&Expr], claim: &Expr) -> Result<()> {
     let mut upper = vec![None; env.vars.len()];
     for fact in facts {
@@ -280,6 +313,17 @@ fn conclusion(s: &mut String, env: &Encoding<'_>, facts: &[&Expr], claim: &Expr)
             ensure!(s.len() <= MAX_MODULE, "unsupported: AnTT module size limit");
         }
         s.push('\n');
+    } else if let Some((condition, yes, no)) = split_comparison(claim) {
+        let test = env.predicate(condition)?;
+        writeln!(
+            s,
+            "({} → {}) × ({} → {})",
+            test.text(),
+            env.predicate(&yes)?.text(),
+            test.negate()?.text(),
+            env.predicate(&no)?.text()
+        )
+        .unwrap();
     } else {
         writeln!(s, "{}", env.predicate(claim)?.text()).unwrap();
     }

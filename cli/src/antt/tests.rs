@@ -471,6 +471,37 @@ fn finite_cases_recheck_as_one_goal_and_catch_both_endpoint_mutations() {
 }
 
 #[test]
+#[ignore = "requires built AnTT"]
+fn conditional_comparisons_cover_both_arms_in_both_operand_positions() {
+    let mut p = Problem::default();
+    let x = p.fresh("byte", Sort::Int);
+    let facts = vec![Int(0).binary(Le, x.clone()), x.clone().binary(Le, Int(255))];
+    let choice = |a, b| x.clone().binary(Lt, Int(128)).ite(Int(a), Int(b));
+    let lower = |a, b| goal(facts.clone(), choice(a, b).binary(Le, x.clone()));
+    let upper = |a, b| goal(facts.clone(), x.clone().binary(Lt, choice(a, b)));
+    p.preconditions = facts.clone();
+    p.goals = vec![lower(0, 128), upper(128, 256)];
+    let text = encoding::module(&p, &Plan::default()).unwrap();
+    assert!(text.contains("(x0 < 128 → 0 ≤ x0) × (128 ≤ x0 → 128 ≤ x0)"));
+    assert!(text.contains("(x0 < 128 → x0 < 128) × (128 ≤ x0 → x0 < 256)"));
+    let antt = tools();
+    let dest = tempfile::tempdir().unwrap();
+    assert!(
+        prove(&p, &antt, Some(dest.path()), LIMIT)
+            .unwrap()
+            .is_empty()
+    );
+    recheck(&antt, dest.path(), LIMIT).unwrap();
+    p.goals.extend([
+        lower(1, 128),
+        lower(0, 129),
+        upper(127, 256),
+        upper(128, 255),
+    ]);
+    assert_eq!(prove(&p, &antt, None, LIMIT).unwrap(), vec![2, 3, 4, 5]);
+}
+
+#[test]
 fn reflection_changes_only_the_selected_polynomial_proof_body() {
     let mut p = Problem::default();
     let x = p.fresh("x", Sort::Int);

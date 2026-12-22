@@ -77,6 +77,8 @@ F → (0 ≤ i) × (i < 3)
 
 The kernel checks the bounds and every generated case. Every admitted integer index is one of these three values. Provably still trusts the encoder to recognize the premises, enumerate **every** index once, perform capture-free substitution by variable ID and preserve the meaning of each specialized claim. The kernel does not prove this transformation. Tests mutate both endpoint cases and check that a range under a disjunction cannot enable the rule. No program loop is unrolled by this optimization.
 
+For a comparison with a single conditional as one operand, the encoder can also split the conclusion without an index bound. For instance, `x < if c { a } else { b }` becomes `(C → x < a) × (¬C → x < b)`. The two implications share the original premises and one goal ID. Both proofs are rechecked. The encoder is trusted to emit the exact logical complement of the guard and preserve operand order. Tests mutate the lower and upper endpoint of each half of a byte range with the conditional on each side. Nested conditionals use the finite selector rule where applicable or the ordinary symbolic translation.
+
 ### Checked polynomial identities
 
 The normal project has two modules. A retry requires **every** refusal to qualify for the same proof function. Mixed failures, tool errors and timeouts do not trigger a retry. A candidate polynomial may use variables, integer literals, addition, mathematical subtraction and multiplication. Its syntactic degree must exceed one. Cross-adding the two parts of signed integers turns subtraction into addition on the other side of a comparison. Truncated subtraction, division, remainder and conditionals are ineligible.
