@@ -253,3 +253,25 @@ fn symbolic_updates_have_bounded_expansion() -> Result<()> {
     }
     panic!("array expansion was not limited")
 }
+
+#[test]
+fn retirement_consumes_only_the_current_owner() -> Result<()> {
+    let boxed = Ty::Boxed(Box::new(ty()));
+    let (mut m, _) = setup(&krate(), 1, vec![Ty::Unit, boxed.clone(), boxed.clone()])?;
+    let source = p(1, &[]);
+    let dest = p(2, &[]);
+    let old = m.clone();
+    let loan = m.borrow(&source, false)?;
+    let owner = m.operand(&Operand::Move(source.clone()))?;
+    assert!(m.retire(&source).is_err());
+    assert!(m.deref(&loan).is_err());
+    m.write(&dest, owner)?;
+    assert!(m.retire(&p(2, &[Proj::Deref])).is_err());
+    assert!(m.retire(&p(0, &[])).is_err());
+    m.retire(&dest)?;
+    assert!(m.read(&dest).is_err());
+    assert!(m.retire(&dest).is_err());
+    assert_eq!(old.read(&source)?, m.inputs()[0]);
+    assert!(setup(&krate(), 1, vec![Ty::Unit, Ty::Tuple(vec![boxed])]).is_err());
+    Ok(())
+}

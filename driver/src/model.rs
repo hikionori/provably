@@ -119,6 +119,16 @@ pub fn ty<'tcx>(tcx: TyCtxt<'tcx>, t: ty::Ty<'tcx>) -> Option<Ty> {
     Some(Ty::Sequence(Box::new(element), kind.into()))
 }
 
+/// Only standard owners whose drop glue can retire storage without
+/// dispatching to any element or custom allocator destructor.
+pub fn retirable<'tcx>(tcx: TyCtxt<'tcx>, t: ty::Ty<'tcx>) -> bool {
+    match ty(tcx, t) {
+        Some(Ty::Boxed(_)) => true,
+        Some(Ty::Sequence(_, kind)) => matches!(kind.as_str(), "vec" | "string"),
+        _ => false,
+    }
+}
+
 pub fn call<'tcx>(
     tcx: TyCtxt<'tcx>,
     body: &mir::Body<'tcx>,
@@ -137,6 +147,14 @@ pub fn call<'tcx>(
     let ty::FnDef(id, _) = *func.ty(&body.local_decls, tcx).kind() else {
         return Ok(None);
     };
+    if !id.is_local()
+        && tcx.is_diagnostic_item(sym::mem_drop, id)
+        && let [arg] = args.as_ref()
+        && retirable(tcx, arg.node.ty(&body.local_decls, tcx))
+        && destination.ty(&body.local_decls, tcx).ty.is_unit()
+    {
+        return Ok(Some("mem_drop"));
+    }
     if id.is_local()
         || args.is_empty()
         || tcx

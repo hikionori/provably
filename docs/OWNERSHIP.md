@@ -108,9 +108,11 @@ contribute facts and goals in a proof. Tag guards use the compiler's logical
 discriminants, including signed and 128-bit representations.
 
 The verifier delegates lifetime evidence to the compiler's borrow checker.
-There is no independent lifetime reconstruction, heap, deallocation,
-unwinding or destructor model. Borrowed collection and Box operations rely
-on separately listed library semantics. Internal mutations are proved on
+There is no independent lifetime reconstruction or general heap, unwinding
+or destructor model. Dropping a supported standard owner consumes a direct
+local slot. Deallocation relies on the allocator assumptions in the
+[collection models](COLLECTIONS.md). Borrowed collection and Box operations
+also rely on those separately listed library semantics. Internal mutations are proved on
 normal returns. No guarantee about unwinding through other code follows.
 
 ## Expansion criteria

@@ -314,8 +314,14 @@ impl Scope<'_> {
                     ensure!(p.qself.is_none(), "qualified dereference");
                     let id = p.path.get_ident().context("expected reference name")?;
                     let v = self.lookup(&id.unraw().to_string(), view)?;
-                    ensure!(matches!(v, Value::Ref(..)), "expected reference input");
-                    mem.deref(&v)?
+                    match v {
+                        Value::Product(Ty::Boxed(_), items) => items
+                            .into_iter()
+                            .next()
+                            .context("missing owned Box element")?,
+                        Value::Ref(..) => mem.deref(&v)?,
+                        _ => bail!("expected reference or owned Box input"),
+                    }
                 }
                 _ => bail!("unsupported unary contract operator"),
             },

@@ -404,7 +404,10 @@ impl Function<'_> {
                     work.push((*to, st));
                 }
                 Term::Call(name, ..) => bail!("unsupported diverging call {name}"),
-                Term::Drop(..) => bail!("unsupported drop semantics"),
+                Term::Drop(place, to) => {
+                    st.mem.retire(place)?;
+                    work.push((*to, st));
+                }
             }
         }
         ensure!(returns > 0, "missing reachable return obligations");

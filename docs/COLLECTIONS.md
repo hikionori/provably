@@ -9,6 +9,7 @@ cargo provably check samples/maps.rs --backend z3
 cargo provably check samples/vector.rs --backend antt
 cargo provably check samples/slices.rs --backend z3
 cargo provably check samples/fallible.rs --backend z3
+cargo provably check samples/owners.rs --backend antt
 ```
 
 ## Fixed arrays
@@ -80,7 +81,7 @@ payload. Supported total observations include `is_some()`, `is_none()`,
 `is_ok()`, `is_err()` and `unwrap_or(default)` for a scalar successful value
 in a type with no destructor. The default is an ordinary evaluated argument.
 
-An executable `unwrap()` requires a proof of `is_some()` or `is_ok()` on
+A call to `unwrap()` in code or a specification requires a proof of `is_some()` or `is_ok()` on
 every path that reaches it. Both success and error payloads must be primitive
 integers or booleans. [These functions](../samples/fallible.rs) use a
 precondition or an early return to establish the guard. An absent value is
@@ -91,8 +92,31 @@ write `**x` in contracts and `*x.as_ref()` or `*x.as_mut()` in the executable
 body. The corresponding explicit `Deref` and `DerefMut` calls are supported.
 A mutable loan denotes the original contained value and can be reborrowed.
 The syntax `**x` in executable code currently produces raw pointer operations
-outside the supported MIR. Owned boxes, allocation, deallocation, custom
-allocators and nested boxes are unsupported.
+outside the supported MIR.
+
+### Moving and dropping standard owners
+
+A top-level argument or return value may own a `Box<T>`, `Vec<T>` or
+`String` with the standard global allocator. Elements of boxes and vectors
+must be primitive integers or booleans. In a postcondition `*input` denotes
+the entry contents of a by-value box and `*result` denotes the returned box.
+[These examples](../samples/owners.rs) exercise ownership transfer, an
+explicit `drop`, compiler-generated drops and conditional moves.
+
+An ordinary move transfers the symbolic value and invalidates the source.
+A supported drop, including `std::mem::drop`, invalidates an initialized
+owner in a direct local slot. The borrow checker must have already ruled out
+any later observation through a loan. Branches use the compiler's actual
+drop flags. Projected drops, embedded owners, custom destructors, explicit
+allocation, custom allocator types and boxes containing other owners remain
+unsupported. A standard owner can be returned without being destroyed.
+
+Deallocation is trusted to obey Rust's allocator contract. The model assumes
+a valid allocation, no unwinding and no effects on any other live modeled
+value. It tracks neither allocator state nor resource availability and
+excludes guarantees about process abort. A cleanup-only resume edge is
+unreachable under the checked panic guards and these assumptions. A normal
+control-flow edge reaching it would create an impossible-path obligation.
 
 ## Maps and sets with boolean keys
 

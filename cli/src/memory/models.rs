@@ -96,6 +96,13 @@ pub fn model(
     operands: &[Operand],
     guards: &mut Vec<(String, Expr)>,
 ) -> Result<Value> {
+    if kind == "mem_drop" {
+        let [Operand::Move(owner)] = operands else {
+            bail!("drop requires a moved owner")
+        };
+        mem.retire(owner)?;
+        return Ok(Value::Unit);
+    }
     let args = operands
         .iter()
         .map(|o| mem.operand(o))

@@ -99,6 +99,20 @@ fn adt<'a>(krate: &'a Crate, name: &str) -> Result<&'a Adt> {
     Ok(a)
 }
 
+/// All owned library models contain only primitive elements and use the
+/// standard Global allocator. No user destructor or callback is modeled.
+fn retirable(ty: &Ty) -> bool {
+    match ty {
+        Ty::Boxed(item) => matches!(item.as_ref(), Ty::Bool | Ty::Int(_)),
+        Ty::Sequence(item, kind) => match kind.as_str() {
+            "vec" => matches!(item.as_ref(), Ty::Bool | Ty::Int(_)),
+            "string" => item.as_ref() == &Ty::Int("u8".into()),
+            _ => false,
+        },
+        _ => false,
+    }
+}
+
 /// Reject unsupported shapes even in an output type or an empty array. A
 /// resource budget bounds nested products and malformed cyclic input layouts.
 fn validate(krate: &Crate, ty: &Ty, depth: usize, budget: &mut usize) -> Result<()> {
@@ -147,6 +161,7 @@ fn validate(krate: &Crate, ty: &Ty, depth: usize, budget: &mut usize) -> Result<
                 }
             }
         }
+        Ty::Boxed(item) | Ty::Sequence(item, _) if depth == 0 && retirable(ty) => child(item)?,
         Ty::Ref(..) => bail!("unsupported escaping or nested reference"),
         Ty::BoolMap(..) => bail!("map and set require a shared reference argument"),
         Ty::Sequence(..) => bail!("sequences require a supported reference argument"),
@@ -269,6 +284,10 @@ fn allocate(
                 Value::Enum(ty.clone(), tag, variants)
             }
         }
+        Ty::Boxed(item) if retirable(ty) => {
+            Value::Product(ty.clone(), vec![allocate(krate, item, name, fresh, facts)?])
+        }
+        Ty::Sequence(..) if retirable(ty) => models::sequence(krate, ty, name, fresh, facts)?,
         Ty::Ref(..) | Ty::Sequence(..) | Ty::BoolMap(..) | Ty::Boxed(..) | Ty::Unsupported(_) => {
             bail!("unsupported value type {ty:?}")
         }
@@ -628,6 +647,20 @@ impl Memory {
             "poststate type mismatch"
         );
         self.store(addr, new)
+    }
+
+    /// A modeled drop only consumes an initialized top-level owner. Rust's
+    /// borrow checker ensures no loan can observe it after its lifetime.
+    pub fn retire(&mut self, p: &Place) -> Result<()> {
+        ensure!(
+            p.projection.is_empty() && p.local != 0,
+            "unsupported projected or return-place drop"
+        );
+        let ty = self.types.get(p.local).context("invalid drop local")?;
+        ensure!(retirable(ty), "unsupported destructor for {ty:?}");
+        ensure!(self.read(p)?.owned_ty()? == *ty, "invalid drop type");
+        self.slots[p.local] = Value::Uninit;
+        Ok(())
     }
 
     pub fn operand(&mut self, op: &Operand) -> Result<Value> {

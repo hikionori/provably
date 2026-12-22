@@ -431,10 +431,10 @@ fn borrowed_box_mutations_are_visible_to_lenders() {
         "z3",
         false,
     );
-    for name in ["explicit", "set"] {
+    for name in ["explicit", "set", "owned"] {
         assert_eq!(row(&r, name)["status"], "Proven", "{name}");
     }
-    for name in ["direct", "owned", "nested"] {
+    for name in ["direct", "nested"] {
         assert_ne!(row(&r, name)["status"], "Proven", "{name}");
     }
 }
@@ -759,5 +759,86 @@ fn slice_writes_require_valid_loans_and_defined_metadata() {
     assert_eq!(row(&r, "explicit")["status"], "Proven");
     for f in ["handwritten", "repeated"] {
         assert_eq!(row(&r, f)["status"], "Unsupported");
+    }
+}
+
+// Passing by value is exactly the case under test for moves and drop glue.
+#[allow(clippy::boxed_local, clippy::needless_pass_by_value)]
+#[path = "../../samples/owners.rs"]
+mod owners;
+const OWNERS: &str = include_str!("../../samples/owners.rs");
+
+#[test]
+fn compiled_owner_branches_and_utf8_drop() {
+    assert_eq!(owners::sample_count(Vec::new()), 0);
+    assert_eq!(owners::sample_count(vec![i8::MIN; i8::MAX as usize]), 127);
+    assert_eq!(owners::message_bytes(String::from("∅")), 3);
+    for x in 0..=u8::MAX {
+        assert_eq!(owners::moved_twice(Box::new(x)), x);
+        assert_eq!(owners::choose(Box::new(x), Box::new(!x), true), x);
+        assert_eq!(owners::choose(Box::new(x), Box::new(!x), false), !x);
+    }
+}
+
+#[test]
+#[ignore = "requires the compiler adapter, Z3 and AnTT"]
+fn owner_moves_retirement_and_call_dependencies() {
+    for backend in ["z3", "antt"] {
+        let r = verify(OWNERS, backend, true);
+        assert_eq!(r["results"].as_array().unwrap().len(), 6);
+    }
+    let r = verify(
+        &OWNERS
+            .replace("*x.as_ref()", "0")
+            .replace("    samples.len()", "    0")
+            .replace("let bytes = message.len();", "let bytes = 0;")
+            .replace(
+                "if use_left { left } else { right }",
+                "if use_left { right } else { left }",
+            ),
+        "z3",
+        false,
+    );
+    for f in ["take", "sample_count", "message_bytes", "choose"] {
+        check_failure(&r, f, "ensures");
+    }
+    assert_eq!(row(&r, "moved_twice")["status"], "Blocked");
+}
+
+#[test]
+#[ignore = "requires the compiler adapter and Z3"]
+fn reject_custom_destructors_and_nested_owners() {
+    let r = verify(
+        r#"
+    struct Ticket(u8);
+    impl Drop for Ticket {
+        #[ensures(true)]
+        fn drop(&mut self) {assert!(self.0 > 0);}
+    }
+    #[ensures(result==0)]
+    fn user(t:Ticket)->u8{0}
+    #[ensures(result==0)]
+    fn nested(t:Box<Ticket>)->u8{0}
+    #[ensures(result==0)]
+    fn embedded(t:(Vec<u8>,u8))->u8{0}
+    #[ensures(result==0)]
+    fn complex(t:Vec<Box<u8>>)->u8{0}
+    #[ensures(result==0)]
+    fn explicit(t:Ticket)->u8{drop(t);0}
+    #[ensures(result==0)]
+    fn projected(dest:&mut Box<u8>,src:Box<u8>)->u8{*dest=src;0}
+    "#,
+        "z3",
+        false,
+    );
+    for name in [
+        "user",
+        "nested",
+        "embedded",
+        "complex",
+        "explicit",
+        "projected",
+    ] {
+        assert_ne!(row(&r, name)["status"], "Proven", "{name}");
     }
 }

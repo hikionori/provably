@@ -619,16 +619,22 @@ impl<'tcx> Context<'tcx> {
         let term = match &term.kind {
             TerminatorKind::Return => Term::Return,
             TerminatorKind::Unreachable => Term::Unreachable,
-            // After specialization rustc can retain a cleanup-only resume
-            // even for scalar arguments. Every call or assertion preceding
-            // unwinding must be proved safe. Reaching resume is an error.
+            // The normal edge of each panic-capable operation requires
+            // a proof of safety. Cleanup remains unreachable only for
+            // drop-free locals or modeled standard owners. An ordinary
+            // control flow edge reaching resume is a proof failure.
             TerminatorKind::UnwindResume
-                if specialized
-                    && b.is_cleanup
+                if b.is_cleanup
+                    && (specialized
+                        || mir
+                            .local_decls
+                            .iter()
+                            .any(|decl| model::retirable(self.tcx, decl.ty)))
                     && mir.local_decls.iter().all(|decl| {
                         !decl
                             .ty
                             .needs_drop(self.tcx, ty::TypingEnv::fully_monomorphized())
+                            || model::retirable(self.tcx, decl.ty)
                     }) =>
             {
                 Term::Unreachable
