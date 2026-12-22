@@ -50,7 +50,7 @@ Provably is an independent project. No endorsement by Anthropic is implied.
 Use Linux x86-64 with rustup, a C toolchain, curl, tar, Python 3 and pip. Allow several minutes and about 9 GiB of memory for the initial AnTT build. Use trusted sources and tools. Building a Cargo project can execute build scripts and procedural macros. Replaying a standalone counterexample runs compiled code.
 
 ```sh
-git clone --branch feat/antt-verifier https://github.com/hikionori/provably.git
+git clone https://github.com/hikionori/provably.git
 cd provably
 bash scripts/install.sh
 prefix="${CARGO_HOME:-$HOME/.cargo}"

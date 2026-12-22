@@ -9,7 +9,7 @@ Use x86-64 Linux with Rustup and the Cargo proxy on `PATH`, a C toolchain, Bash,
 The first installation needs access to the Rust distribution server, crates.io, PyPI and GitHub's codeload host. No Cargo registry credentials or custom Cargo configuration are required. Building AnTT can take several minutes and roughly 9 GiB of memory. Keep the checkout stable until the installer finishes.
 
 ```bash
-git clone --branch feat/antt-verifier https://github.com/hikionori/provably.git
+git clone https://github.com/hikionori/provably.git
 cd provably
 git rev-parse HEAD
 bash scripts/install.sh
