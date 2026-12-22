@@ -1,5 +1,5 @@
 //! Translate rustc's typed MIR. Never recover semantics from pretty-printed MIR.
-use crate::mir_data::*;
+use crate::{mir_data::*, range};
 use rustc_hir::{
     AttrArgs, Attribute, BlockCheckMode, PatKind,
     attrs::lang_items::LangItem,
@@ -269,9 +269,11 @@ impl<'tcx> Context<'tcx> {
         }
         body.locals = mir.local_decls.iter().map(|d| self.ty(d.ty)).collect();
         body.local_names = info.names(mir);
+        let mut ranges = range::Expansion::new(tcx, mir);
         for block in mir.basic_blocks.iter() {
-            body.blocks.push(self.block(mir, block)?);
+            body.blocks.push(self.block(mir, block, &mut ranges)?);
         }
+        ranges.finish(body);
         Ok(())
     }
 
@@ -297,7 +299,7 @@ impl<'tcx> Context<'tcx> {
                     .lang_items()
                     .result_ok_variant()
                     .is_some_and(|ok| tcx.parent(ok) == did);
-                if !(did.is_local() || is_option || is_result)
+                if !(did.is_local() || is_option || is_result || range::element(tcx, t).is_some())
                     || def.is_unsafe_cell()
                     || !t.is_freeze(tcx, ty::TypingEnv::fully_monomorphized())
                 {
@@ -423,7 +425,12 @@ impl<'tcx> Context<'tcx> {
         })
     }
 
-    fn block(&mut self, mir: &mir::Body<'tcx>, b: &mir::BasicBlockData<'tcx>) -> Result<Block> {
+    fn block(
+        &mut self,
+        mir: &mir::Body<'tcx>,
+        b: &mir::BasicBlockData<'tcx>,
+        ranges: &mut range::Expansion<'_, 'tcx>,
+    ) -> Result<Block> {
         let mut assigns = Vec::new();
         for st in &b.statements {
             match &st.kind {
@@ -492,7 +499,9 @@ impl<'tcx> Context<'tcx> {
                             | LangItem::PanicNounwind
                     )
                 ) && !did.is_local();
-                if panic && target.is_none() {
+                if let Some(modeled) = ranges.lower(&mut assigns, &span, &term.kind)? {
+                    modeled
+                } else if panic && target.is_none() {
                     Term::Call(
                         "::<builtin>::panic".into(),
                         vec![],

@@ -329,3 +329,131 @@ fn loop_bindings_must_be_unique_and_unprojected() {
     assert!(b.local_names.iter().any(|s| s.as_deref() == Some("i")));
     assert!(body(&k, "shadow").local_names.iter().all(Option::is_none));
 }
+
+#[path = "fixtures/range.rs"]
+mod range_fixture;
+
+/// Execute the emitted transition on concrete 8-bit inputs. This deliberately
+/// interprets fields, branch targets and checked increments in the capture,
+/// so a mutation such as returning the updated start changes the result.
+fn step(b: &Body, start: i16, end: i16, max: i16) -> (Option<i16>, i16) {
+    let mut values = vec![[None; 2]; b.locals.len()];
+    values[1] = [Some(start), Some(end)];
+    let slot = |p: &Place| match p.projection.as_slice() {
+        [] => 0,
+        [Proj::Field(i)] => *i,
+        _ => panic!("unexpected projection"),
+    };
+    let mut pc = 0;
+    for _ in 0..b.blocks.len() {
+        let bb = &b.blocks[pc];
+        let eval = |o: &Op, values: &[[Option<i16>; 2]]| match o {
+            Op::Const(n, _) => Some(n.parse::<i16>().unwrap()),
+            Op::Copy(p) | Op::Move(p) => values[p.local][slot(p)],
+        };
+        for a in &bb.assigns {
+            let val = |o: &Op| eval(o, &values).unwrap();
+            let result = match &a.value {
+                Rvalue::Use(o) => eval(o, &values),
+                Rvalue::Binary(op, l, r) if op == "Lt" => Some(i16::from(val(l) < val(r))),
+                Rvalue::Binary(op, l, r) if op == "AddWithOverflow" => {
+                    let sum = val(l) + val(r);
+                    values[a.dest.local][1] = Some(i16::from(sum > max));
+                    Some(sum)
+                }
+                Rvalue::Aggregate(tag, fields) if tag == "adt:0" && fields.is_empty() => None,
+                Rvalue::Aggregate(tag, fields) if tag == "adt:1" && fields.len() == 1 => {
+                    Some(val(&fields[0]))
+                }
+                Rvalue::Aggregate(tag, fields) if tag == "tuple" && fields.len() == 2 => {
+                    let fields = [eval(&fields[0], &values), eval(&fields[1], &values)];
+                    values[a.dest.local] = fields;
+                    continue;
+                }
+                other => panic!("unexpected assignment {other:?}"),
+            };
+            values[a.dest.local][slot(&a.dest)] = result;
+        }
+        pc = match &bb.term {
+            Term::Goto(dest) => *dest,
+            Term::Switch(o, arms, otherwise) => {
+                let v = eval(o, &values).unwrap();
+                arms.iter()
+                    .find(|(n, _)| n.parse::<i16>().unwrap() == v)
+                    .map_or(*otherwise, |a| a.1)
+            }
+            Term::Assert(o, expected, _, next) => {
+                assert_eq!(eval(o, &values), Some(i16::from(*expected)));
+                *next
+            }
+            Term::Return => {
+                assert_eq!(values[1][1], Some(end));
+                return (values[0][0], values[0][1].unwrap());
+            }
+            other => panic!("unexpected terminator {other:?}"),
+        }
+    }
+    panic!("unexpected cycle")
+}
+
+#[test]
+fn integer_next_matches_compiled_rust_for_all_8_bit_ranges() {
+    let k = case(include_str!("fixtures/range.rs"));
+    let signed = body(&k, "next_i8");
+    let unsigned = body(&k, "next_u8");
+    for start in 0..=u8::MAX {
+        for end in 0..=u8::MAX {
+            let (next, cursor) = range_fixture::next_u8(start..end);
+            assert_eq!(
+                step(unsigned, start.into(), end.into(), 255),
+                (next.map(i16::from), cursor.into())
+            );
+            let (start, end) = (start as i8, end as i8);
+            let (next, cursor) = range_fixture::next_i8(start..end);
+            assert_eq!(
+                step(signed, start.into(), end.into(), 127),
+                (next.map(i16::from), cursor.into())
+            );
+        }
+    }
+}
+
+#[test]
+fn for_loops_use_only_std_integer_ranges_and_respect_shadowing() {
+    let k = case(
+        r#"
+        fn count(n:usize)->usize {let mut k=0;for _ in 0..n{k+=1;} k}
+        fn shadow(iter:u8)->u8 {let mut k=0;for _ in 0..iter{k+=1;} k}
+        fn inclusive(n:u8){for _ in 0..=n{}}
+        fn letters(n:char){for _ in 'a'..n{}}
+        fn escaped(r:&mut std::ops::Range<u8>)->Option<u8>{r.next()}
+        struct Range {start:u8,end:u8}
+        impl Iterator for Range {
+            type Item=u8;
+            fn next(&mut self)->Option<u8>{None}
+        }
+        fn fake(r:Range){for _ in r{}}
+    "#,
+    );
+    let b = body(&k, "count");
+    let iter = b
+        .local_names
+        .iter()
+        .position(|n| n.as_deref() == Some("iter"))
+        .unwrap();
+    assert!(matches!(&b.locals[iter],Ty::Adt(name) if name=="core::ops::range::Range<usize>"));
+    assert!(terms(&k, "count").all(|t| !matches!(t, Term::Call(..))));
+    assert!(
+        terms(&k, "count").any(|t| matches!(t,Term::Assert(_,false,s,_) if s.contains("Range")))
+    );
+    assert!(
+        body(&k, "shadow")
+            .local_names
+            .iter()
+            .all(|n| n.as_deref() != Some("iter"))
+    );
+    for unsupported in ["inclusive", "letters", "escaped", "fake"] {
+        let b = k.bodies.iter().find(|b| b.name == unsupported).unwrap();
+        assert!(b.error.is_some(), "unexpected model for {unsupported}");
+    }
+}

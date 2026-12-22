@@ -10,6 +10,7 @@ extern crate rustc_span;
 mod extract;
 #[path = "../../cli/src/mir_data.rs"]
 mod mir_data;
+mod range;
 
 use rustc_driver::{Callbacks, Compilation};
 use rustc_interface::interface::Compiler;

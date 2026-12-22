@@ -102,3 +102,38 @@ The suite checks signatures, calls and shadowing, macro-expanded contracts,
 signed boundaries, overflow and division edges, target-dependent constants,
 and rejection of compiler errors, ambiguous settings and stale output files.
 These test extraction. The CLI's separate tests check the actual verifier.
+
+## Half-open integer ranges
+
+A `for` loop over `start..end` in the pinned compiler normally calls
+`IntoIterator::into_iter` and then repeatedly calls `Iterator::next`. The
+adapter recognizes those methods and the concrete range by compiler language
+items. The range must be the standard two-field `Range<T>`, where `T` is a
+primitive integer. The adapter checks field names, order, type, return type and
+the actual `Option` variants. User iterators, characters and inclusive or
+unbounded ranges are outside this model.
+
+The following facts about the pinned Rust standard library are trusted.
+
+* [IntoIterator for iterators](https://github.com/rust-lang/rust/blob/d453bdd8f092d099bc336f0bda4163f809ad18e0/library/core/src/iter/traits/collect.rs#L317-L325)
+  returns the input unchanged.
+* [Range::next](https://github.com/rust-lang/rust/blob/d453bdd8f092d099bc336f0bda4163f809ad18e0/library/core/src/iter/range.rs#L1180-L1187)
+  calls the [specialized step](https://github.com/rust-lang/rust/blob/d453bdd8f092d099bc336f0bda4163f809ad18e0/library/core/src/iter/range.rs#L1097-L1109).
+  If `start < end`, it returns `Some(start)` and advances the cursor by one.
+  Otherwise it returns `None` with the cursor unchanged.
+  [Primitive stepping](https://github.com/rust-lang/rust/blob/d453bdd8f092d099bc336f0bda4163f809ad18e0/library/core/src/iter/range.rs#L244-L271)
+  is valid when that increment is in range.
+
+The [lowering](../driver/src/range.rs) emits ordinary comparison, branch,
+aggregate and field assignments, plus a checked increment and explicit safety
+assertion. It replaces a receiver borrow by direct field access only for a
+contiguous chain of unnamed references with a single definition and use each,
+ending at the directly owned range. Normal loop invariant and termination
+requirements still apply. With a single unambiguous generated iterator, a
+loop specification can refer to `iter.start` and `iter.end` at the header.
+The loop's item binding is populated after that point.
+
+A regression test interprets the emitted step and compares the result and final
+cursor to compiled Rust for all 65,536 unsigned and 65,536 signed 8-bit pairs.
+This differential check exercises the translation. The tests do not establish
+a theorem about all standard library implementations or widths.
