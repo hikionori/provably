@@ -23,18 +23,20 @@ struct Workspace {
     _tmp: tempfile::TempDir,
     root: PathBuf,
     cache: PathBuf,
-    cli: PathBuf,
+    cli_bin: tempfile::TempDir,
 }
 
 impl Workspace {
     fn new() -> Self {
         let tmp = tempfile::tempdir().unwrap();
         // The cache intentionally keys on the verifier executable bytes.
-        // Keep one binary throughout this fixture, even when a developer
-        // concurrently rebuilds another integration test in the checkout.
-        let cli = tmp.path().join("bin/cargo-provably");
-        fs::create_dir(cli.parent().unwrap()).unwrap();
-        fs::copy(env!("CARGO_BIN_EXE_cargo-provably"), &cli).unwrap();
+        // Pin this executable inode across concurrent rebuilds. A copy opens
+        // a writable descriptor which can race another test's fork and cause
+        // ETXTBSY before it execs. Stage beside the binary so the hard link
+        // also works when the system temp directory is on a different device.
+        let built = Path::new(env!("CARGO_BIN_EXE_cargo-provably"));
+        let cli_bin = tempfile::tempdir_in(built.parent().unwrap()).unwrap();
+        fs::hard_link(built, cli_bin.path().join("cargo-provably")).unwrap();
         let root = tmp.path().join("sample workspace");
         let cache = tmp.path().join("user-cache");
         let write = |file: &str, source: &str| {
@@ -108,14 +110,14 @@ fn optional(x: u16) -> u16 { x }
         );
         Self {
             _tmp: tmp,
-            cli,
+            cli_bin,
             root,
             cache,
         }
     }
 
     fn command(&self) -> Command {
-        let mut cmd = Command::new(&self.cli);
+        let mut cmd = Command::new(self.cli_bin.path().join("cargo-provably"));
         cmd.arg("provably")
             .current_dir(&self.root)
             .env("CARGO_NET_OFFLINE", "true")
@@ -243,10 +245,9 @@ fn active_features_and_explicit_workspace_requests_match_the_compiled_crates() {
 #[ignore = "requires the pinned driver, Z3, AnTT and antt-core"]
 fn cargo_subcommand_defaults_to_antt_and_rechecks_the_selected_module() {
     let ws = Workspace::new();
-    let cli = &ws.cli;
     let inherited = std::env::var_os("PATH").unwrap();
     let path =
-        std::iter::once(cli.parent().unwrap().to_owned()).chain(std::env::split_paths(&inherited));
+        std::iter::once(ws.cli_bin.path().to_owned()).chain(std::env::split_paths(&inherited));
     let mut cmd = Command::new("cargo");
     cmd.current_dir(&ws.root)
         .env("CARGO_NET_OFFLINE", "true")
