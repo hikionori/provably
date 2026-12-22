@@ -7,6 +7,7 @@ import json
 import os
 import re
 import signal
+import struct
 import subprocess
 from dataclasses import dataclass
 from pathlib import Path
@@ -141,7 +142,12 @@ class Run:
                 )
                 and isinstance(spec.get("signed"), bool)
                 and isinstance(spec.get("types"), dict)
-                and (spec["ensures"] or spec["invariants"])
+                and (
+                    spec["ensures"]
+                    or spec["invariants"]
+                    or spec.get("safety") is True
+                    or (isinstance(spec.get("frames"), list) and spec["frames"])
+                )
                 and isinstance(item.get("assumptions"), list),
                 f"missing specification or assumptions for {name}",
             )
@@ -242,6 +248,27 @@ class Verifier:
             code in (0, 1, 2) and run.proven == (code == 0),
             f"unexpected verifier exit {code} for these diagnostic statuses",
         )
+        if run.proven:
+            # The bridge never requests a partial --function selection.
+            coverage = report.get("coverage")
+            if not isinstance(coverage, list) or not coverage:
+                raise Error("missing verification coverage")
+            count = 0
+            for item in coverage:
+                require(
+                    isinstance(item, dict)
+                    and all(
+                        type(item.get(k)) is int
+                        for k in ("annotated", "checked", "proven", "discovered")
+                    )
+                    and 0 < item["annotated"] <= item["checked"] == item["proven"]
+                    and isinstance(item.get("omitted"), list)
+                    and item["discovered"] == item["checked"] + len(item["omitted"])
+                    and (path is None or not item["omitted"]),
+                    "inconsistent verification coverage",
+                )
+                count += item["checked"]
+            require(count == len(results), "coverage and result counts disagree")
         return run
 
 
@@ -258,7 +285,20 @@ def load_lock(path: Path) -> Json:
 
 
 # Never emit arbitrary compiler diagnostics or model strings as Rust code.
-LITERAL = re.compile(r"true|false|-?(?:0|[1-9][0-9]*)(?:[ui](?:8|16|32|64|128|size))?")
+INTEGER = re.compile(r"(-?(?:0|[1-9][0-9]{0,38}))([ui])(8|16|32|64|128|size)")
+
+
+def literal(value: object) -> bool:
+    if value in ("true", "false"):
+        return True
+    if not isinstance(value, str) or not (match := INTEGER.fullmatch(value)):
+        return False
+    digits, kind, width = match.groups()
+    # Standalone replay compiles on this host. Preserve the full decimal model.
+    bits = struct.calcsize("P") * 8 if width == "size" else int(width)
+    if kind == "u":
+        return not digits.startswith("-") and int(digits) < 1 << bits
+    return -(1 << (bits - 1)) <= int(digits) < 1 << (bits - 1)
 
 
 def regression_tests(run: Run) -> str:
@@ -273,15 +313,14 @@ def regression_tests(run: Run) -> str:
         require(isinstance(replay, dict), "invalid replay")
         args = replay.get("arguments")
         require(
-            isinstance(args, list)
-            and all(isinstance(arg, str) and LITERAL.fullmatch(arg) for arg in args),
+            isinstance(args, list) and all(literal(arg) for arg in args),
             "expected concrete integer or boolean arguments",
         )
         call = f"super::{name}({', '.join(args)})"
         outcome, value = replay.get("outcome"), replay.get("value")
         if outcome == "panic":
             stmt = f"let _ = {call};"
-        elif outcome == "value" and isinstance(value, str) and LITERAL.fullmatch(value):
+        elif outcome == "value" and literal(value):
             stmt = f'assert_ne!({call}, {value}, "reproduced the contract violation");'
         else:
             raise Error("unrecognized replay outcome")

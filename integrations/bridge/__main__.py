@@ -27,6 +27,9 @@ def run() -> int:
         cmd = commands.add_parser(name, parents=[common], help=help_text)
         if name == "lsp":
             cmd.add_argument(
+                "--verifier", type=Path, help="absolute path to trusted cargo-provably"
+            )
+            cmd.add_argument(
                 "--workspace", action="store_true", help="check workspace on each save"
             )
         else:
@@ -41,7 +44,11 @@ def run() -> int:
     args = parser.parse_args()
     root = args.root.resolve(strict=True)
     require(root.is_dir() and args.timeout > 0, "expected project directory and positive timeout")
-    verifier = Verifier(root, args.backend, args.timeout)
+    binary = "cargo-provably"
+    if args.mode == "lsp" and args.verifier:
+        require(args.verifier.is_absolute(), "verifier path must be absolute")
+        binary = str(args.verifier)
+    verifier = Verifier(root, args.backend, args.timeout, binary)
     if args.mode == "lsp":
         return serve(Lsp(verifier, args.workspace), lsp=True)
     path = source_path(root, args.file) if args.file else None

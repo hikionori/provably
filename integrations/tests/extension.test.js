@@ -15,7 +15,9 @@ function extension(trusted) {
             isTrusted: trusted,
             workspaceFolders: [folder],
             getWorkspaceFolder: () => folder,
-            getConfiguration: () => ({ get: key => key === "backend" ? "antt" : true }),
+            getConfiguration: () => ({ get: key => ({
+                backend: "antt", workspace: true, executable: "/tools/cargo-provably",
+            })[key] }),
         },
         window: {
             activeTextEditor: {
@@ -64,6 +66,7 @@ test("uses the configured backend, refuses dirty files, and stops its client", a
     assert.equal(state.server.command, "python3");
     assert.deepEqual([...state.server.args], [
         "-I", "/tools/bridge", "lsp", "--root", "/repo", "--backend", "antt", "--workspace",
+        "--verifier", "/tools/cargo-provably",
     ]);
     await state["provably.check"]();
     assert.match(state.messages.pop(), /2 result.*antt/);

@@ -65,7 +65,17 @@ class Bridge(unittest.TestCase):
         self.options = ["--file", self.path.name, "--lock", "reviewed.json"]
 
     def write_report(self, exit_code=0):
-        (self.root / "result.json").write_text(json.dumps(self.report))
+        count = len(self.report["results"])
+        coverage = [
+            {
+                "discovered": count,
+                "annotated": count,
+                "checked": count,
+                "proven": count,
+                "omitted": [],
+            }
+        ]
+        (self.root / "result.json").write_text(json.dumps({"coverage": coverage, **self.report}))
         (self.root / "exitcode").write_text(str(exit_code))
 
     def call(self, mode, *args, data=b"", expected=0):
@@ -160,6 +170,22 @@ class Bridge(unittest.TestCase):
         for report, code in [
             (dict(original, schema_version=2), 0),
             (dict(original, results=[]), 0),
+            (dict(original, coverage=[]), 0),
+            (
+                dict(
+                    original,
+                    coverage=[
+                        {
+                            "discovered": 2,
+                            "annotated": 2,
+                            "checked": 1,
+                            "proven": 1,
+                            "omitted": ["g"],
+                        }
+                    ],
+                ),
+                0,
+            ),
             (dict(original, results=[dict(self.row, backend="antt")]), 0),
             (dict(original, results=[dict(self.row, code="PV0001")]), 0),
             (dict(original, results=[dict(self.row, obligations=0)]), 0),
@@ -191,7 +217,16 @@ class Bridge(unittest.TestCase):
         self.write_report(1)
         with self.assertRaisesRegex(Error, "no confirmed"):
             regression_tests(self.verifier.check(self.path))
-        for arguments in (["255u8);panic!()"], ["x"], [1], None):
+        for arguments in (
+            ["255u8);panic!()"],
+            ["x"],
+            [1],
+            ["-1u8"],
+            [f"{1 << 128}u128"],
+            [f"{1 << 127}i128"],
+            [f"{-(1 << 127) - 1}i128"],
+            None,
+        ):
             self.row["replay"] = {"outcome": "panic", "arguments": arguments}
             self.write_report(1)
             with self.assertRaises(Error):
@@ -301,6 +336,10 @@ class Bridge(unittest.TestCase):
             ]
         )
         self.assertIn("local file URI", str(error))
+        self.assertFalse((self.root / "invoked.json").exists())
+
+    def test_lsp_requires_absolute_explicit_tool(self):
+        self.call("lsp", "--verifier", "./cargo-provably", expected=2)
         self.assertFalse((self.root / "invoked.json").exists())
 
     def test_lsp_frame_errors(self):

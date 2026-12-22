@@ -68,7 +68,28 @@ class Live(unittest.TestCase):
         tests = self.bridge("regress", "--file", "check.rs")
         self.assertIn("regression_next", tests)
         self.assertIn("regression_raise", tests)
-        for version, code in [(BAD, 101), (FIXED, 0)]:
+        self.compile_regressions(tests, BAD, FIXED)
+
+    def test_wide_boundary_replays_round_trip_through_rustc(self):
+        bad = """
+#[provably::requires(x == i128::MIN)]
+#[provably::ensures(result != x)]
+pub fn signed_edge(x: i128) -> i128 { x }
+
+#[provably::requires(y == u128::MAX)]
+#[provably::ensures(result != y)]
+pub fn unsigned_edge(y: u128) -> u128 { y }
+"""
+        self.source.write_text(bad)
+        tests = self.bridge("regress", "--file", "check.rs")
+        self.assertIn(f"{-(1 << 127)}i128", tests)
+        self.assertIn(f"{(1 << 128) - 1}u128", tests)
+        self.compile_regressions(
+            tests, bad, bad.replace("{ x }", "{ 0 }").replace("{ y }", "{ 0 }")
+        )
+
+    def compile_regressions(self, tests, bad, fixed):
+        for version, code in [(bad, 101), (fixed, 0)]:
             # The tests exercise these exact function bodies. Remove inert
             # attributes so rustc does not need the macro crate on its path.
             bodies = "\n".join(line for line in version.splitlines() if not line.startswith("#["))
@@ -176,6 +197,26 @@ impl Storage {
             drift = json.loads(self.bridge("guard", *args, expected=1))
             self.assertEqual(drift["guard"]["status"], "Changed")
             self.assertEqual(drift["verification"]["results"][0]["status"], "Proven")
+
+    def test_safety_frames_and_proof_guidance_are_locked(self):
+        src = (BRIDGE.parents[1] / "samples/proofs.rs").read_text()
+        self.source.write_text(src)
+        self.bridge("snapshot", *self.options)
+        ok = json.loads(self.bridge("guard", *self.options))
+        self.assertTrue(ok["accepted"])
+        entries = json.loads((self.root / "reviewed.json").read_text())["declarations"]
+        specs = {item["function"]: item["specification"] for item in entries}
+        self.assertTrue(specs["doubled"]["safety"])
+        self.assertTrue(specs["successor"]["hints"])
+        self.assertTrue(specs["successor"]["ghosts"])
+        self.assertTrue(specs["successor"]["pure"])
+        self.assertTrue(specs["cancellation"]["lemma"])
+        self.assertTrue(specs["clear_first"]["frames"])
+        self.assertTrue(specs["square"]["assumes"])
+        self.source.write_text(src.replace("#[provably::frame(pair.1)]", ""))
+        drift = json.loads(self.bridge("guard", *self.options, expected=1))
+        self.assertEqual(drift["guard"]["status"], "Changed")
+        self.assertIn("frames", drift["guard"]["diff"])
 
     def test_kernel_backend_stays_distinct(self):
         self.source.write_text("#[provably::ensures(result == x)] pub fn same(x: u8) -> u8 { x }")

@@ -29,7 +29,10 @@ def position(text: str, span: Json) -> Json:
 def diagnostic(row: Json, text: str, span: Json) -> Json:
     status = row["status"]
     severity = {"Proven": 3, "Disproven": 1, "InternalError": 1}.get(status, 2)
-    details = [f"{status} {row['function']} ({row.get('backend') or 'verifier'})", row["message"]]
+    assurance = row.get("backend") or "verifier"
+    if row.get("level"):
+        assurance += ", " + row["level"]
+    details = [f"{status} {row['function']} ({assurance})", row["message"]]
     if row.get("counterexample"):
         label = "Replayed" if row.get("replay") else "Candidate"
         details.append(f"{label} inputs {row['counterexample']}")
@@ -104,7 +107,13 @@ class Lsp:
                             == buffer.text.replace("\r\n", "\n"),
                             "save all open Rust documents before checking the workspace",
                         )
-            result = self.verifier.check(None if self.workspace else path)
+            try:
+                result = self.verifier.check(None if self.workspace else path)
+            except FileNotFoundError as exc:
+                raise Error(
+                    "Cannot start cargo-provably. Check PATH or set an absolute "
+                    "verifier path with --verifier (VS Code setting provably.executable)."
+                ) from exc
             require(
                 path.read_text(encoding="utf-8") == doc.text.replace("\r\n", "\n"),
                 "document changed during verification",
@@ -122,7 +131,7 @@ class Lsp:
                     elsewhere += int(row["status"] != "Proven")
                     continue
                 here += 1
-                if row["status"] != "Proven" or row.get("assumptions"):
+                if row["status"] != "Proven" or row.get("assumptions") or row.get("level") == "L2":
                     diagnostics.append(diagnostic(row, doc.text, span))
             if elsewhere:
                 diagnostics.append(problem(f"{elsewhere} issue(s) elsewhere in the workspace"))
