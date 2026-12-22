@@ -285,7 +285,13 @@ fn conclusion(s: &mut String, env: &Encoding<'_>, facts: &[&Expr], claim: &Expr)
     Ok(())
 }
 
-fn declaration(s: &mut String, vars: &[(String, Sort)], i: usize, g: &Goal) -> Result<()> {
+fn declaration(
+    s: &mut String,
+    vars: &[(String, Sort)],
+    i: usize,
+    g: &Goal,
+    ring: bool,
+) -> Result<()> {
     let mut facts = Vec::new();
     for fact in &g.facts {
         flatten(fact, &mut facts);
@@ -323,24 +329,56 @@ fn declaration(s: &mut String, vars: &[(String, Sort)], i: usize, g: &Goal) -> R
         ensure!(s.len() <= MAX_MODULE, "unsupported: AnTT module size limit");
     }
     conclusion(s, &env, &facts, &g.claim)?;
-    write!(s, "goal{i} {} = first_of (", names.join(" ")).unwrap();
-    if let Some(j) = equality {
-        write!(s, "simp h{j}, ").unwrap();
+    write!(s, "goal{i} {} = ", names.join(" ")).unwrap();
+    if ring {
+        s.push_str("ring ⦃T = ℕ_setting⦄ (reify atoms) tt\n");
+    } else {
+        s.push_str("first_of (");
+        if let Some(j) = equality {
+            write!(s, "simp h{j}, ").unwrap();
+        }
+        s.push_str("omega, grind)\n");
     }
-    s.push_str("omega, grind)\n");
     ensure!(s.len() <= MAX_MODULE, "unsupported: AnTT module size limit");
     Ok(())
 }
 
-pub(super) fn module(problem: &Problem) -> Result<String> {
+/// Restrict reflection to polynomial identities. After pair encoding even a
+/// signed subtraction here contains only addition and multiplication on ℕ.
+pub(super) fn nonlinear_identity(claim: &Expr) -> bool {
+    fn degree(e: &Expr) -> Option<u8> {
+        match e {
+            Expr::Int(_) => Some(0),
+            Expr::Var(_) => Some(1),
+            Expr::Binary(Op::Add | Op::Sub, a, b) => Some(degree(a)?.max(degree(b)?)),
+            Expr::Binary(Op::Mul, a, b) => Some(degree(a)?.saturating_add(degree(b)?)),
+            _ => None,
+        }
+    }
+    let Expr::Binary(Op::Eq, a, b) = claim else {
+        return false;
+    };
+    matches!((degree(a), degree(b)), (Some(l), Some(r)) if l.max(r) > 1)
+}
+
+pub(super) fn module(problem: &Problem, ring: &[usize]) -> Result<String> {
     problem.validate()?;
     ensure!(
         problem.vars.len() <= 1024 && problem.goals.len() <= 4096,
         "unsupported: AnTT problem size limit"
     );
     let mut src="from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌, ◌*◌, ◌/◌, ◌%◌, ◌<◌, ◌≤◌, min\nfrom std.Path use ◌≡◌\n".to_owned();
+    if !ring.is_empty() {
+        src.push_str("from solver.Records use ℕ_setting\nfrom solver.Ring use atoms, ring\n");
+    }
     for (i, g) in problem.goals.iter().enumerate() {
-        declaration(&mut src, &problem.vars, i, g)?;
+        declaration(
+            &mut src,
+            &problem.vars,
+            i,
+            g,
+            ring.binary_search(&i).is_ok(),
+        )?;
     }
     Ok(src)
 }

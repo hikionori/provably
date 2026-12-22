@@ -1,13 +1,12 @@
 //! Export only whole checked modules. In particular, never feed an existing
 //! cache or user-supplied proof script to the elaborator.
-use super::{encoding, provenance};
+use super::{Script, provenance};
 use crate::ir::Problem;
 use anyhow::{Result, ensure};
 use serde_json::json;
 use sha2::{Digest, Sha256};
 use std::{fs, path::Path};
 
-const MODULES: [&str; 2] = ["provably.oantt", "std.Path.oantt"];
 const MAX_FILE: u64 = 64 * 1024 * 1024;
 
 fn read(path: &Path) -> Result<Vec<u8>> {
@@ -20,10 +19,11 @@ fn read(path: &Path) -> Result<Vec<u8>> {
     Ok(fs::read(path)?)
 }
 
-fn manifest(dir: &Path, goals: usize) -> Result<Vec<u8>> {
+fn manifest(dir: &Path, goals: usize, script: &Script) -> Result<Vec<u8>> {
     let proof = dir.join("core");
     ensure!(
-        fs::symlink_metadata(&proof)?.is_dir() && fs::read_dir(&proof)?.count() == MODULES.len(),
+        fs::symlink_metadata(&proof)?.is_dir()
+            && fs::read_dir(&proof)?.count() == script.modules().count(),
         "unexpected proof directory contents"
     );
     let mut sums = serde_json::Map::new();
@@ -33,22 +33,26 @@ fn manifest(dir: &Path, goals: usize) -> Result<Vec<u8>> {
         "proof-dependencies.json".into(),
     ]
     .into_iter()
-    .chain(MODULES.map(|name| format!("core/{name}")))
+    .chain(script.modules().map(|name| format!("core/{name}.oantt")))
     {
         let hash = Sha256::digest(read(&dir.join(&name))?);
         sums.insert(name, format!("{hash:x}").into());
     }
-    Ok(serde_json::to_vec_pretty(&json!({
+    let mut manifest = json!({
         "format":"provably-antt-1",
         "compatible_rattle_revision":"3237c1496bb7566637d2bacf51c67d8c984d4e56",
         "native_extensions":["nat"], "axioms":[], "goals":goals, "sha256":sums,
-    }))?)
+    });
+    if !script.ring.is_empty() {
+        manifest["ring_goals"] = json!(script.ring);
+    }
+    Ok(serde_json::to_vec_pretty(&manifest)?)
 }
 
 pub(super) fn save(
     dir: &Path,
     problem: &Problem,
-    source: &str,
+    script: &Script,
     cache: &Path,
     listing: &str,
 ) -> Result<()> {
@@ -72,38 +76,42 @@ pub(super) fn save(
         "proof problem cannot be serialized exactly"
     );
     fs::write(stage.join("problem.json"), data)?;
-    fs::write(stage.join("Lib.antt"), source)?;
+    fs::write(stage.join("Lib.antt"), &script.source)?;
     fs::write(
         stage.join("proof-dependencies.json"),
         provenance::index(problem, listing)?,
     )?;
     fs::create_dir(stage.join("core"))?;
-    for name in MODULES {
-        fs::copy(cache.join(name), stage.join("core").join(name))?;
+    for module in script.modules() {
+        let name = format!("{module}.oantt");
+        fs::copy(cache.join(&name), stage.join("core").join(name))?;
     }
     fs::write(
         stage.join("manifest.json"),
-        manifest(stage, problem.goals.len())?,
+        manifest(stage, problem.goals.len(), script)?,
     )?;
     fs::rename(stage, dir)?;
     Ok(())
 }
 
-pub(super) fn load(dir: &Path) -> Result<(Problem, String, Vec<u8>)> {
+pub(super) fn load(dir: &Path) -> Result<Problem> {
     let data = read(&dir.join("problem.json"))?;
     let problem: Problem = serde_json::from_slice(&data)?;
     ensure!(
         serde_json::to_vec_pretty(&problem)? == data,
         "stored verification problem does not match the expected format"
     );
+    Ok(problem)
+}
+
+pub(super) fn verify(dir: &Path, problem: &Problem, script: &Script) -> Result<Vec<u8>> {
     ensure!(
-        read(&dir.join("manifest.json"))? == manifest(dir, problem.goals.len())?,
+        read(&dir.join("manifest.json"))? == manifest(dir, problem.goals.len(), script)?,
         "proof manifest or checksums do not match"
     );
-    let source = encoding::module(&problem)?;
     ensure!(
-        read(&dir.join("Lib.antt"))? == source.as_bytes(),
+        read(&dir.join("Lib.antt"))? == script.source.as_bytes(),
         "saved AnTT source does not match the verification conditions"
     );
-    Ok((problem, source, read(&dir.join("proof-dependencies.json"))?))
+    read(&dir.join("proof-dependencies.json"))
 }

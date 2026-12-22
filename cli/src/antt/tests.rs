@@ -49,7 +49,7 @@ fn typed_closed_goals_and_generated_binders_only() {
     let literal = Expr::Binary(Eq, Box::new(Int(1)), Box::new(Int(1)));
     p.goals
         .push(goal(vec![x.binary(Eq, Int(i128::MIN))], literal));
-    let text = encoding::module(&p).unwrap();
+    let text = encoding::module(&p, &[]).unwrap();
     assert!(text.contains("◌≡◌ {A = ℕ} 1 1"));
     assert!(text.contains(&i128::MIN.unsigned_abs().to_string()));
     assert!(!text.contains("bogus") && !text.contains("goal999"));
@@ -63,14 +63,14 @@ fn malformed_and_unsupported_conditions_fail_before_spawn() {
         task(vec![goal(vec![Var(1)], Bool(true))]),
         task(vec![goal(vec![], Bool(true).binary(Le, Bool(false)))]),
     ] {
-        assert!(encoding::module(&p).is_err());
+        assert!(encoding::module(&p, &[]).is_err());
     }
     let mut p = Problem::default();
     let x = p.fresh("x", Sort::Int);
     let product = (0..21).fold(x.clone(), |v, _| v.binary(Mul, x.clone()));
     p.goals.push(goal(vec![], product.binary(Eq, x)));
     assert!(
-        encoding::module(&p)
+        encoding::module(&p, &[])
             .unwrap_err()
             .to_string()
             .contains("unsupported")
@@ -79,28 +79,46 @@ fn malformed_and_unsupported_conditions_fail_before_spawn() {
 
 #[test]
 fn reject_missing_goals_stale_cache_and_admissions_even_on_exit_zero() {
+    let module = |name: &str| {
+        json!({
+            "name":name,"kernel_checked":true,"elaborated_this_run":true,
+            "reused_declarations":0,"checked_file":{"found":"not-found","wrote":"a-checked-file"},
+            "counts":{"admitted_by_signature":0,"axioms":0,"errors_outside":0,
+                      "undetermined":0,"with_holes":0,"admitted":1,"rejected":0}
+        })
+    };
     let valid = json!({
         "exit_status":0,"caught":[],"cache_write_failure":null,"verdict":"accepted",
         "trust":{"native_extensions":["nat"],"assumed":[],"native_warnings":[],
             "on_trust_by_module":[],"cached_with_natives":[]},
         "declared":{"provably":["goal0"]},
-        "modules":[{"name":"std.Path","kernel_checked":true},
-            {"name":"provably","kernel_checked":true,"counts":{"admitted_by_signature":0,"axioms":0,
-                "errors_outside":0,"undetermined":0,"with_holes":0,"admitted":1,"rejected":0}}]
+        "modules":[module("std.Path"),module("provably")]
     });
     let response = |v: &Value| Output {
         status: Default::default(),
         stdout: serde_json::to_vec(v).unwrap(),
         stderr: vec![],
     };
-    assert!(report(&response(&valid), 1).unwrap().is_empty());
-    assert!(report(&response(&valid), 2).is_err());
+    assert!(
+        report(&response(&valid), 1, &Script::default())
+            .unwrap()
+            .is_empty()
+    );
+    assert!(report(&response(&valid), 2, &Script::default()).is_err());
     for (location, value) in [
         ("/trust/assumed", json!(["admit"])),
         ("/declared/provably", json!([])),
         ("/trust/cached_with_natives", json!(["std.Path"])),
         ("/modules/1/counts/admitted_by_signature", json!(1)),
         ("/modules/0/kernel_checked", json!(false)),
+        ("/modules/0/counts/axioms", json!(1)),
+        ("/modules/0/reused_declarations", json!(1)),
+        ("/modules/1/elaborated_this_run", json!(false)),
+        ("/modules/1/checked_file/found", json!("found")),
+        (
+            "/modules/0/checked_file/wrote",
+            json!("a-checked-file-in-part"),
+        ),
         ("/modules/1/kernel_checked", json!(false)),
         ("/modules/1/counts/admitted", json!(0)),
         ("/trust/native_extensions", json!(["nat", "char"])),
@@ -109,7 +127,10 @@ fn reject_missing_goals_stale_cache_and_admissions_even_on_exit_zero() {
     ] {
         let mut v = valid.clone();
         *v.pointer_mut(location).unwrap() = value;
-        assert!(report(&response(&v), 1).is_err(), "{location}");
+        assert!(
+            report(&response(&v), 1, &Script::default()).is_err(),
+            "{location}"
+        );
     }
 }
 
@@ -382,7 +403,7 @@ fn selector_cases_require_explicit_conjunctive_ranges() {
     let hi = i.clone().binary(Lt, Int(4));
     p.goals
         .push(goal(vec![lo.clone().binary(And, hi.clone())], lookup(0, 3)));
-    let text = encoding::module(&p).unwrap();
+    let text = encoding::module(&p, &[]).unwrap();
     assert_eq!(text.matches("× (◌≡◌ {A = ℕ} x0 ").count(), 4);
     assert!(text.contains("(0 ≤ x0) × (x0 < 4)"));
     for facts in [
@@ -396,7 +417,7 @@ fn selector_cases_require_explicit_conjunctive_ranges() {
         vec![lo, i.binary(Lt, Int(17))],
     ] {
         p.goals[0].facts = facts;
-        assert!(!encoding::module(&p).unwrap().contains('×'));
+        assert!(!encoding::module(&p, &[]).unwrap().contains('×'));
     }
 }
 
@@ -420,4 +441,44 @@ fn finite_cases_recheck_as_one_goal_and_catch_both_endpoint_mutations() {
     p.goals.push(goal(bounds.clone(), lookup(0, 3)));
     p.goals.push(goal(bounds, lookup(0, 1)));
     assert_eq!(prove(&p, &antt, None, LIMIT).unwrap(), vec![1, 3]);
+}
+
+#[test]
+fn reflection_changes_only_the_selected_polynomial_proof_body() {
+    let mut p = Problem::default();
+    let x = p.fresh("x", Sort::Int);
+    let y = p.fresh("y", Sort::Int);
+    let lhs = x
+        .clone()
+        .binary(Sub, y.clone())
+        .binary(Mul, x.clone().binary(Add, y.clone()));
+    let rhs = x
+        .clone()
+        .binary(Mul, x.clone())
+        .binary(Sub, y.clone().binary(Mul, y.clone()));
+    let identity = lhs.clone().binary(Eq, rhs.clone());
+    assert!(encoding::nonlinear_identity(&identity));
+    for invalid in [
+        x.clone().binary(Eq, y.clone()),
+        lhs.clone().binary(Lt, rhs.clone()),
+        lhs.clone().binary(Eq, x.clone().binary(NatSub, y.clone())),
+        lhs.clone().binary(Eq, x.clone().binary(Div, y.clone())),
+        lhs.clone().binary(Eq, x.clone().binary(Rem, y.clone())),
+        lhs.clone()
+            .binary(Eq, x.clone().binary(Lt, y.clone()).ite(x, y)),
+    ] {
+        assert!(!encoding::nonlinear_identity(&invalid), "{invalid:?}");
+    }
+    p.goals.push(goal(vec![], Bool(true)));
+    p.goals.push(goal(vec![], identity));
+    let fast = encoding::module(&p, &[]).unwrap();
+    let reflected = encoding::module(&p, &[1]).unwrap();
+    for line in fast
+        .lines()
+        .filter(|line| line.starts_with("goal0 ") || line.starts_with("goal1 : "))
+    {
+        assert!(reflected.contains(line), "{line}");
+    }
+    assert_eq!(reflected.matches("= ring ").count(), 1);
+    assert!(reflected.contains("goal1 x0 n0 x1 n1 = ring ⦃T = ℕ_setting⦄ (reify atoms) tt"));
 }

@@ -10,10 +10,30 @@ use crate::{ir::Problem, process::run};
 use anyhow::{Context, Result, bail, ensure};
 use serde_json::{Value, json};
 use std::{
-    fs,
+    fs, iter,
     path::Path,
     process::{Command, Output},
 };
+
+#[derive(Default)]
+struct Script {
+    source: String,
+    // Sorted original goal indices. Only populated after a tactic refusal.
+    ring: Vec<usize>,
+}
+
+impl Script {
+    // Exact import closures of our two generated preludes at the pinned
+    // revision. Never take module names or paths from a stored certificate.
+    fn modules(&self) -> impl Iterator<Item = &'static str> {
+        let dependencies = if self.ring.is_empty() {
+            "std.Path"
+        } else {
+            include_str!("antt/ring-modules.txt")
+        };
+        iter::once("provably").chain(dependencies.lines())
+    }
+}
 
 fn declarations(n: usize) -> Vec<String> {
     (0..n).map(|i| format!("goal{i}")).collect()
@@ -21,7 +41,7 @@ fn declarations(n: usize) -> Vec<String> {
 
 /// Parse the pinned project's JSON response rather than trusting fragments of
 /// human diagnostics. A change to this protocol should fail closed.
-fn report(out: &Output, count: usize) -> Result<Vec<usize>> {
+fn report(out: &Output, count: usize, script: &Script) -> Result<Vec<usize>> {
     let diagnostic = || {
         String::from_utf8_lossy(&out.stderr)
             .chars()
@@ -68,35 +88,46 @@ fn report(out: &Output, count: usize) -> Result<Vec<usize>> {
         .as_array()
         .context("missing AnTT module list")?;
     ensure!(
-        modules.len() == 2
-            && modules
-                .iter()
-                .any(|m| m["name"] == "std.Path" && m["kernel_checked"] == true),
-        "missing or unchecked AnTT library dependencies"
+        modules.len() == script.modules().count(),
+        "unexpected AnTT module count"
     );
+    for name in script.modules() {
+        let m = modules
+            .iter()
+            .find(|m| m["name"] == name)
+            .with_context(|| format!("missing AnTT module {name}"))?;
+        ensure!(
+            m["elaborated_this_run"] == true
+                && m["reused_declarations"] == 0
+                && m["checked_file"]["found"] == "not-found"
+                && [
+                    "admitted_by_signature",
+                    "axioms",
+                    "errors_outside",
+                    "undetermined",
+                    "with_holes"
+                ]
+                .iter()
+                .all(|key| m["counts"][key] == 0),
+            "incomplete or reused declarations in AnTT module {name}"
+        );
+        if name != "provably" || status == 0 {
+            ensure!(
+                m["kernel_checked"] == true
+                    && m["counts"]["rejected"] == 0
+                    && m["checked_file"]["wrote"] == "a-checked-file",
+                "unchecked or missing AnTT module {name}"
+            );
+        }
+    }
     let module = modules
         .iter()
         .find(|m| m["name"] == "provably")
         .context("missing AnTT proof module")?;
     let counts = &module["counts"];
-    ensure!(
-        [
-            "admitted_by_signature",
-            "axioms",
-            "errors_outside",
-            "undetermined",
-            "with_holes"
-        ]
-        .iter()
-        .all(|key| counts[key] == 0),
-        "incomplete AnTT declarations"
-    );
     if status == 0 {
         ensure!(
-            doc["verdict"] == "accepted"
-                && module["kernel_checked"] == true
-                && counts["admitted"] == count
-                && counts["rejected"] == 0,
+            doc["verdict"] == "accepted" && counts["admitted"] == count,
             "AnTT did not check all obligations"
         );
         return Ok(vec![]);
@@ -122,9 +153,17 @@ fn report(out: &Output, count: usize) -> Result<Vec<usize>> {
         ensure!(
             item["status"] == "rejected"
                 && !errors.is_empty()
-                && errors
-                    .iter()
-                    .all(|e| matches!(e["kind"].as_str(), Some("NoProofFound" | "TacticRefused"))),
+                && errors.iter().all(|e| {
+                    // A failed reflected identity does not typecheck at the
+                    // generated 'tt'. Other type errors remain tool errors.
+                    matches!(e["kind"].as_str(), Some("NoProofFound" | "TacticRefused"))
+                        || (script.ring.binary_search(&i).is_ok()
+                            && e["kind"] == "TypeMismatch"
+                            && e["message"].as_str().is_some_and(|s| {
+                                s.contains("expected type `Alike ℕ_setting ")
+                                    && s.contains("SidesDiffer")
+                            }))
+                }),
             "AnTT failed at goal{i}: {}",
             item["errors"][0]["message"]
         );
@@ -144,22 +183,27 @@ fn report(out: &Output, count: usize) -> Result<Vec<usize>> {
 fn check(
     antt: &Path,
     dir: &Path,
-    source: &str,
+    script: &Script,
     count: usize,
     timeout_ms: u64,
 ) -> Result<Vec<usize>> {
     let dir = dir.canonicalize()?;
     fs::create_dir(dir.join("src"))?;
     fs::create_dir(dir.join("core"))?;
-    fs::write(dir.join("src/Lib.antt"), source)?;
+    fs::write(dir.join("src/Lib.antt"), &script.source)?;
     let lib = antt.join("lib");
     let lib = lib
         .to_str()
         .context("unsupported non-UTF8 AnTT library path")?;
+    let mut mounts = json!({"std":lib});
+    if !script.ring.is_empty() {
+        mounts["solver"] = json!(format!("{lib}/solver"));
+        mounts["native"] = json!(format!("{lib}/native"));
+    }
     fs::write(
         dir.join("antt-project.json"),
         serde_json::to_vec(&json!({
-            "name":"provably","mounts":{"std":lib},"native-extensions":["nat"]
+            "name":"provably","mounts":mounts,"native-extensions":["nat"]
         }))?,
     )?;
     let out = run(
@@ -169,10 +213,16 @@ fn check(
             .args(["report", "--declared", "-j", "1", "src"]),
         timeout_ms,
     )?;
-    report(&out, count)
+    report(&out, count, script)
 }
 
-fn core(antt: &Path, cache: &Path, count: usize, timeout_ms: u64) -> Result<String> {
+fn core(
+    antt: &Path,
+    cache: &Path,
+    script: &Script,
+    count: usize,
+    timeout_ms: u64,
+) -> Result<String> {
     let mut cmd = Command::new(antt.join("target/release/antt-core"));
     cmd.args([
         "--allow-native-ext",
@@ -205,8 +255,13 @@ fn core(antt: &Path, cache: &Path, count: usize, timeout_ms: u64) -> Result<Stri
     // The second line lists directory contents, including unrelated cache
     // records. Compare all subsequent lines: item counts, statement hashes,
     // every transitively referenced definition and the assumptions reports.
+    let header = format!(
+        "kernel: proved\n\".\": {} modules checked; not checked: 0 files with statements alone, \
+         0 second files with the same items;",
+        script.modules().count()
+    );
     ensure!(
-        text.starts_with("kernel: proved\n\".\": 2 modules checked;")
+        text.starts_with(&header)
             && text
                 .lines()
                 .nth(3)
@@ -242,6 +297,47 @@ fn core(antt: &Path, cache: &Path, count: usize, timeout_ms: u64) -> Result<Stri
     Ok(listing.to_owned())
 }
 
+struct Attempt {
+    project: tempfile::TempDir,
+    script: Script,
+    refused: Vec<usize>,
+}
+
+fn solve(problem: &Problem, antt: &Path, timeout_ms: u64) -> Result<Attempt> {
+    let mut ring = vec![];
+    loop {
+        let project = tempfile::tempdir()?;
+        let script = Script {
+            source: encoding::module(problem, &ring)?,
+            ring,
+        };
+        let refused = check(
+            antt,
+            project.path(),
+            &script,
+            problem.goals.len(),
+            timeout_ms,
+        )?;
+        // The imported solver has a much larger closure. Retry exactly once
+        // when it could close the whole problem. No partially checked files
+        // from the failed attempt enter the new project.
+        if script.ring.is_empty()
+            && !refused.is_empty()
+            && refused
+                .iter()
+                .all(|i| encoding::nonlinear_identity(&problem.goals[*i].claim))
+        {
+            ring = refused;
+            continue;
+        }
+        return Ok(Attempt {
+            project,
+            script,
+            refused,
+        });
+    }
+}
+
 /// A nonempty list identifies refused tactics only. No proof bundle is
 /// certified in that case, even for declarations that elaborated successfully.
 pub fn prove(
@@ -250,18 +346,20 @@ pub fn prove(
     export: Option<&Path>,
     timeout_ms: u64,
 ) -> Result<Vec<usize>> {
-    let source = encoding::module(problem)?;
     let count = problem.goals.len();
     let antt = antt
         .canonicalize()
         .context("cannot locate AnTT installation")?;
-    let project = tempfile::tempdir()?;
-    let refused = check(&antt, project.path(), &source, count, timeout_ms)?;
+    let Attempt {
+        project,
+        script,
+        refused,
+    } = solve(problem, &antt, timeout_ms)?;
     if refused.is_empty() {
         let cache = project.path().join("core");
-        let listing = core(&antt, &cache, count, timeout_ms)?;
+        let listing = core(&antt, &cache, &script, count, timeout_ms)?;
         if let Some(dir) = export {
-            artifact::save(dir, problem, &source, &cache, &listing)?;
+            artifact::save(dir, problem, &script, &cache, &listing)?;
         }
     }
     Ok(refused)
@@ -273,16 +371,26 @@ pub fn recheck(antt: &Path, dir: &Path, timeout_ms: u64) -> Result<()> {
     let antt = antt
         .canonicalize()
         .context("cannot locate AnTT installation")?;
-    let (problem, source, index) = artifact::load(dir)?;
+    let problem = artifact::load(dir)?;
     let count = problem.goals.len();
-    let project = tempfile::tempdir()?;
-    let refused = check(&antt, project.path(), &source, count, timeout_ms)?;
+    let Attempt {
+        project,
+        script,
+        refused,
+    } = solve(&problem, &antt, timeout_ms)?;
     ensure!(
         refused.is_empty(),
         "saved verification conditions no longer prove: {refused:?}"
     );
-    let fresh = core(&antt, &project.path().join("core"), count, timeout_ms)?;
-    let saved = core(&antt, &dir.join("core"), count, timeout_ms)?;
+    let index = artifact::verify(dir, &problem, &script)?;
+    let fresh = core(
+        &antt,
+        &project.path().join("core"),
+        &script,
+        count,
+        timeout_ms,
+    )?;
+    let saved = core(&antt, &dir.join("core"), &script, count, timeout_ms)?;
     ensure!(
         saved == fresh,
         "saved AnTT statements or dependencies differ from the fresh check"
