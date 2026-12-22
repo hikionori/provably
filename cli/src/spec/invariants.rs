@@ -123,10 +123,24 @@ impl Scope<'_> {
                     spec.layout.kind == "enum" && variants.len() == spec.layout.variants.len(),
                     "invalid {name} variants"
                 );
-                for (fields, shape) in variants.iter().zip(&spec.layout.variants) {
-                    let mut active = tag
-                        .clone()
-                        .binary(Op::Eq, Expr::decimal(&shape.discriminant)?);
+                // Tags beyond i128::MAX are exact sums in the IR. Matching
+                // the canonical expression of a known constructor avoids
+                // requiring absent payloads when Eq cannot fold those sums.
+                let tags = spec
+                    .layout
+                    .variants
+                    .iter()
+                    .map(|s| Expr::decimal(&s.discriminant))
+                    .collect::<Result<Vec<_>>>()?;
+                let known = tags.contains(tag);
+                for ((fields, shape), expected) in
+                    variants.iter().zip(&spec.layout.variants).zip(tags)
+                {
+                    let mut active = if known {
+                        Expr::Bool(tag == &expected)
+                    } else {
+                        tag.clone().binary(Op::Eq, expected)
+                    };
                     if active == Expr::Bool(false) {
                         continue;
                     }

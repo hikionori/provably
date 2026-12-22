@@ -215,6 +215,12 @@ fn invariants_cover_nested_values_and_only_active_variants() {
 
         #[repr(u128)]
         enum Wide { Vacant=0, Stored(Bound)=u128::MAX }
+        #[ensures(true)]
+        fn vacant()->Wide { Wide::Vacant }
+        #[ensures(true)]
+        fn stored(x:u8)->Wide { Wide::Stored(Bound{used:x,limit:255}) }
+        #[ensures(true)]
+        fn invalid_stored(x:u8)->Wide { Wide::Stored(Bound{used:255,limit:x}) }
         #[ensures(result)]
         fn wide_tag(input:Wide)->bool {
             match input {
@@ -242,7 +248,8 @@ fn invariants_cover_nested_values_and_only_active_variants() {
     ] {
         check_failure(&r, name, "invariant");
     }
-    for name in ["inactive", "empty", "wide_tag"] {
+    check_failure(&r, "invalid_stored", "invariant");
+    for name in ["inactive", "empty", "wide_tag", "vacant", "stored"] {
         assert_eq!(row(&r, name)["status"], "Proven", "{}", row(&r, name));
     }
     assert_eq!(row(&r, "malformed")["status"], "Unsupported");
