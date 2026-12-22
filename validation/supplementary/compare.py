@@ -206,8 +206,15 @@ def selection_transcript(folder, *, current=False):
             line = line.removesuffix(suffix)
         if line.startswith("UNPROVED "):
             fn = line.split()[1]
-        if line.startswith("  candidate "):
-            candidate = parse_json(line.removeprefix("  candidate "))
+        new_input = line.startswith("  Unconfirmed candidate · ")
+        if new_input or line.startswith("  candidate "):
+            require(new_input == current, f"{case}: unexpected candidate format")
+            if current:
+                match = re.fullmatch(r"  Unconfirmed candidate · x = (0|[1-9][0-9]*)", line)
+                require(match, f"{case}: unexpected input {line}")
+                candidate = {"x": match[1]}
+            else:
+                candidate = parse_json(line.removeprefix("  candidate "))
             require(list(candidate) == ["x"], (case, fn, candidate))
             x = int(candidate["x"])
             record = returns[case, fn]
@@ -230,9 +237,46 @@ def selection_transcript(folder, *, current=False):
     return checked
 
 
+def expected_selection(baseline):
+    """Derive the new guidance from the original 34 Cargo cases and their verdicts."""
+    expected = []
+    solver_success = checking = False
+    unsupported = "  Check docs/SUPPORTED_RUST.md for the accepted syntax, types and operations."
+    for line in baseline.values():
+        if line.startswith("$ cargo "):
+            checking = line.startswith("$ cargo provably check ")
+            solver_success = False
+        if line.startswith("PROVED ") and " · z3" in line:
+            solver_success = True
+        coverage = re.search(r" · \d+ proven of (\d+) checked · \d+ annotated of (\d+) functions$", line)
+        if solver_success and (coverage or line.startswith("exit ")):
+            expected.append("Fast mode trusts Z3 for these proofs. "
+                            "Use --mode strict for independently rechecked AnTT evidence.")
+            solver_success = False
+        # The selection fixtures contain only requires, with no trusted assumptions.
+        expected.append(line.replace(" assumptions: ", " requires · "))
+        if coverage:
+            omitted = int(coverage[2]) - int(coverage[1])
+            require(omitted > 0, f"Unexpected selection size in {line}")
+            expected.append(f"  {omitted} outside selection · use --coverage to list them")
+        elif line == "  candidate confirmed":
+            expected.append("  The model may describe an abstract path or call. Check the inputs in a Rust test. "
+                            "Use --replay only on trusted code.")
+        elif line.startswith("  unsupported or unverified callee "):
+            expected.append("  Verify the named callee first. Include its package when checking a workspace. "
+                            "An unverified contract cannot justify this call.")
+        elif line.startswith("  expected one function named "):
+            expected.append(unsupported)
+        elif line == "  missing #[provably::ensures(...)]":
+            expected.append("  Select an annotated target or add a postcondition to the function you want to verify.")
+        elif checking and line.startswith("Consider enabling them by passing,"):
+            expected.extend(("", unsupported))
+    return dict(enumerate(expected, 1))
+
+
 def extra_observations(name, baseline, current):
     if name == "selection":
-        equal_rows(selection_transcript(baseline), selection_transcript(current, current=True),
+        equal_rows(expected_selection(selection_transcript(baseline)), selection_transcript(current, current=True),
                    "selection transcript line")
         file, keys = "evidence/returns.tsv", "case function"
     elif name == "composition":

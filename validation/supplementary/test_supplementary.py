@@ -11,7 +11,8 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from frozen import parse_json
-from compare import changes, equal_rows, evidence_totals, indexed, read_records, selection_transcript
+from compare import (changes, equal_rows, evidence_totals, expected_selection, indexed,
+                     read_records, selection_transcript)
 from candidates import dispatch, ownership, sequence
 from witnesses import (check_candidates, check_compact_reports, indexed_reports,
                        match_receipts, receipt_reports, validate_result)
@@ -194,6 +195,46 @@ class NegativeControls(unittest.TestCase):
             for x in (2, 5):
                 with self.assertRaises(ValueError):
                     at(x)
+
+    def test_human_guidance_must_match_the_frozen_coverage_and_rust_witness(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp) / "evidence"
+            folder.mkdir()
+            (folder / "returns.tsv").write_text(
+                "case\tfunction\tcontract\tobserved Rust (inclusive x ranges)\tviolations\n"
+                "edit\tstep\tx+1\t0..2=x+1, 3..4=x+2\t2\n")
+            lines = [
+                "[edit] CI", "$ cargo provably check --backend z3",
+                "PROVED f · 1 obligations · z3 · L3", "UNPROVED step · PV0002 Unknown · f.rs:1:1",
+                '  candidate {"x":"3"}', "  step assumptions: x < 5",
+                "target · 1 proven of 2 checked · 2 annotated of 6 functions", "exit 1",
+            ]
+            path = folder / "checks.txt"
+            path.write_text("\n".join(lines))
+            expected = expected_selection(selection_transcript(folder.parent))
+            lines[2] += " · fast · SolverVerified"
+            lines[3] += " · fast · UnconfirmedCandidate"
+            lines[4] = "  Unconfirmed candidate · x = 4"
+            lines[5] = "  step requires · x < 5"
+            lines.insert(5, "  The model may describe an abstract path or call. Check the inputs in a Rust test. "
+                            "Use --replay only on trusted code.")
+            lines.insert(7, "Fast mode trusts Z3 for these proofs. "
+                            "Use --mode strict for independently rechecked AnTT evidence.")
+            lines.insert(9, "  4 outside selection · use --coverage to list them")
+            correct = "\n".join(lines)
+
+            def verify(text):
+                path.write_text(text)
+                equal_rows(expected, selection_transcript(folder.parent, current=True), "selection")
+
+            verify(correct)
+            for old, change in (
+                ("x = 4", "x = 2"), ("x = 4", "x = 4, y = 1"),
+                ("4 outside", "3 outside"), ("requires ·", "trusted assumptions ·"),
+                ("Unconfirmed candidate", "Replayed inputs"), ("trusts Z3", "trusts AnTT"),
+            ):
+                with self.subTest(change=change), self.assertRaises(ValueError):
+                    verify(correct.replace(old, change))
 
     def test_cargo_workspace_id_must_be_consistent(self):
         with tempfile.TemporaryDirectory() as tmp:

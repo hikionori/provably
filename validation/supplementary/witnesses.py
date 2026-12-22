@@ -446,7 +446,8 @@ def check_compact_reports(name, root, records):
 def validate_reports(name, audit, root, states, env):
     if name == "selection":
         transcript = (root / "evidence/checks.txt").read_text().splitlines()
-        return dict(candidates_in_native_ranges=sum(line.startswith("  candidate ") for line in transcript),
+        return dict(candidates_in_native_ranges=sum(line.startswith("  Unconfirmed candidate · x = ")
+                                                    for line in transcript),
                     transcript_verdicts=sum(line.startswith(("PROVED ", "UNPROVED ")) for line in transcript))
     packets = receipt_reports(name, root, env)
     if name in ("pointers", "recurrences"):

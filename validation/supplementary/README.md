@@ -131,7 +131,9 @@ Incremental tests check 16 candidates against the matching compiled stage.
 Selection checks 26 candidates, including dependencies, against recorded
 native ranges. The selection study keeps its original human-readable
 commands. The checker validates the mode and provenance added to all 126
-verdict lines before comparing those lines with the frozen transcript.
+verdict lines. It derives the expected guidance and omitted counts from
+the original verdicts, clauses and coverage totals. It checks every line
+of the resulting transcript, including the separate solver trust warning.
 Only independently confirmed candidate values and the consistent hexadecimal
 workspace identifier on the deliberately unselected `board::forward`
 dependency may vary.
