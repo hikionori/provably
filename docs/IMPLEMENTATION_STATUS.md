@@ -1,10 +1,22 @@
 # Implementation status and continuation
 
 Last local verification on 2026-12-22. Work is on `feat/antt-verifier` in
-[draft PR #1](https://github.com/hikionori/provably/pull/1). No merge, public
+[PR #1](https://github.com/hikionori/provably/pull/1). No merge, public
 release or registry publication is part of this work. The version in the Cargo
 manifests is a development identifier. Each row below states the scope that
 has evidence today. No row establishes complete support for Rust.
+
+## Stabilization
+
+The [audited baseline](SOUNDNESS_AUDIT.md) is pinned independently of
+this branch. All 205 implementation files and the 15 study inventories
+matched. The historical smoke test reproduced the original observations.
+The [hosted check on 9091d60](https://github.com/hikionori/provably/actions/runs/51049231356)
+passed. The immediate work is tracing source paths to goals, checking
+their semantics independently, resolving open arithmetic goals and
+distinguishing tactic refusal from an internal error. Keep all original
+negative controls unchanged and rerun the complete comparison before
+making a release recommendation.
 
 ## Milestone matrix
 
