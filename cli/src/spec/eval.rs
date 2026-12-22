@@ -45,6 +45,13 @@ impl<'a> View<'a> {
     }
 }
 
+fn block_expr(b: &syn::Block) -> Result<&E> {
+    let [syn::Stmt::Expr(e, None)] = b.stmts.as_slice() else {
+        bail!("contract branches need one expression without a semicolon")
+    };
+    Ok(e)
+}
+
 fn int(e: Expr) -> Value {
     Value::Scalar(e, Ty::Int("mathematical".into()))
 }
@@ -188,13 +195,13 @@ impl Scope<'_> {
 
     /// A right operand contributes obligations only when it is evaluated.
     /// Its syntax and sort are always validated.
-    fn conditional(&self, e: &E, when: &Expr, view: View<'_>) -> Result<Expr> {
+    fn conditional(&self, e: &E, when: &Expr, view: View<'_>) -> Result<Value> {
         let guards = RefCell::default();
         let scoped = View {
             guards: &guards,
             ..view
         };
-        let right = expect(self.eval(e, scoped)?, Sort::Bool)?;
+        let right = self.eval(e, scoped)?;
         for check in guards.into_inner() {
             view.require(when.clone().negate().binary(Op::Or, check))?;
         }
@@ -324,6 +331,30 @@ impl Scope<'_> {
                 }
                 _ => bail!("unsupported unary contract operator"),
             },
+            E::If(branch) => {
+                let cond = pred(&branch.cond)?;
+                let (_, otherwise) = branch
+                    .else_branch
+                    .as_ref()
+                    .context("contract if requires an else")?;
+                let no = match &**otherwise {
+                    E::If(_) => otherwise.as_ref(),
+                    E::Block(b) if b.label.is_none() => block_expr(&b.block)?,
+                    _ => bail!("unsupported contract else branch"),
+                };
+                let yes = self.conditional(block_expr(&branch.then_branch)?, &cond, view)?;
+                let no = self.conditional(no, &cond.clone().negate(), view)?;
+                let (left, lty) = yes.scalar()?;
+                let (right, rty) = no.scalar()?;
+                let kind = sort(&lty)?;
+                ensure!(kind == sort(&rty)?, "mismatched contract branches");
+                let result = cond.ite(left, right);
+                if kind == Sort::Int {
+                    int(result)
+                } else {
+                    boolean(result)
+                }
+            }
             E::Binary(b) if matches!(b.op, BinOp::And(_) | BinOp::Or(_)) => {
                 let left = pred(&b.left)?;
                 let and = matches!(b.op, BinOp::And(_));
@@ -332,7 +363,7 @@ impl Scope<'_> {
                 } else {
                     left.clone().negate()
                 };
-                let right = self.conditional(&b.right, &when, view)?;
+                let right = expect(self.conditional(&b.right, &when, view)?, Sort::Bool)?;
                 boolean(left.binary(if and { Op::And } else { Op::Or }, right))
             }
             E::Binary(b) => {
@@ -389,7 +420,7 @@ impl Scope<'_> {
                     }
                     ("implies", 2) => {
                         let left = pred(&f.args[0])?;
-                        let right = self.conditional(&f.args[1], &left, view)?;
+                        let right = expect(self.conditional(&f.args[1], &left, view)?, Sort::Bool)?;
                         boolean(left.negate().binary(Op::Or, right))
                     }
                     ("math_sub", 2) => {

@@ -105,3 +105,33 @@ fn short_circuit(x:u8,y:u8)->u8{x / y}
         }
     }
 }
+
+#[test]
+#[ignore = "requires compiler, Z3 and AnTT"]
+fn conditionals_are_typed_and_lazy() {
+    let source = r#"
+#[ensures(result == if d == 0 {0} else {n / d})]
+fn safe(n:u8,d:u8)->u8 {if d==0 {0} else {n/d}}
+#[ensures(if x.is_some() {x.unwrap()==result} else if result>0 {false} else {true})]
+fn payload(x:Option<u8>)->u8 {match x {None=>0,Some(v)=>v}}
+#[ensures(result == if d == 0 {n/d} else {0})]
+fn wrong(n:u8,d:u8)->u8 {0}
+#[ensures(if true { true } else { 0 })] fn sorts()->bool{true}
+#[ensures(if true { true })] fn missing()->bool{true}
+#[ensures(if true { let a = false; a } else { true })] fn extra()->bool{true}
+"#;
+    for mode in ["z3", "antt"] {
+        let rows = run(source, mode);
+        assert_eq!(rows.len(), 6, "{rows:?}");
+        for (r, expected) in rows.iter().zip([
+            "Proven",
+            "Proven",
+            "Unknown",
+            "Unsupported",
+            "Unsupported",
+            "Unsupported",
+        ]) {
+            assert_eq!(r["status"], expected, "{r}");
+        }
+    }
+}
