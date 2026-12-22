@@ -90,6 +90,7 @@ pub struct Report {
     pub specification: Specification,
     pub dependencies: Vec<String>,
     pub obligations: usize,
+    pub exit_invariant_goals: usize,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub open_goals: Vec<OpenGoal>,
     pub counterexample: Option<BTreeMap<String, String>>,
@@ -119,6 +120,7 @@ impl Report {
             specification: Specification::default(),
             dependencies: vec![],
             obligations: 0,
+            exit_invariant_goals: 0,
             open_goals: Vec::new(),
             counterexample: None,
             replay: None,
@@ -143,11 +145,11 @@ impl Report {
         self.level = (status == Status::Proven).then_some(
             if self.specification.ensures.is_empty()
                 && self.specification.frames.is_empty()
-                && self.specification.invariants.is_empty()
+                && self.exit_invariant_goals == 0
             {
                 "L2"
             } else if !self.dependencies.is_empty()
-                || !self.specification.invariants.is_empty()
+                || self.exit_invariant_goals > 0
                 || !self.specification.frames.is_empty()
             {
                 "L4"
@@ -227,7 +229,7 @@ fn sarif(reports: &[Report], coverage: &[Coverage]) -> serde_json::Value {
     json!({"version":"2.1.0","$schema":"https://json.schemastore.org/sarif-2.1.0.json","runs":[{
         "tool":{"driver":{"name":"Provably","version":env!("CARGO_PKG_VERSION"),"rules":rules}},
         "results":results,"columnKind":"unicodeCodePoints","properties":{
-            "coverage":coverage,"checked":reports.len(),"proven":reports.iter().filter(|r|r.status==Status::Proven).count(),
+            "coverage":coverage,"checked":coverage.iter().map(|c|c.checked).sum::<usize>(),"proven":coverage.iter().map(|c|c.proven).sum::<usize>(),
             "verification":reports.iter().map(|r|json!({"function":r.function,"mode":r.mode,"backend":r.backend,"provenance":r.provenance})).collect::<Vec<_>>()
         }
     }]})

@@ -79,7 +79,11 @@ impl Settings<'_> {
     ) -> Result<Option<Query<'a>>> {
         let (body, spec) = &reg[name];
         let mut flow = self.trace.then(execute::Flow::default);
-        let (p, inputs) = match execute::generate(c, reg, name, self.max_steps, flow.as_mut()) {
+        let execute::Generated {
+            problem: p,
+            inputs,
+            exit_invariant_goals,
+        } = match execute::generate(c, reg, name, self.max_steps, flow.as_mut()) {
             Ok(p) => p,
             Err(e) => {
                 let reason = format!("{e:#}");
@@ -97,6 +101,7 @@ impl Settings<'_> {
         let original = self.trace.then(|| p.clone());
         let p = crate::normalize::problem(p)?;
         r.obligations = p.goals.len();
+        r.exit_invariant_goals = exit_invariant_goals;
         if let Some(flow) = flow {
             ensure!(flow.paths.len() == p.goals.len(), "missing goal trace");
             r.trace = Some(Box::new(Trace {

@@ -245,6 +245,7 @@
         "specification": {"$ref": "#/$defs/specification"},
         "dependencies": {"$ref": "#/$defs/strings"},
         "obligations": {"$ref": "#/$defs/count"},
+        "exit_invariant_goals": {"description": "Exit invariant obligations emitted across return paths, including their definedness guards. Input-only declarations do not count.", "$ref": "#/$defs/count"},
         "counterexample": {"anyOf": [{"type": "null"}, {"$ref": "#/$defs/bindings"}]},
         "cached": {"type": "boolean"},
         "artifact": {"type": ["string", "null"]},

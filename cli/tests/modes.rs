@@ -95,6 +95,45 @@ fn legacy_and_mode_options_cannot_conflict() {
 
 #[test]
 #[ignore = "requires driver, AnTT and Z3"]
+fn only_emitted_exit_checks_count_for_invariant_assurance() {
+    let source = r#"
+        #[derive(Verify)] #[invariant(self.amount > 0)]
+        pub struct Token { pub amount:u8 }
+        #[verify] pub fn empty(t:[Token;0])->u8 {0}
+        #[verify] pub fn take(t:Token)->u8 {t.amount}
+        #[verify] pub fn read(t:&Token)->u8 {t.amount}
+        #[verify] pub fn reset(t:&mut Token) {t.amount=1;}
+        #[ensures(result == t.amount)] pub fn observed(t:&Token)->u8 {t.amount}
+    "#;
+    for mode in ["fast", "strict", "hybrid"] {
+        let doc = run(source, &["--mode", mode, "--trace"], None, 0);
+        let rows = doc["results"].as_array().unwrap();
+        assert_eq!(rows.len(), 5);
+        for row in rows {
+            let (level, count) = match row["function"].as_str().unwrap() {
+                "empty" | "read" | "take" => ("L2", 0),
+                "reset" => ("L4", 1),
+                "observed" => ("L3", 0),
+                _ => panic!("unexpected function {row}"),
+            };
+            assert_eq!(row["level"], level, "{row}");
+            assert_eq!(row["exit_invariant_goals"], count);
+            assert_eq!(
+                row["specification"]["invariants"].as_array().unwrap().len(),
+                1
+            );
+        }
+        let changed = source.replace("t.amount=1", "t.amount=0");
+        let bad = run(&changed, &["--mode", mode, "--function", "reset"], None, 1);
+        let failed = &bad["results"][0];
+        assert_eq!(failed["status"], "Unknown");
+        assert_eq!(failed["exit_invariant_goals"], 1);
+        assert!(failed["level"].is_null());
+    }
+}
+
+#[test]
+#[ignore = "requires driver, AnTT and Z3"]
 fn an_abstract_first_path_must_not_hide_a_later_compiled_failure() {
     let case = r#"
         #[ensures(result <= 1)] pub fn weak(x:u8)->u8 {0}

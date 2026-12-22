@@ -270,6 +270,12 @@ impl Checked {
     }
 }
 
+pub struct Exit {
+    pub claims: Vec<(String, Expr)>,
+    /// Includes definedness checks for the invariants of actual exit values.
+    pub invariant_goals: usize,
+}
+
 pub struct Scope<'a> {
     pub krate: &'a Crate,
     pub body: &'a Body,
@@ -310,12 +316,13 @@ impl Scope<'_> {
         Ok(out)
     }
 
-    pub fn exit(&self) -> Result<Vec<(String, Expr)>> {
+    pub fn exit(&self) -> Result<Exit> {
         let mut out = self
             .invariants(true)?
             .into_iter()
             .flat_map(|(name, e)| e.clauses(name))
             .collect::<Vec<_>>();
+        let invariant_goals = out.len();
         if self.spec.safety {
             let value = self.result.context("missing safety return")?;
             let claim = match value {
@@ -342,7 +349,10 @@ impl Scope<'_> {
                     .clauses(format!("ensures #{} ({s})", i + 1)),
             );
         }
-        Ok(out)
+        Ok(Exit {
+            claims: out,
+            invariant_goals,
+        })
     }
 }
 

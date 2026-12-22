@@ -3,6 +3,41 @@ use std::{fs, process::Command};
 
 #[test]
 #[ignore = "requires compiler adapter and Z3"]
+fn sarif_selection_diagnostics_do_not_inflate_function_counts() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("subject.rs");
+    for (source, extra, checked, proven, code) in [
+        ("pub fn unmarked() {}", &[][..], 0, 0, 2),
+        (
+            "#[verify] pub fn f() {}",
+            &["--function", "missing"][..],
+            0,
+            0,
+            2,
+        ),
+        ("#[verify] pub fn f() {}", &[][..], 1, 1, 0),
+    ] {
+        fs::write(&path, source).unwrap();
+        let out = Command::new(env!("CARGO_BIN_EXE_cargo-provably"))
+            .arg(&path)
+            .args(["--mode", "fast", "--format", "sarif"])
+            .args(extra)
+            .output()
+            .unwrap();
+        let doc: Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(out.status.code(), Some(code), "{doc}");
+        let run = &doc["runs"][0];
+        assert_eq!(run["properties"]["checked"], checked, "{doc}");
+        assert_eq!(run["properties"]["proven"], proven, "{doc}");
+        assert_eq!(
+            run["results"].as_array().unwrap().len(),
+            usize::from(code != 0)
+        );
+    }
+}
+
+#[test]
+#[ignore = "requires compiler adapter and Z3"]
 fn rustc_overflow_diagnostic_points_into_the_original_utf8_source() {
     for source in [
         "#[ensures(result > α)] fn inc(α:u8)->u8{α + 1}",

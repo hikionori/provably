@@ -60,7 +60,7 @@ fn unique_result(scope: &Scope<'_>, entry: &[Expr], solver: &Solver<'_>) -> Resu
         ..*scope
     };
     p.preconditions
-        .extend(post.exit()?.into_iter().map(|(_, e)| e));
+        .extend(post.exit()?.claims.into_iter().map(|(_, e)| e));
     p.goals.push(Goal {
         kind: "regression output".to_string(),
         facts: p.preconditions.clone(),
@@ -195,6 +195,7 @@ fn main() {{
             ..scope
         }
         .exit()?
+        .claims
     };
     // Undefined logical expressions do not establish a violation of Rust.
     // Check every exit guard before considering any concrete claim.

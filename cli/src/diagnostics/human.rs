@@ -20,7 +20,7 @@ fn suggestion(r: &Report) -> &'static str {
         Status::Unknown if message.contains("timed out") => {
             "The time limit expired. Retry with a larger --timeout-ms."
         }
-        Status::Unknown if message.contains("step limit") => {
+        Status::Unknown if message.contains("step limit") || message.contains("path limit") => {
             "The symbolic execution budget ran out. Inspect the control flow or increase --max-steps."
         }
         Status::Unknown if message.contains("loop ") || message.contains("recursive measure") => {

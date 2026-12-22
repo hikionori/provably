@@ -374,7 +374,7 @@ impl Function<'_> {
             result: Some(&result),
             ..pre
         };
-        for (_, e) in post.exit()? {
+        for (_, e) in post.exit()?.claims {
             st.facts.push(e)
         }
         st.mem.write(dest, result)
@@ -385,7 +385,7 @@ impl Function<'_> {
         p: &mut Problem,
         max_steps: usize,
         mut flow: Option<&mut Flow>,
-    ) -> Result<()> {
+    ) -> Result<usize> {
         let induction = induction::Loop::analyze(self)?;
         if let Some(trace) = &mut flow {
             trace.paths.resize(p.goals.len(), vec![]);
@@ -399,6 +399,7 @@ impl Function<'_> {
         let mut work = vec![(0usize, initial)];
         let mut steps = 0;
         let mut returns = 0;
+        let mut exit_invariant_goals = 0;
         let mut visited = std::collections::BTreeSet::new();
         while let Some((bb, mut st)) = work.pop() {
             steps += 1;
@@ -445,7 +446,9 @@ impl Function<'_> {
                         now: &st.mem,
                         result: Some(&result),
                     };
-                    let claims = scope.exit()?;
+                    let exit = scope.exit()?;
+                    exit_invariant_goals += exit.invariant_goals;
+                    let claims = exit.claims;
                     ensure!(!claims.is_empty(), "missing return obligations");
                     if let Some(trace) = &mut flow {
                         trace.returns.push(Return {
@@ -525,8 +528,14 @@ impl Function<'_> {
             "unvisited loop annotations"
         );
         ensure!(returns > 0, "missing reachable return obligations");
-        Ok(())
+        Ok(exit_invariant_goals)
     }
+}
+
+pub struct Generated {
+    pub problem: Problem,
+    pub inputs: usize,
+    pub exit_invariant_goals: usize,
 }
 
 pub fn generate(
@@ -535,7 +544,7 @@ pub fn generate(
     name: &str,
     max_steps: usize,
     flow: Option<&mut Flow>,
-) -> Result<(Problem, usize)> {
+) -> Result<Generated> {
     let construction = crate::timing::start("ir_construction");
     let (b, s) = registry.get(name).context("missing selected function")?;
 
@@ -597,7 +606,7 @@ pub fn generate(
     let inputs = p.vars.len();
     drop(construction);
     let execution = crate::timing::start("symbolic_execution");
-    Function {
+    let exit_invariant_goals = Function {
         c,
         b,
         s,
@@ -608,5 +617,9 @@ pub fn generate(
     .execute(&mut p, max_steps, flow)?;
     drop(execution);
     p.validate()?;
-    Ok((p, inputs))
+    Ok(Generated {
+        problem: p,
+        inputs,
+        exit_invariant_goals,
+    })
 }

@@ -25,7 +25,12 @@ the original body in a separate build. The results of a successful static
 check carry `level` L2, L3 or L4. An export or comparison additionally carries
 `evidence_level` L5 on that subject. Ordinary AnTT runs also recheck proofs
 but retain no user bundle. A safety-only function stays L2 even when it calls
-a checked dependency.
+a checked dependency. A type invariant on an input is a caller obligation.
+Reading a shared reference, consuming a value or accepting a zero-length
+array does not by itself establish an invariant at exit. The JSON field
+`exit_invariant_goals` counts the actual exit checks on returned values
+and mutable referents across all generated return paths, including any
+definedness guards. A nonzero count contributes to L4 only on success.
 
 A successful exit requires nonempty coverage and `Proven` for every requested
 result and transitive dependency. `Disproven` requires a reproduced violation.
