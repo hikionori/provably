@@ -81,14 +81,15 @@ fn malformed_and_unsupported_conditions_fail_before_spawn() {
 fn reject_missing_goals_stale_cache_and_admissions_even_on_exit_zero() {
     let module = |name: &str| {
         json!({
-            "name":name,"kernel_checked":true,"elaborated_this_run":true,
-            "reused_declarations":0,"checked_file":{"found":"not-found","wrote":"a-checked-file"},
+            "name":name,"verdict":"accepted","kernel_checked":true,"elaborated_this_run":true,
+            "reused_declarations":0,"checked_file":{"found":"not-found","wrote":"a-checked-file",
+                        "file_written":true,"in_part":false},
             "counts":{"admitted_by_signature":0,"axioms":0,"errors_outside":0,
                       "undetermined":0,"with_holes":0,"admitted":1,"rejected":0}
         })
     };
     let valid = json!({
-        "exit_status":0,"caught":[],"cache_write_failure":null,"verdict":"accepted",
+        "exit_status":0,"caught":[],"started_over":false,"cache_write_failure":null,"verdict":"accepted",
         "trust":{"native_extensions":["nat"],"assumed":[],"native_warnings":[],
             "on_trust_by_module":[],"cached_with_natives":[]},
         "declared":{"provably":["goal0"]},
@@ -105,6 +106,11 @@ fn reject_missing_goals_stale_cache_and_admissions_even_on_exit_zero() {
             .is_empty()
     );
     assert!(report(&response(&valid), 2, &Script::default()).is_err());
+    for field in ["axioms", "axioms_reached"] {
+        let mut v = valid.clone();
+        v[field] = json!(["bad.item"]);
+        assert!(report(&response(&v), 1, &Script::default()).is_err());
+    }
     for (location, value) in [
         ("/trust/assumed", json!(["admit"])),
         ("/declared/provably", json!([])),
@@ -112,6 +118,10 @@ fn reject_missing_goals_stale_cache_and_admissions_even_on_exit_zero() {
         ("/modules/1/counts/admitted_by_signature", json!(1)),
         ("/modules/0/kernel_checked", json!(false)),
         ("/modules/0/counts/axioms", json!(1)),
+        ("/modules/1/verdict", json!("accepted:with-holes")),
+        ("/modules/0/checked_file/file_written", json!(false)),
+        ("/modules/0/checked_file/in_part", json!(true)),
+        ("/started_over", json!(true)),
         ("/modules/0/reused_declarations", json!(1)),
         ("/modules/1/elaborated_this_run", json!(false)),
         ("/modules/1/checked_file/found", json!("found")),
@@ -362,7 +372,15 @@ fn proof_index_preserves_premises_and_detects_forged_dependencies() {
     ));
     let antt = tools();
     assert!(prove(&p, &antt, Some(dir), LIMIT).unwrap().is_empty());
-    recheck(&antt, dir, LIMIT).unwrap();
+    recheck_against(&antt, dir, LIMIT, &p).unwrap();
+    let mut changed = p.clone();
+    changed.goals[0].span.line += 1;
+    assert!(
+        recheck_against(&antt, dir, LIMIT, &changed)
+            .unwrap_err()
+            .to_string()
+            .contains("differs from the current verification conditions")
+    );
     let name = "proof-dependencies.json";
     let mut index: Value = serde_json::from_slice(&fs::read(dir.join(name)).unwrap()).unwrap();
     assert_eq!(index["goals"][0]["premises"], index["entry_conditions"]);
@@ -571,4 +589,140 @@ fn ordered_retry_requires_balanced_degrees_small_premises_and_homogeneous_refusa
             solver.name()
         )));
     }
+}
+
+#[test]
+#[cfg(unix)]
+fn distinguishes_exhaustion_from_elaborator_and_protocol_faults() {
+    use std::os::unix::process::ExitStatusExt;
+    let script = Script::default();
+    let mut out = Output {
+        status: std::process::ExitStatus::from_raw(3 << 8),
+        stdout: vec![],
+        stderr: vec![],
+    };
+    let exhausted = |e: anyhow::Error| e.to_string().contains("limit exceeded");
+    assert!(exhausted(checked_listing(&out, &script, 1).unwrap_err()));
+    assert!(!exhausted(report(&out, 1, &script).unwrap_err()));
+    out.stderr = b"antt: out of room: this process holds too much memory".to_vec();
+    assert!(exhausted(report(&out, 1, &script).unwrap_err()));
+    out.stderr.clear();
+    for (verdict, limit) in [
+        ("out-of-memory", true),
+        ("out-of-stack", true),
+        ("memory-limit", true),
+        ("step-limit", true),
+        ("rejected:elaborator-bug", false),
+        ("body-not-handed", false),
+        ("accepted", false),
+    ] {
+        out.stdout = serde_json::to_vec(&json!({
+            "exit_status":3, "caught":[], "started_over":false,
+            "cache_write_failure":null, "verdict":verdict
+        }))
+        .unwrap();
+        assert_eq!(
+            exhausted(report(&out, 1, &script).unwrap_err()),
+            limit,
+            "{verdict}"
+        );
+    }
+}
+
+#[test]
+fn core_rejects_extra_axioms_truncated_evidence_and_skipped_modules_on_exit_zero() {
+    let script = Script::default();
+    let listing = format!(
+        "kernel: proved\n\".\": 2 modules checked; not checked: 0 files with statements alone, \
+         0 second files with the same items;\nchecked: 61 items\n\
+         native extensions enabled: nat; items that took an answer from native code: 3\n\n\
+         -- content hash of the statement of \"provably.goal0\": {}; 0 level parameters\n\
+         -- it rests on 10 other items; items that took an answer from native code: 2; axioms: none\npassed\n",
+        "1".repeat(64)
+    );
+    let parse = |message: &str| {
+        checked_listing(
+            &Output {
+                status: Default::default(),
+                stdout: message.as_bytes().to_vec(),
+                stderr: vec![],
+            },
+            &script,
+            1,
+        )
+    };
+    assert!(parse(&listing).is_ok());
+    for (from, to) in [
+        ("kernel: proved", "kernel: new"),
+        ("2 modules", "1 modules"),
+        ("0 files with statements", "1 files with statements"),
+        ("0 second files", "1 second files"),
+        (
+            "native extensions enabled: nat;",
+            "native extensions enabled: nat, char;",
+        ),
+        ("provably.goal0", "provably.goal1"),
+        ("axioms: none", "axioms: unchecked.axiom"),
+        (
+            "passed",
+            "-- it rests on 1 item; axioms: unchecked.axiom\npassed",
+        ),
+        ("passed", ""),
+    ] {
+        assert!(parse(&listing.replace(from, to)).is_err(), "{from}");
+    }
+}
+
+#[test]
+#[ignore = "requires built AnTT"]
+fn real_step_limits_never_pass_or_become_counterexamples() {
+    let p = task(vec![goal(vec![], Bool(true))]);
+    let antt = tools();
+    let attempt = solve(&p, &antt, LIMIT).unwrap();
+    assert!(attempt.refused.is_empty());
+    let dir = attempt.project.path();
+    let fresh = tempfile::tempdir().unwrap();
+    let limited = run(
+        Command::new(antt.join("target/release/antt"))
+            .current_dir(dir)
+            .env("ANTT_CACHE_DIR", fresh.path().canonicalize().unwrap())
+            .args([
+                "report",
+                "--declared",
+                "--step-limit",
+                "1",
+                "-j",
+                "1",
+                "src",
+            ]),
+        LIMIT,
+    )
+    .unwrap();
+    assert!(
+        report(&limited, 1, &attempt.script)
+            .unwrap_err()
+            .to_string()
+            .contains("limit exceeded (step-limit)")
+    );
+    let limited = run(
+        Command::new(antt.join("target/release/antt-core"))
+            .current_dir(dir.join("core"))
+            .args([
+                "--allow-native-ext",
+                "nat",
+                "--kernel",
+                "proved",
+                "--step-limit",
+                "1",
+                ".",
+            ]),
+        LIMIT,
+    )
+    .unwrap();
+    assert!(
+        checked_listing(&limited, &attempt.script, 1)
+            .unwrap_err()
+            .to_string()
+            .contains("limit exceeded")
+    );
 }

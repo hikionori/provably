@@ -118,8 +118,15 @@ fn report(out: &Output, count: usize, script: &Script) -> Result<Vec<usize>> {
             .collect::<String>()
     };
     let status = match out.status.code() {
-        Some(code @ (0 | 1)) => code,
-        Some(3) => bail!("AnTT resource limit exceeded: {}", diagnostic()),
+        Some(3) if out.stdout.is_empty() => {
+            // AnTT's emergency memory handlers cannot allocate a JSON report.
+            let msg = diagnostic();
+            if msg.contains("antt: out of room:") || msg.contains("antt: out of memory:") {
+                bail!("AnTT resource limit exceeded: {msg}");
+            }
+            bail!("AnTT exited without a report: {msg}");
+        }
+        Some(code @ (0 | 1 | 3)) => code,
         _ => bail!("AnTT failed ({}): {}", out.status, diagnostic()),
     };
     let doc: Value = serde_json::from_slice(&out.stdout)
@@ -127,9 +134,22 @@ fn report(out: &Output, count: usize, script: &Script) -> Result<Vec<usize>> {
     ensure!(
         doc["exit_status"] == status
             && doc["caught"] == json!([])
+            && doc["started_over"] == false
             && doc.get("cache_write_failure") == Some(&Value::Null),
-        "AnTT reported a tool fault or could not write proof artifacts"
+        "AnTT reported a tool fault, restarted a check or could not write proof artifacts"
     );
+    if status == 3 {
+        // Exit three also covers elaborator errors and omitted bodies. Never
+        // turn either into an ordinary timeout or a failed tactic.
+        match doc["verdict"].as_str() {
+            Some(kind @ ("step-limit" | "memory-limit" | "out-of-stack" | "out-of-memory")) => {
+                bail!("AnTT resource limit exceeded ({kind})");
+            }
+            Some("rejected:elaborator-bug") => bail!("AnTT reported an internal elaborator bug"),
+            Some("body-not-handed") => bail!("AnTT requested a missing proof body"),
+            _ => bail!("invalid AnTT exit verdict: {}", doc["verdict"]),
+        }
+    }
     let trust = &doc["trust"];
     // 'clean' is false even in a fresh cache, since nat itself is trusted.
     ensure!(
@@ -145,7 +165,8 @@ fn report(out: &Output, count: usize, script: &Script) -> Result<Vec<usize>> {
             && ["elaboration_from_cache", "plugins", "interfaces"]
                 .iter()
                 .all(|key| trust.get(key).is_none())
-            && doc.get("axioms").is_none(),
+            && doc.get("axioms").is_none()
+            && doc.get("axioms_reached").is_none(),
         "unexpected AnTT assumptions, extensions, or cache use"
     );
     let expected = declarations(count);
@@ -182,8 +203,11 @@ fn report(out: &Output, count: usize, script: &Script) -> Result<Vec<usize>> {
         );
         if name != "provably" || status == 0 {
             ensure!(
-                m["kernel_checked"] == true
+                m["verdict"] == "accepted"
+                    && m["kernel_checked"] == true
                     && m["counts"]["rejected"] == 0
+                    && m["checked_file"]["file_written"] == true
+                    && m["checked_file"]["in_part"] == false
                     && m["checked_file"]["wrote"] == "a-checked-file",
                 "unchecked or missing AnTT module {name}"
             );
@@ -304,6 +328,19 @@ fn core(
         cmd.args(["--show", &format!("provably.goal{i}")]);
     }
     let out = run(cmd.current_dir(cache.canonicalize()?).arg("."), timeout_ms)?;
+    checked_listing(&out, script, count)
+}
+
+fn checked_listing(out: &Output, script: &Script, count: usize) -> Result<String> {
+    if out.status.code() == Some(3) {
+        bail!(
+            "AnTT core resource limit exceeded: {}",
+            String::from_utf8_lossy(&out.stderr)
+                .chars()
+                .take(500)
+                .collect::<String>()
+        );
+    }
     let text = std::str::from_utf8(&out.stdout)?;
     ensure!(
         out.status.success() && text.lines().last() == Some("passed"),
@@ -351,13 +388,13 @@ fn core(
             "malformed AnTT statement hash"
         );
     }
+    let mut summaries = text.lines().filter(|s| s.starts_with("-- it rests on "));
     ensure!(
         statements.next().is_none()
-            && text
-                .lines()
-                .filter(|s| s.starts_with("-- it rests on ") && s.ends_with("axioms: none"))
-                .count()
-                == count,
+            && (0..count).all(|_| summaries
+                .next()
+                .is_some_and(|s| s.ends_with("; axioms: none")))
+            && summaries.next().is_none(),
         "AnTT core response missing requested statements or using axioms"
     );
     let (_, listing) = text
@@ -437,21 +474,34 @@ pub fn prove(
 /// Reprove the stored conditions, then compare the saved and freshly generated
 /// statements and transitive listings. This says nothing about a new checkout.
 pub fn recheck(antt: &Path, dir: &Path, timeout_ms: u64) -> Result<()> {
+    recheck_problem(antt, dir, timeout_ms, &artifact::load(dir)?)
+}
+
+/// The source-bound path always reproves the compiler's own problem. A bundle
+/// swapped after an earlier metadata comparison cannot change what we solve.
+pub fn recheck_against(antt: &Path, dir: &Path, timeout_ms: u64, current: &Problem) -> Result<()> {
+    ensure!(
+        artifact::load(dir)? == *current,
+        "proof problem differs from the current verification conditions"
+    );
+    recheck_problem(antt, dir, timeout_ms, current)
+}
+
+fn recheck_problem(antt: &Path, dir: &Path, timeout_ms: u64, problem: &Problem) -> Result<()> {
     let antt = antt
         .canonicalize()
         .context("cannot locate AnTT installation")?;
-    let problem = artifact::load(dir)?;
     let count = problem.goals.len();
     let Attempt {
         project,
         script,
         refused,
-    } = solve(&problem, &antt, timeout_ms)?;
+    } = solve(problem, &antt, timeout_ms)?;
     ensure!(
         refused.is_empty(),
         "saved verification conditions no longer prove: {refused:?}"
     );
-    let index = artifact::verify(dir, &problem, &script)?;
+    let index = artifact::verify(dir, problem, &script)?;
     let fresh = core(
         &antt,
         &project.path().join("core"),
@@ -465,7 +515,7 @@ pub fn recheck(antt: &Path, dir: &Path, timeout_ms: u64) -> Result<()> {
         "saved AnTT statements or dependencies differ from the fresh check"
     );
     ensure!(
-        index == provenance::index(&problem, &saved)?,
+        index == provenance::index(problem, &saved)?,
         "saved proof dependency index differs from rechecked evidence"
     );
     Ok(())
