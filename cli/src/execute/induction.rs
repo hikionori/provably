@@ -169,6 +169,10 @@ impl Loop {
             );
             for a in &bb.assigns {
                 ensure!(
+                    !matches!(&a.value, Rvalue::Model(kind, _) if kind == "mem_drop"),
+                    "unsupported explicit drop in a loop"
+                );
+                ensure!(
                     !a.dest.projection.contains(&Proj::Deref),
                     "unsupported write through a loan in loop"
                 );
