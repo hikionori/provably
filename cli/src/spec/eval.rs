@@ -1,6 +1,6 @@
 //! Type-check every operand before building or simplifying its formula.
 //! The spec language has two scalar sorts, integers and booleans.
-use super::{Scope, parse};
+use super::{Checked, Scope, parse};
 use crate::{
     ir::{Expr, Op, Sort, bounds},
     memory::{Value, models},
@@ -8,16 +8,41 @@ use crate::{
 };
 use anyhow::{Context, Result, bail, ensure};
 use quote::ToTokens;
+use std::cell::RefCell;
 use syn::{BinOp, Expr as E, UnOp, ext::IdentExt};
 
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy)]
 struct View<'a> {
+    guards: &'a RefCell<Vec<Expr>>,
     signed: bool,
     old: bool,
     induction: bool,
     ghost: bool,
     subject: Option<&'a Value>,
     index: Option<(&'a str, i128)>,
+}
+
+impl<'a> View<'a> {
+    fn new(signed: bool, guards: &'a RefCell<Vec<Expr>>) -> Self {
+        Self {
+            signed,
+            guards,
+            old: false,
+            induction: false,
+            ghost: false,
+            subject: None,
+            index: None,
+        }
+    }
+
+    fn require(self, claim: Expr) -> Result<()> {
+        if claim != Expr::Bool(true) {
+            let mut guards = self.guards.borrow_mut();
+            ensure!(guards.len() < 512, "contract definedness limit exceeded");
+            guards.push(claim);
+        }
+        Ok(())
+    }
 }
 
 fn int(e: Expr) -> Value {
@@ -56,17 +81,6 @@ fn binary(op: &BinOp, lhs: Value, rhs: Value, signed: bool) -> Result<Value> {
         let eq = x.binary(Op::Eq, y);
         return Ok(boolean(if matches!(op, Eq(_)) { eq } else { eq.negate() }));
     }
-    if matches!(op, And(_) | Or(_)) {
-        ensure!(kind == Sort::Bool, "expected boolean operands");
-        return Ok(boolean(x.binary(
-            if matches!(op, And(_)) {
-                Op::And
-            } else {
-                Op::Or
-            },
-            y,
-        )));
-    }
     ensure!(kind == Sort::Int, "expected integer operands");
     Ok(match op {
         Add(_) => int(x.binary(Op::Add, y)),
@@ -86,12 +100,11 @@ fn binary(op: &BinOp, lhs: Value, rhs: Value, signed: bool) -> Result<Value> {
 }
 
 impl Scope<'_> {
-    fn ghost(&self, name: &str, clause: &str) -> Result<Value> {
+    fn ghost(&self, name: &str, clause: &str, guards: &RefCell<Vec<Expr>>) -> Result<Value> {
         let view = View {
-            signed: self.spec.signed,
             old: true,
             ghost: true,
-            ..View::default()
+            ..View::new(self.spec.signed, guards)
         };
         let value = self
             .eval(&parse(clause)?, view)
@@ -101,53 +114,91 @@ impl Scope<'_> {
         Ok(value)
     }
 
-    pub fn validate_ghosts(&self) -> Result<()> {
+    pub(super) fn ghost_conditions(&self) -> Result<Vec<(String, Checked)>> {
+        let mut out = vec![];
         for (name, definition) in &self.spec.ghosts {
-            self.ghost(name, definition)?;
+            let checks = RefCell::default();
+            self.ghost(name, definition, &checks)?;
+            let guards = checks.into_inner();
+            if !guards.is_empty() {
+                out.push((
+                    format!("ghost {name}"),
+                    Checked {
+                        value: Expr::Bool(true),
+                        guards,
+                    },
+                ));
+            }
         }
-        Ok(())
+        Ok(out)
     }
 
-    pub fn predicate(&self, s: &str) -> Result<Expr> {
-        let view = View {
-            signed: self.spec.signed,
-            ..View::default()
-        };
-        expect(self.eval(&parse(s)?, view)?, Sort::Bool)
-            .with_context(|| format!("invalid predicate {s}"))
+    pub fn predicate(&self, s: &str) -> Result<Checked> {
+        let guards = RefCell::default();
+        let view = View::new(self.spec.signed, &guards);
+        let value = expect(self.eval(&parse(s)?, view)?, Sort::Bool)
+            .with_context(|| format!("invalid predicate {s}"))?;
+        Ok(Checked {
+            value,
+            guards: guards.into_inner(),
+        })
     }
 
-    /// Evaluate a recursion measure at the entry snapshot. A decrease is
-    /// checked separately by the caller at each recursive application.
-    pub fn measure(&self, s: &str) -> Result<Expr> {
+    /// The caller checks descent at each recursive application.
+    pub fn measure(&self, s: &str) -> Result<Checked> {
+        let guards = RefCell::default();
         let view = View {
-            signed: self.spec.signed,
             old: true,
-            ..View::default()
+            ..View::new(self.spec.signed, &guards)
         };
-        expect(self.eval(&parse(s)?, view)?, Sort::Int)
-            .with_context(|| format!("invalid recursion measure {s}"))
+        let value = expect(self.eval(&parse(s)?, view)?, Sort::Int)
+            .with_context(|| format!("invalid recursion measure {s}"))?;
+        Ok(Checked {
+            value,
+            guards: guards.into_inner(),
+        })
     }
 
-    /// A loop invariant or measure can observe current named locals and uses
-    /// the function-entry snapshot for old(arguments). Loop locals cannot
-    /// appear within old because they did not exist at entry.
-    pub fn loop_expr(&self, s: &str) -> Result<Expr> {
+    /// Loop locals cannot appear within old because they did not exist at entry.
+    pub fn loop_expr(&self, s: &str) -> Result<Checked> {
+        let guards = RefCell::default();
         let view = View {
-            signed: self.spec.signed,
             induction: true,
-            ..View::default()
+            ..View::new(self.spec.signed, &guards)
         };
-        self.eval(&parse(s)?, view)?.expr()
+        let value = self.eval(&parse(s)?, view)?.expr()?;
+        Ok(Checked {
+            value,
+            guards: guards.into_inner(),
+        })
     }
 
-    pub(super) fn type_predicate(&self, s: &str, subject: &Value, signed: bool) -> Result<Expr> {
+    pub(super) fn type_predicate(&self, s: &str, subject: &Value, signed: bool) -> Result<Checked> {
+        let guards = RefCell::default();
         let view = View {
-            signed,
             subject: Some(subject),
-            ..View::default()
+            ..View::new(signed, &guards)
         };
-        expect(self.eval(&parse(s)?, view)?, Sort::Bool)
+        let value = expect(self.eval(&parse(s)?, view)?, Sort::Bool)?;
+        Ok(Checked {
+            value,
+            guards: guards.into_inner(),
+        })
+    }
+
+    /// A right operand contributes obligations only when it is evaluated.
+    /// Its syntax and sort are always validated.
+    fn conditional(&self, e: &E, when: &Expr, view: View<'_>) -> Result<Expr> {
+        let guards = RefCell::default();
+        let scoped = View {
+            guards: &guards,
+            ..view
+        };
+        let right = expect(self.eval(e, scoped)?, Sort::Bool)?;
+        for check in guards.into_inner() {
+            view.require(when.clone().negate().binary(Op::Or, check))?;
+        }
+        Ok(right)
     }
 
     /// Return a binding, preserving reference identity until the caller
@@ -171,7 +222,7 @@ impl Scope<'_> {
         }
         if let Some(clause) = self.spec.ghosts.get(name) {
             ensure!(!view.ghost, "nested ghost reference {name}");
-            return self.ghost(name, clause);
+            return self.ghost(name, clause, view.guards);
         }
         if view.induction && !view.old {
             let mut matches = self
@@ -268,11 +319,34 @@ impl Scope<'_> {
                 }
                 _ => bail!("unsupported unary contract operator"),
             },
-            E::Binary(b) => binary(&b.op, value(&b.left)?, value(&b.right)?, view.signed)?,
+            E::Binary(b) if matches!(b.op, BinOp::And(_) | BinOp::Or(_)) => {
+                let left = pred(&b.left)?;
+                let and = matches!(b.op, BinOp::And(_));
+                let when = if and {
+                    left.clone()
+                } else {
+                    left.clone().negate()
+                };
+                let right = self.conditional(&b.right, &when, view)?;
+                boolean(left.binary(if and { Op::And } else { Op::Or }, right))
+            }
+            E::Binary(b) => {
+                let left = value(&b.left)?;
+                let right = value(&b.right)?;
+                if matches!(b.op, BinOp::Div(_) | BinOp::Rem(_)) {
+                    let divisor = expect(right.clone(), Sort::Int)?;
+                    view.require(divisor.binary(Op::Eq, Expr::Int(0)).negate())?;
+                }
+                binary(&b.op, left, right, view.signed)?
+            }
             E::MethodCall(m) if m.turbofish.is_none() => {
                 let args = m.args.iter().map(value).collect::<Result<Vec<_>>>()?;
                 let method = m.method.to_string();
-                if let E::MethodCall(get) = &*m.receiver
+                if method == "unwrap" && args.is_empty() {
+                    let (guard, payload) = models::unwrap(self.krate, &value(&m.receiver)?)?;
+                    view.require(guard)?;
+                    payload
+                } else if let E::MethodCall(get) = &*m.receiver
                     && get.method == "get"
                     && get.turbofish.is_none()
                     && get.args.len() == 1
@@ -307,7 +381,9 @@ impl Scope<'_> {
                         self.eval(&f.args[0], View { old: true, ..view })?
                     }
                     ("implies", 2) => {
-                        boolean(pred(&f.args[0])?.negate().binary(Op::Or, pred(&f.args[1])?))
+                        let left = pred(&f.args[0])?;
+                        let right = self.conditional(&f.args[1], &left, view)?;
+                        boolean(left.negate().binary(Op::Or, right))
                     }
                     ("math_sub", 2) => {
                         int(number(&f.args[0])?.binary(Op::Sub, number(&f.args[1])?))

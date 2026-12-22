@@ -260,6 +260,10 @@ impl Function<'_> {
             };
             let before = entry.measure(measure)?;
             let after = pre.measure(measure)?;
+            for g in before.guards.into_iter().chain(after.guards) {
+                st.guard(p, span, "definedness: recursive measure", g)?;
+            }
+            let (before, after) = (before.value, after.value);
             st.guard(
                 p,
                 span,
@@ -428,18 +432,46 @@ pub fn generate(
         now: &entry,
         result: None,
     };
-    facts.extend(scope.entry()?.into_iter().map(|(_, e)| e));
-    p.preconditions = facts;
+    let entry_clauses = scope.entry_clauses()?;
+    // A partial precondition must not prove its own definedness. Only
+    // independently total clauses and the type domain may discharge a guard.
+    facts.extend(
+        entry_clauses
+            .iter()
+            .filter(|(_, e)| e.guards.is_empty())
+            .map(|(_, e)| e.value.clone()),
+    );
+    p.preconditions = facts.clone();
+    for (kind, clause) in entry_clauses {
+        if clause.guards.is_empty() {
+            continue;
+        }
+        for claim in clause.guards {
+            ensure!(p.goals.len() < 4096, "obligation limit exceeded");
+            p.goals.push(Goal {
+                kind: format!("definedness: {kind}"),
+                claim,
+                span: b.span.clone(),
+                facts: facts.clone(),
+            });
+        }
+        p.preconditions.push(clause.value);
+    }
     let mut hypotheses = p.preconditions.clone();
     for hint in &s.hints {
-        let claim = scope.predicate(hint)?;
-        p.goals.push(Goal {
-            kind: format!("proof hint ({hint})"),
-            claim: claim.clone(),
-            span: b.span.clone(),
-            facts: hypotheses.clone(),
-        });
-        hypotheses.push(claim);
+        for (kind, claim) in scope
+            .predicate(hint)?
+            .clauses(format!("proof hint ({hint})"))
+        {
+            ensure!(p.goals.len() < 4096, "obligation limit exceeded");
+            p.goals.push(Goal {
+                kind,
+                claim: claim.clone(),
+                span: b.span.clone(),
+                facts: hypotheses.clone(),
+            });
+            hypotheses.push(claim);
+        }
     }
     let inputs = p.vars.len();
     Function {

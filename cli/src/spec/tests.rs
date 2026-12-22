@@ -79,20 +79,20 @@ fn loop_bindings_distinguish_current_state_from_entry_and_result() -> Result<()>
         now: &now,
         result: Some(&result),
     };
-    assert_eq!(scope.loop_expr("*a")?, Expr::Int(10));
-    assert_eq!(scope.loop_expr("n")?, Expr::Int(11));
-    assert_eq!(scope.loop_expr("count")?, Expr::Int(12));
-    assert_eq!(scope.loop_expr("old(*a)")?, Expr::Var(0));
-    assert_eq!(scope.loop_expr("old(n)")?, Expr::Var(1));
+    assert_eq!(scope.loop_expr("*a")?.value, Expr::Int(10));
+    assert_eq!(scope.loop_expr("n")?.value, Expr::Int(11));
+    assert_eq!(scope.loop_expr("count")?.value, Expr::Int(12));
+    assert_eq!(scope.loop_expr("old(*a)")?.value, Expr::Var(0));
+    assert_eq!(scope.loop_expr("old(n)")?.value, Expr::Var(1));
     assert_eq!(
-        scope.predicate("n == 11")?,
+        scope.predicate("n == 11")?.value,
         Expr::Var(1).binary(Op::Eq, Expr::Int(11))
     );
     assert!(scope.loop_expr("old(count)").is_err());
     assert!(scope.loop_expr("result").is_err());
     assert!(scope.predicate("count == 12").is_err());
-    assert_eq!(scope.measure("n")?, Expr::Var(1));
-    assert_eq!(scope.measure("*a")?, Expr::Var(0));
+    assert_eq!(scope.measure("n")?.value, Expr::Var(1));
+    assert_eq!(scope.measure("*a")?.value, Expr::Var(0));
     for invalid in ["result", "true", "n > 0", "old(n)", "count"] {
         assert!(scope.measure(invalid).is_err(), "accepted {invalid}");
     }
@@ -115,7 +115,7 @@ fn missing_loop_local_must_not_fall_back_to_an_argument() -> Result<()> {
         result: None,
     };
     assert!(scope.loop_expr("n").is_err());
-    assert_eq!(scope.loop_expr("old(n)")?, Expr::Var(1));
+    assert_eq!(scope.loop_expr("old(n)")?.value, Expr::Var(1));
     assert!(scope.predicate("old(n) == n").is_err());
     Ok(())
 }

@@ -6,7 +6,7 @@ use crate::{
     ir::{Expr, Op, Problem, Sort},
     memory::fresh_value,
     mir_data::{Body, Op as Operand, Proj, Rvalue, Term, Ty},
-    spec::Scope,
+    spec::{Checked, Scope},
 };
 use anyhow::{Context, Result, bail, ensure};
 use std::collections::{BTreeMap, BTreeSet};
@@ -198,7 +198,12 @@ impl Loop {
         }))
     }
 
-    fn evaluate(&self, f: &Function<'_>, st: &State, p: &Problem) -> Result<(Vec<Expr>, Expr)> {
+    fn evaluate(
+        &self,
+        f: &Function<'_>,
+        st: &State,
+        p: &Problem,
+    ) -> Result<(Vec<Checked>, Checked)> {
         let scope = Scope {
             krate: f.c,
             body: f.b,
@@ -215,13 +220,13 @@ impl Loop {
             .collect::<Result<Vec<_>>>()?;
         for claim in &inv {
             ensure!(
-                claim.sort(&p.vars)? == Sort::Bool,
+                claim.value.sort(&p.vars)? == Sort::Bool,
                 "expected boolean invariant"
             )
         }
         let measure = scope.loop_expr(&self.decreases)?;
         ensure!(
-            measure.sort(&p.vars)? == Sort::Int,
+            measure.value.sort(&p.vars)? == Sort::Int,
             "expected integer loop measure"
         );
         Ok((inv, measure))
@@ -237,12 +242,12 @@ impl Loop {
             "initiation"
         };
         for (i, claim) in inv.into_iter().enumerate() {
-            st.goal(
-                p,
-                span,
-                format!("loop {phase}: {}", self.invariants[i]),
-                claim,
-            )?;
+            for (kind, e) in claim.clauses(format!("loop {phase}: {}", self.invariants[i])) {
+                st.goal(p, span, kind, e)?;
+            }
+        }
+        for g in after.guards {
+            st.goal(p, span, format!("definedness: loop measure {phase}"), g)?;
         }
         if let Some(before) = &st.measure {
             st.goal(
@@ -255,7 +260,7 @@ impl Loop {
                 p,
                 span,
                 format!("loop decreases: {}", self.decreases),
-                after.binary(Op::Lt, before.clone()),
+                after.value.binary(Op::Lt, before.clone()),
             )?;
             return Ok(true);
         }
@@ -278,8 +283,14 @@ impl Loop {
             st.mem.write(&local(i), v)?;
         }
         let (assumed, measure) = self.evaluate(f, st, p)?;
-        st.facts.extend(assumed);
-        st.measure = Some(measure);
+        // Both the invariant and its definedness are established initially
+        // and on every back edge. The same holds for the measure's domain.
+        for clause in assumed {
+            st.facts.extend(clause.guards);
+            st.facts.push(clause.value);
+        }
+        st.facts.extend(measure.guards);
+        st.measure = Some(measure.value);
         Ok(false)
     }
 }

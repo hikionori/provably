@@ -1,6 +1,6 @@
 //! Invariant closure over products and active enum payloads. A tag guard is
 //! essential. Inactive variants of symbolic inputs carry arbitrary fields.
-use super::{Scope, TypeSpec};
+use super::{Checked, Scope, TypeSpec};
 use crate::{
     ir::{Expr, Op, Problem},
     memory::{Value, fresh_value},
@@ -9,7 +9,7 @@ use crate::{
 use anyhow::{Context, Result, bail, ensure};
 
 impl Scope<'_> {
-    pub(super) fn invariants(&self, exit: bool) -> Result<Vec<(String, Expr)>> {
+    pub(super) fn invariants(&self, exit: bool) -> Result<Vec<(String, Checked)>> {
         let mut out = vec![];
         if self.spec.invariants.is_empty() {
             return Ok(out);
@@ -34,7 +34,10 @@ impl Scope<'_> {
                     let claim = self
                         .type_predicate(clause, &subject, decl.signed)
                         .with_context(|| format!("invalid invariant for {name}: {clause}"))?;
-                    claim.sort(&scratch.vars)?;
+                    claim.value.sort(&scratch.vars)?;
+                    for guard in claim.guards {
+                        guard.sort(&scratch.vars)?;
+                    }
                 }
             }
         } else {
@@ -67,7 +70,7 @@ impl Scope<'_> {
         value: &Value,
         path: &str,
         guard: Option<&Expr>,
-        out: &mut Vec<(String, Expr)>,
+        out: &mut Vec<(String, Checked)>,
     ) -> Result<()> {
         let apply = |name: &str, out: &mut Vec<_>| -> Result<&TypeSpec> {
             let spec = self
@@ -80,7 +83,10 @@ impl Scope<'_> {
                     .type_predicate(clause, value, spec.signed)
                     .with_context(|| format!("invalid invariant for {name}: {clause}"))?;
                 if let Some(g) = guard {
-                    claim = g.clone().negate().binary(Op::Or, claim);
+                    claim.value = g.clone().negate().binary(Op::Or, claim.value);
+                    for guard in &mut claim.guards {
+                        *guard = g.clone().negate().binary(Op::Or, guard.clone());
+                    }
                 }
                 ensure!(out.len() < 4096, "invariant expansion limit");
                 out.push((format!("invariant {path} #{} ({clause})", i + 1), claim));

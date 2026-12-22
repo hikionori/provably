@@ -242,6 +242,24 @@ impl Specification {
     }
 }
 
+/// Expressions are total in the backends. Each partial operation in a
+/// specification also produces an independent definedness obligation.
+#[derive(Debug)]
+pub struct Checked {
+    pub value: Expr,
+    pub guards: Vec<Expr>,
+}
+
+impl Checked {
+    pub fn clauses(self, name: String) -> impl Iterator<Item = (String, Expr)> {
+        let label = format!("definedness: {name}");
+        self.guards
+            .into_iter()
+            .map(move |e| (label.clone(), e))
+            .chain([(name, self.value)])
+    }
+}
+
 pub struct Scope<'a> {
     pub krate: &'a Crate,
     pub body: &'a Body,
@@ -254,8 +272,16 @@ pub struct Scope<'a> {
 
 impl Scope<'_> {
     pub fn entry(&self) -> Result<Vec<(String, Expr)>> {
-        self.validate_ghosts()?;
+        Ok(self
+            .entry_clauses()?
+            .into_iter()
+            .flat_map(|(name, e)| e.clauses(name))
+            .collect())
+    }
+
+    pub fn entry_clauses(&self) -> Result<Vec<(String, Checked)>> {
         let mut out = self.invariants(false)?;
+        out.extend(self.ghost_conditions()?);
         for (kind, clauses) in [
             ("requires", &self.spec.requires),
             ("assumes", &self.spec.assumes),
@@ -268,7 +294,11 @@ impl Scope<'_> {
     }
 
     pub fn exit(&self) -> Result<Vec<(String, Expr)>> {
-        let mut out = self.invariants(true)?;
+        let mut out = self
+            .invariants(true)?
+            .into_iter()
+            .flat_map(|(name, e)| e.clauses(name))
+            .collect::<Vec<_>>();
         if self.spec.safety {
             let value = self.result.context("missing safety return")?;
             let claim = match value {
@@ -284,13 +314,16 @@ impl Scope<'_> {
             out.push(("checked return domain".to_string(), claim));
         }
         for field in &self.spec.frames {
-            out.push((
-                format!("frame ({field})"),
-                self.predicate(&format!("({field}) == old({field})"))?,
-            ));
+            out.extend(
+                self.predicate(&format!("({field}) == old({field})"))?
+                    .clauses(format!("frame ({field})")),
+            );
         }
         for (i, s) in self.spec.ensures.iter().enumerate() {
-            out.push((format!("ensures #{} ({s})", i + 1), self.predicate(s)?));
+            out.extend(
+                self.predicate(s)?
+                    .clauses(format!("ensures #{} ({s})", i + 1)),
+            );
         }
         Ok(out)
     }
