@@ -325,7 +325,9 @@ impl Target {
             "lib.json".to_owned()
         };
         let path = output.join(&self.package).join(file);
-        let krate = driver::read(&path).context("missing or invalid compiler capture")?;
+        let krate = driver::read(&path).context(
+            "missing or invalid compiler capture, rebuild with scripts/bootstrap-driver.sh",
+        )?;
         ensure!(
             krate.name == self.name.replace('-', "_"),
             "unexpected crate name {}",
@@ -352,14 +354,10 @@ pub fn compile(options: &Options, project: &Project) -> Result<Vec<Crate>> {
         "-Zchecksum-freshness",
     ]);
     driver::configure(&mut cmd, &output)?;
-    // A fresh, otherwise inert dump path forces the selected units through the
-    // wrapper even on a warm build. Never use a --cfg nonce: that could select
-    // different source code. Dependencies retain Cargo's incremental reuse.
-    let flags = serde_json::json!([
-        format!("-Zdump-mir-dir={}.mir", output.display()),
-        "-Coverflow-checks=yes",
-        "-Zmir-opt-level=0"
-    ]);
+    // The wrapper records PROVABLY_OUTPUT as a rustc environment dependency.
+    // Each temporary output path forces fresh captures, without changing cfg
+    // or accumulating a new Cargo artifact name for every verification run.
+    let flags = serde_json::json!(["-Coverflow-checks=yes", "-Zmir-opt-level=0"]);
     for pkg in project
         .targets
         .iter()

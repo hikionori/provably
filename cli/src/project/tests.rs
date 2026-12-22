@@ -265,7 +265,10 @@ fn real_capture_binds_module_edits_cfg_and_build_scripts() -> Result<()> {
     assert!(!bodies.iter().any(|b| b.name.ends_with("strict_only")));
     assert_eq!(before, compile(&opts, &p)?);
     let nested = dir.path().join("math/src/nested.rs");
+    // Even an edit with identical byte length and file timestamp must be visible.
+    let stamp = fs::metadata(&nested)?.modified()?;
     fs::write(&nested, "pub fn calculate(x: u8) -> u8 { 0 }")?;
+    fs::File::open(&nested)?.set_modified(stamp)?;
     assert_ne!(before, compile(&opts, &p)?);
     opts.workspace = true;
     let workspace = discover(&opts)?;

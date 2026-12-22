@@ -1,0 +1,267 @@
+//! Full Cargo + proc macro + compiler + solver boundary. Run with --include-ignored.
+use serde_json::Value;
+use std::{
+    fs,
+    path::{Path, PathBuf},
+    process::{Command, Output},
+};
+
+const BANK: &str = r#"use provably::prelude::*;
+
+#[requires(amount <= balance)]
+#[ensures(result + amount == balance)]
+pub fn withdraw(balance: u64, amount: u64) -> u64 { balance - amount }
+
+#[ensures(result == x)]
+pub fn leaf(x: u8) -> u8 { x }
+
+#[ensures(result == x)]
+pub fn via(x: u8) -> u8 { leaf(x) }
+"#;
+
+struct Workspace {
+    _tmp: tempfile::TempDir,
+    root: PathBuf,
+    cache: PathBuf,
+}
+
+impl Workspace {
+    fn new() -> Self {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("sample workspace");
+        let cache = tmp.path().join("user-cache");
+        let write = |file: &str, source: &str| {
+            let path = root.join(file);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, source).unwrap();
+        };
+        let lib = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+        write(
+            "Cargo.toml",
+            r#"[workspace]
+members = ["ledger", "client"]
+default-members = ["ledger"]
+resolver = "3"
+
+[workspace.metadata.provably]
+jobs = 2
+max-steps = 256
+"#,
+        );
+        for pkg in ["ledger", "client"] {
+            let extra = if pkg == "client" {
+                r#"[[bin]]
+name = "dormant"
+path = "src/optional.rs"
+required-features = ["strict"]
+"#
+            } else {
+                ""
+            };
+            write(
+                &format!("{pkg}/Cargo.toml"),
+                &format!(
+                    r#"[package]
+name = "{pkg}"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+provably = {{ path = {lib:?} }}
+
+[features]
+strict = []
+{extra}"#
+                ),
+            );
+        }
+        write(
+            "ledger/src/lib.rs",
+            r#"pub mod bank;
+#[cfg(feature = "strict")]
+#[provably::ensures(result == x)]
+pub fn gated(x: u8) -> u8 { 0 }
+"#,
+        );
+        write("ledger/src/bank.rs", BANK);
+        write(
+            "client/src/main.rs",
+            r#"fn main() { assert_eq!(leaf(1), 1) }
+#[provably::ensures(result == x)]
+fn leaf(x: u8) -> u8 { x }
+"#,
+        );
+        write(
+            "client/src/optional.rs",
+            r#"fn main() {}
+#[provably::ensures(result == x)]
+fn optional(x: u16) -> u16 { x }
+"#,
+        );
+        Self {
+            _tmp: tmp,
+            root,
+            cache,
+        }
+    }
+
+    fn command(&self) -> Command {
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_cargo-provably"));
+        cmd.arg("provably")
+            .current_dir(&self.root)
+            .env("CARGO_NET_OFFLINE", "true")
+            .env("CARGO_TARGET_DIR", self.root.join("target"))
+            .env("XDG_CACHE_HOME", &self.cache);
+        cmd
+    }
+
+    fn check(&self, args: &[&str], success: bool) -> Vec<Value> {
+        let out = self
+            .command()
+            .args(["check", "--format", "json", "--backend", "z3"])
+            .args(args)
+            .output()
+            .unwrap();
+        let log = output(&out);
+        assert_eq!(out.status.success(), success, "{args:?} {log}");
+        let doc: Value = serde_json::from_slice(&out.stdout).unwrap_or_else(|_| panic!("{log}"));
+        assert_eq!(doc["schema_version"], 1);
+        let rows = doc["results"].as_array().unwrap();
+        assert!(!rows.is_empty(), "{log}");
+        assert_eq!(
+            rows.iter().all(|r| r["status"] == "Proven"),
+            success,
+            "{log}"
+        );
+        rows.clone()
+    }
+}
+
+fn output(out: &Output) -> String {
+    format!(
+        "{}\n{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    )
+}
+
+fn report<'a>(rows: &'a [Value], suffix: &str) -> &'a Value {
+    rows.iter()
+        .find(|r| r["function"].as_str().unwrap().ends_with(suffix))
+        .unwrap_or_else(|| panic!("{suffix} not in {rows:?}"))
+}
+
+#[test]
+#[ignore = "requires the pinned driver and Z3"]
+fn cache_rechecks_dependencies_and_tracks_mutated_modules() {
+    let mut ws = Workspace::new();
+    let first = ws.check(&[], true);
+    assert_eq!(first.len(), 3);
+    assert!(first.iter().all(|r| r["cached"] == false));
+    let warm = ws.check(&["--locked"], true);
+    assert!(warm.iter().all(|r| r["cached"] == true), "{warm:?}");
+    let fresh = ws.check(&["--no-cache", "--function", "bank::withdraw"], true);
+    assert_eq!(fresh.len(), 1);
+    assert_eq!(fresh[0]["cached"], false);
+    let bank = ws.root.join("ledger/src/bank.rs");
+    fs::write(&bank, BANK.replace("balance - amount", "0")).unwrap();
+    let changed = ws.check(&[], false);
+    assert_eq!(report(&changed, "::withdraw")["cached"], false);
+    assert_eq!(report(&changed, "::via")["cached"], true);
+    fs::write(&bank, BANK.replace("{ x }", "{ 0 }")).unwrap();
+    let failed = ws.check(&["--function", "via"], false);
+    assert_eq!(report(&failed, "::via")["status"], "Blocked");
+    assert_eq!(report(&failed, "::via")["cached"], false);
+    assert_ne!(report(&failed, "::leaf")["status"], "Proven");
+    fs::write(&bank, BANK).unwrap();
+    let sentinel = ws.root.join("target/user-data");
+    fs::write(&sentinel, "keep").unwrap();
+    let cleaned = ws.command().arg("clean").output().unwrap();
+    assert!(cleaned.status.success(), "{}", output(&cleaned));
+    assert_eq!(fs::read_to_string(sentinel).unwrap(), "keep");
+    assert!(ws.check(&[], true).iter().all(|r| r["cached"] == false));
+    ws.cache = ws.root.join("target/fake-home");
+    assert!(ws.check(&[], true).iter().all(|r| r["cached"] == false));
+    assert!(!ws.cache.join("provably-z3-v1").exists());
+}
+
+#[test]
+#[ignore = "requires the pinned driver and Z3"]
+fn active_features_and_explicit_workspace_requests_match_the_compiled_crates() {
+    let ws = Workspace::new();
+    let rows = ws.check(&["--workspace"], true);
+    assert_eq!(rows.len(), 4);
+    assert!(
+        rows.iter()
+            .any(|r| r["function"] == "client::bin::client::leaf")
+    );
+    ws.check(&["--workspace", "--function", "leaf"], false);
+    let explicit = ws.check(
+        &[
+            "--workspace",
+            "--function",
+            "ledger::lib::ledger::bank::leaf",
+        ],
+        true,
+    );
+    assert_eq!(explicit.len(), 1);
+    ws.check(&["--package", "missing"], false);
+    ws.check(&["--lib", "--function", "missing"], false);
+    ws.check(&["--package", "client", "--bin", "dormant"], false);
+    let active = ws.check(
+        &[
+            "--package",
+            "client",
+            "--bin",
+            "dormant",
+            "--features",
+            "strict",
+        ],
+        true,
+    );
+    assert_eq!(active.len(), 1);
+    assert_eq!(active[0]["function"], "client::bin::dormant::optional");
+    let mutant = ws.check(
+        &["--package", "ledger", "--lib", "--features", "strict"],
+        false,
+    );
+    assert_ne!(report(&mutant, "::gated")["status"], "Proven");
+    fs::write(ws.root.join("client/src/main.rs"), "fn main() {}").unwrap();
+    ws.check(&["--workspace"], false);
+}
+
+#[test]
+#[ignore = "requires the pinned driver, Z3, AnTT and antt-core"]
+fn cargo_subcommand_defaults_to_antt_and_rechecks_the_selected_module() {
+    let ws = Workspace::new();
+    let cli = Path::new(env!("CARGO_BIN_EXE_cargo-provably"));
+    let inherited = std::env::var_os("PATH").unwrap();
+    let path =
+        std::iter::once(cli.parent().unwrap().to_owned()).chain(std::env::split_paths(&inherited));
+    let mut cmd = Command::new("cargo");
+    cmd.current_dir(&ws.root)
+        .env("CARGO_NET_OFFLINE", "true")
+        .env("CARGO_TARGET_DIR", ws.root.join("target"))
+        .env("XDG_CACHE_HOME", &ws.cache)
+        .env("PATH", std::env::join_paths(path).unwrap())
+        .args(["provably", "--function", "withdraw", "--format", "json"]);
+    let proved = cmd.output().unwrap();
+    assert!(proved.status.success(), "{}", output(&proved));
+    let doc: Value = serde_json::from_slice(&proved.stdout).unwrap();
+    let rows = doc["results"].as_array().unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0]["function"], "ledger::lib::ledger::bank::withdraw");
+    assert_eq!(rows[0]["backend"], "antt");
+    assert_eq!(rows[0]["status"], "Proven");
+    assert_eq!(rows[0]["cached"], false);
+    fs::write(
+        ws.root.join("ledger/src/bank.rs"),
+        BANK.replace("balance - amount", "0"),
+    )
+    .unwrap();
+    let mutant = cmd.output().unwrap();
+    assert!(!mutant.status.success(), "{}", output(&mutant));
+    let doc: Value = serde_json::from_slice(&mutant.stdout).unwrap();
+    assert_ne!(doc["results"][0]["status"], "Proven");
+    assert!(doc["results"][0]["counterexample"].is_object());
+}
