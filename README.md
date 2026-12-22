@@ -1,6 +1,8 @@
 # Provably
 
-Provably checks contracts on Rust functions. It uses a pinned Rust compiler to extract typed control flow, generates mathematical verification conditions and checks them with [AnTT](https://github.com/anthropics/rattle/tree/3237c1496bb7566637d2bacf51c67d8c984d4e56/antt). An explicit Z3 mode is available for faster feedback.
+Provably checks whether Rust functions in a [supported subset](docs/SUPPORTED_RUST.md) satisfy their contracts and avoid modeled panics for every input meeting their preconditions.
+
+**Experimental.** Provably is an independent project using [AnTT from Anthropic’s Rattle repository](https://github.com/anthropics/rattle/tree/3237c1496bb7566637d2bacf51c67d8c984d4e56/antt). No endorsement by Anthropic is implied.
 
 ```rust
 use provably::prelude::*;
@@ -13,9 +15,9 @@ pub fn withdraw(balance: u64, amount: u64) -> u64 {
 }
 ```
 
-For every pair of machine integers satisfying the precondition, the subtraction must be safe and both postconditions must hold. Ordinary compilation erases the static checks. Running the verifier is a separate step. This is an experimental framework for a [restricted Rust subset](docs/VERIFICATION_MODEL.md).
+For any withdrawal up to the current balance, the subtraction must be safe, adding the amount back must recover the balance, and the account cannot gain money. Static annotations add no runtime checks. Run the verifier explicitly to check them.
 
-[Install locally](docs/INSTALL.md) · [Follow the ledger tutorial](examples/ledger/README.md) · [Check current coverage](docs/IMPLEMENTATION_STATUS.md) · [Review trust assumptions](docs/TRUST_MODEL.md)
+[Quickstart](QUICKSTART.md) · [Installation](docs/INSTALL.md) · [Ledger tutorial](examples/ledger/README.md) · [Soundness evidence](docs/SOUNDNESS_AUDIT.md) · [Benchmarks](docs/BENCHMARKS.md) · [Real projects](docs/REAL_WORLD_EVALUATION.md)
 
 ## Try it locally
 
@@ -24,33 +26,56 @@ Use Linux x86-64 with rustup, a C toolchain, curl, tar, Python 3 and pip. Allow 
 ```sh
 git clone --branch feat/antt-verifier https://github.com/hikionori/provably.git
 cd provably
-bash scripts/bootstrap.sh
-cargo build --workspace --release --locked
-export PATH="$PWD/target/release:$PATH"
+bash scripts/install.sh
+prefix="${CARGO_HOME:-$HOME/.cargo}"
+export PATH="$prefix/bin:$PATH"
+export RUSTUP_TOOLCHAIN=nightly-2026-08-15
+unset PROVABLY_DRIVER Z3 ANTT
+bundle=$(realpath "$prefix/libexec/provably/current")
 cargo provably doctor
-cargo provably samples/valid.rs
-cargo provably check samples/induction.rs --backend z3 --timings
-cargo provably samples/invalid.rs --format json   # expected exit 1
+cargo provably check samples/valid.rs --function withdraw
 ```
 
-The bootstrap builds the compiler adapter and only the required AnTT tools. It installs a checksum-pinned Z3 binary for entry feasibility and witness generation. Tool paths can be set explicitly using `PROVABLY_DRIVER`, `ANTT` (the AnTT workspace) and `Z3` (the executable).
+The local installer builds a versioned bundle, provisions the pinned Rust nightly if needed and checks both a proof and a replay before activation. The crates are unpublished. See [installation](docs/INSTALL.md) for isolated prefixes, offline reuse and upgrades.
 
-For a versioned local installation, use `bash scripts/install.sh` in the checkout. It builds the same tools, stages a copy of the marker crate and verifies a proof before activation. Follow the [installation instructions](docs/INSTALL.md) for prerequisites, an isolated prefix and offline reuse. Registry installation is unavailable while the crates remain unpublished.
+The [withdrawal](samples/valid.rs) gives the following result. Three other functions in the file are outside this selection.
+
+```text
+PROVED withdraw · 4 obligations · antt · L3 · strict · KernelChecked
+```
+
+Now try the [incorrect implementation](samples/invalid.rs). It returns zero whenever `amount < balance`. The following command exits 1.
+
+```sh
+cargo provably check samples/invalid.rs --function wrong
+```
+
+An excerpt from one run shows a valid input and its actual return value.
+
+```text
+UNPROVED wrong · PV0001 Disproven · samples/invalid.rs:8:2 · strict · ConcreteCounterexample
+  bb4 ensures #1 (result + amount == balance)
+  Replayed inputs · amount = 0, balance = 1
+  Compiled Rust returned 0u8 and violated a postcondition.
+  The only return value satisfying the contract for these inputs is 1u8 (Z3).
+```
+
+Withdrawing nothing should leave the balance unchanged. Returning `balance - amount` on both branches fixes the error. A solver can choose different inputs. A failed proof alone leaves the question open.
 
 ## Adopt in a Rust project
 
-The crates are unpublished. With the checkout built and its CLI on PATH, run the following in a Rust library project. Use the absolute checkout path and put the example function in the library.
+From a Rust library project in the same shell, add the local marker crate, then put the example function in the library. The [quickstart](QUICKSTART.md) includes a disposable project and a repair exercise.
 
 ```sh
-cargo add provably --path /path/to/provably
+cargo add provably --path "$bundle/provably"
 cargo provably
 cargo provably check --function withdraw --coverage
-cargo provably check --workspace --format json --backend z3 --no-cache
+cargo provably check --workspace --format json --mode fast --no-cache
 ```
 
 Cargo mode uses active features, modules and targets. It checks annotated functions and verifies their local dependencies. An empty target, ambiguous function or unverified callee cannot produce an unconditional success. Use `--coverage` to see which compiler bodies were outside the selection. Standalone mode expects a self-contained file with explicit markers on each function. See [Cargo integration](docs/CARGO.md).
 
-Try the included workspace with a library that calls a second library. The [tutorial](examples/ledger/README.md) walks through a state invariant, a failed dependency, a concrete regression and a repair under the original reviewed contract.
+Back in the Provably checkout, try the included workspace with a library that calls a second library. The [tutorial](examples/ledger/README.md) walks through a state invariant, a failed dependency, a concrete regression and a repair under the original reviewed contract.
 
 ```sh
 cargo provably check --workspace --locked --manifest-path examples/ledger/Cargo.toml --coverage
@@ -58,6 +83,20 @@ python3 -I scripts/test-ledger.py
 ```
 
 Use `#[verify]` for a supported safety-only return. Use `#[requires(...)]` and `#[ensures(...)]` for functional properties. Every `#[assumes(...)]` restricts the theorem and must be established by verified callers. Specifications use mathematical arithmetic. Unsigned-only signatures retain truncated subtraction in the logic. Use `math_sub(a,b)` for ordinary integer subtraction or `nat_sub(a,b)` to truncate at zero. Rust body arithmetic always has separate machine safety checks. For optional runtime assertions on scalar functions, see [runtime contracts](src/lib.rs).
+
+## Choose the assurance you need
+
+A pinned Rust compiler supplies typed control flow. Provably extracts contracts and generates mathematical obligations for each selected function and its dependencies. All three modes use Z3 to check that the entry conditions are satisfiable.
+
+| Mode | Evidence on success | What happens |
+| --- | --- | --- |
+| `strict`, the default | `KernelChecked` | AnTT proves the generated declarations and `antt-core` rechecks the artifacts. |
+| `fast` | `SolverVerified` | Z3 refutes each negated obligation. A matching private cache can reuse successful queries. |
+| `hybrid` | `KernelChecked` | Z3 screens for failures before the same AnTT proof and core recheck required by strict mode. |
+
+Use `--mode fast` for solver feedback, or `--mode hybrid` to screen for failures while requiring kernel evidence on success. The aliases `--backend antt` and `--backend z3` select strict and fast respectively. An inconclusive strict check stays inconclusive.
+
+[Levels](docs/VERIFICATION_MODEL.md) describe scope separately. L0 is ordinary compilation and L1 is opt-in runtime checking. L2 covers modeled safety. L3 adds a functional postcondition. L4 covers a verified functional contract with dependencies or checked state invariants or frames. L5 records recheckable artifacts for a selected subject. A proof concerns the generated obligations for the selected configuration. The [trust model](docs/TRUST_MODEL.md) includes the translation from Rust and both proof interfaces.
 
 ## Read a result
 
@@ -72,9 +111,23 @@ Use `#[verify]` for a supported safety-only return. Use `#[requires(...)]` and `
 
 Exit 0 requires every result to be Proven. Exit 1 covers Disproven and Unknown. Exit 2 covers unsupported input, blockers, usage and tool errors. Use `cargo provably explain PV0006` for diagnostic guidance. For tools, choose `--format json` or `--format sarif`.
 
-AnTT checks fresh declarations and `antt-core` rechecks their artifacts. `--backend z3` trusts an SMT solver and does not claim a kernel proof. No result certifies a compiled binary, other configurations or unselected code. See the [trust model](docs/TRUST_MODEL.md) and [implementation status](docs/IMPLEMENTATION_STATUS.md).
+Add `--verbose` for mathematical premises and claims, `--timings` for phase totals or `--format json --trace` for generated paths and obligations. No result certifies a compiled binary, other configurations or unselected code.
 
 Use `--no-replay` to inspect candidate values without executing the witness. Standalone files enable scalar replay by default. Explicit `--replay` also allows supported arrays, tuples and shared inputs, or a freshly built eligible Cargo library. Only run trusted code. See [replay](docs/REPLAY.md) for examples and [integration tools](docs/INTEGRATIONS.md) for the report schema, editor, LSP, MCP, agent skills and regression generation.
+
+## Where it fits
+
+Start with small integer algorithms or state transitions with clear boundaries. The verifier supports selected arithmetic, branches, structs, borrows, loops with induction, concrete generic instances and a limited set of collection operations. Unsafe code, arbitrary heap effects, escaping borrows, floating point and dynamic dispatch lie outside the model. Read the [supported Rust guide](docs/SUPPORTED_RUST.md) and [limitations](docs/LIMITATIONS.md) before selecting a project.
+
+In [seven published libraries](docs/REAL_WORLD_EVALUATION.md), 49 of 154 inspected functions reached the verification representation. With contracts added, 17 received functional proofs without changing their bodies. The [audit](docs/SOUNDNESS_AUDIT.md) and [independent translation checks](validation/correspondence/README.md) measure different properties on finite corpora.
+
+| Approach | What to compare |
+| --- | --- |
+| Rust unit and property tests | Tests observe specific executions, including behavior outside this subset. Keep them alongside proofs, especially for integration and assumptions at API boundaries. |
+| [Kani](https://github.com/model-checking/kani/blob/8ce0d94a9885348d4df3b84a1e7a0c5c44ba6995/README.md) | Bit-precise model checking uses verification harnesses. Provably uses contracts, explicit machine-range checks and inductive rules for admitted loops. |
+| [Verus](https://github.com/verus-lang/verus/blob/462108d3a767b9538586c705bf3e5b523518f6b8/README.md) and [Flux](https://github.com/flux-rs/flux/blob/94a22733fc198adc88b5f84855c2846dea4874d6/README.md) | Verus supports proof code and solver-backed specifications. Flux uses refinement types. Provably exposes Rust attributes and a choice of solver or kernel evidence. |
+
+These comparisons use the projects’ documentation. We have no head-to-head performance or coverage measurements. See [engineering decisions](docs/DECISIONS.md).
 
 ## Examples
 
@@ -111,7 +164,12 @@ The first recheck covers saved formulas. The last command also compiles the sele
 
 ## Development
 
+Start from a trusted checkout. [Contributing](CONTRIBUTING.md) describes the compiler adapter, proof tools, tests and review policy.
+
 ```sh
+bash scripts/bootstrap.sh
+cargo build --workspace --locked --release
+export PATH="$PWD/target/release:$PATH"
 rustup component add --toolchain nightly-2026-08-15 rustfmt clippy
 rustup target add i686-unknown-linux-gnu --toolchain nightly-2026-08-15
 cargo fmt --all --check
@@ -130,4 +188,4 @@ The compiler adapter is a separate workspace. Rebuild it with `bash scripts/boot
 
 [Migration](docs/MIGRATION.md) · [Adversarial review](docs/ADVERSARIAL_REVIEW.md) · [Engineering decisions](docs/DECISIONS.md) · [Release readiness](docs/RELEASE_READINESS.md)
 
-Apache-2.0. AnTT and Z3 have their own licenses. This project is independent of Anthropic.
+[Apache-2.0](LICENSE). AnTT and Z3 have their own licenses. See [security reporting](SECURITY.md) and the [changelog](CHANGELOG.md).

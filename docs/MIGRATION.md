@@ -47,6 +47,18 @@ gate. Pin a reviewed commit when sharing a project.
 
 ## Updating existing development installations
 
+`--backend antt` still selects strict mode. `--backend z3` still selects
+fast mode. Use `--mode hybrid` for the optional screening experiment.
+Supply one selector. Review records for strict and hybrid checks are
+distinct even though both require the same evidence on success. A legacy
+AnTT record without a mode retains its original strict meaning.
+
+Cargo artifact binding version 2 records the effective feature set and
+target along with the compiler capture. Standalone binding remains at
+version 1. Regenerate older Cargo evidence before using `--against`.
+An exported mathematical problem can also differ after normalization
+even if the contract text is unchanged.
+
 Install a new version beside the old bundle. Update pinned marker paths
 and lockfiles explicitly. Remove stale `PROVABLY_DRIVER`, `Z3` and `ANTT`
 overrides. Rebuild and recapture the selected program. Cached Z3 entries
@@ -59,6 +71,13 @@ an export. The version 1 [JSON report](../integrations/schema/verification-v1.sc
 has additive fields. Preserve full-width integers as strings. Readers of
 explicit replay must accept structured arrays, tuples and shared inputs or
 decline to generate a regression.
+
+Use `mode` and `provenance` to identify the requested policy and obtained
+evidence. Require `KernelChecked` on strict and hybrid successes. Count
+functions from the coverage rows, since diagnostics can also describe
+an empty target. Check `exit_invariant_goals` to distinguish an assumed
+input invariant from an actual exit check. A single failed replay may
+now be followed by a confirmed failure on another open goal.
 
 Review old specification locks against the new report. The workspace
 guard checks the target, feature set, pointer width and transitive logical

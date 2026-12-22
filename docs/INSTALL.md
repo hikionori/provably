@@ -65,8 +65,8 @@ Per-profile Rust flags are disabled for host tool builds. Remove any
 `profile.*.rustflags` settings from inherited Cargo configuration if
 bootstrap rejects them. They can turn off compiler overflow checks even
 when the Cargo unit graph reports that its profile enables them. The
-installer exercises the effective compiler configuration with a disposable
-probe in [the installation tests](../validation/install/compiler.sh).
+[installation tests](../validation/install/compiler.sh) also exercise the
+effective compiler configuration with a disposable probe.
 
 * [Compiler pins](../scripts/compiler-pins) specify full Rust and Cargo commit hashes. Bootstrap reuses or provisions `nightly-2026-08-15` with `rustc-dev` and `llvm-tools-preview`, checks both commits and builds through Rustup with the selected compiler. Keep that toolchain installed. The adapter loads compiler libraries from Rustup. Ordinary application builds can use their own compatible toolchain.
 * [Bootstrap](../scripts/bootstrap.sh) checks the Rattle archive at `3237c1496bb7566637d2bacf51c67d8c984d4e56`, compares extracted sources with any cached tree and verifies the Z3 4.15.4.0 executable. New wheel downloads require the pinned wheel digest. The CLI, adapter and AnTT builds use lockfiles.

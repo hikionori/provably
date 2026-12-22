@@ -45,12 +45,21 @@ can invalidate the result. No external solver answer replaces a failed AnTT
 proof. See [AnTT evidence and limitations](ANTT.md), including what the
 second kernel checks and its limits on native operations and sealed bodies.
 
-**Z3.** Explicit `--backend z3` additionally trusts the SMT solver to refute
+**Z3.** Fast mode (`--mode fast` or `--backend z3`) additionally trusts the SMT solver to refute
 each negated goal. It does not produce a core-checked proof. Successful Z3
 entries can be reused only after fresh compilation, dependency validation and
 regeneration of the identical problem under the same executable digests.
 The cache assumes a trusted account. Use `--no-cache` for independent checks.
 The [Cargo guide](CARGO.md#incremental-z3-checks) gives its location and scope.
+
+**Hybrid.** A satisfiable negated obligation suppresses the AnTT attempt
+for that function and enables candidate search. A spurious answer can
+prevent success. Neither an unsatisfiable nor an inconclusive screen can
+grant a proof. Every hybrid success follows the full AnTT path. The
+reported `backend` identifies the requested proof engine. Check
+`provenance` for the evidence actually obtained, including on failures.
+An optional required return value on a replay is inferred by Z3 in
+every mode.
 
 **Stored evidence.** `recheck DIR` rechecks the saved mathematical bundle.
 It does not verify the current Rust checkout or re-establish the feasibility
