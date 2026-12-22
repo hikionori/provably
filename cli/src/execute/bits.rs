@@ -187,3 +187,6 @@ pub(super) fn shift(
     };
     Ok((result, Expr::Bool(true)))
 }
+
+#[cfg(test)]
+mod tests;
