@@ -1,3 +1,5 @@
+mod human;
+
 use crate::{
     execute::Flow,
     ir::Problem,
@@ -296,16 +298,7 @@ pub fn output(
                         r.provenance,
                         r.message
                     );
-                    if let Some(model) = &r.counterexample {
-                        eprintln!(
-                            "  {} {model:?}",
-                            if r.replay.is_some() {
-                                "replayed"
-                            } else {
-                                "candidate"
-                            }
-                        )
-                    }
+                    human::failure(r);
                 }
                 if let Some(dir) = &r.artifact {
                     println!("  L5 formula artifact {dir}");
@@ -317,8 +310,19 @@ pub fn output(
                         r.specification.invariants.join(", ")
                     );
                 }
-                if !r.assumptions.is_empty() {
-                    eprintln!("  {} assumptions: {}", r.function, r.assumptions.join(", "));
+                if !r.specification.requires.is_empty() {
+                    eprintln!(
+                        "  {} requires · {}",
+                        r.function,
+                        r.specification.requires.join(", ")
+                    );
+                }
+                if !r.specification.assumes.is_empty() {
+                    eprintln!(
+                        "  {} trusted assumptions · {}",
+                        r.function,
+                        r.specification.assumes.join(", ")
+                    );
                 }
                 if !r.dependencies.is_empty() {
                     eprintln!(
@@ -327,6 +331,17 @@ pub fn output(
                         r.dependencies.join(", ")
                     );
                 }
+                if let Some(trace) = &r.trace {
+                    human::obligations(r, trace);
+                }
+            }
+            if reports
+                .iter()
+                .any(|r| r.provenance == Provenance::SolverVerified)
+            {
+                eprintln!(
+                    "Fast mode trusts Z3 for these proofs. Use --mode strict for independently rechecked AnTT evidence."
+                );
             }
             for c in coverage {
                 if show_coverage || !c.omitted.is_empty() {
@@ -336,6 +351,11 @@ pub fn output(
                     );
                     if show_coverage && !c.omitted.is_empty() {
                         eprintln!("  outside selection: {}", c.omitted.join(", "));
+                    } else if !c.omitted.is_empty() {
+                        eprintln!(
+                            "  {} outside selection · use --coverage to list them",
+                            c.omitted.len()
+                        );
                     }
                 }
             }

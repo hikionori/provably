@@ -91,11 +91,74 @@ fn real_backend() {
         "UNPROVED overflow",
         "arithmetic safety",
         "18446744073709551615",
+        "Compiled Rust panicked.",
         "UNPROVED wrong",
         "ensures #1",
+        "Compiled Rust returned 0u8",
+        "The only return value satisfying the contract",
     ] {
         assert!(failures.contains(part), "{failures}");
     }
+}
+
+#[test]
+#[ignore = "requires driver and Z3"]
+fn human_report_separates_solver_evidence_replays_and_unconfirmed_inputs() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("explain.rs");
+    let run = |input: &str, flags: &[&str], expected: i32| {
+        fs::write(&file, input).unwrap();
+        let out = Command::new(env!("CARGO_BIN_EXE_cargo-provably"))
+            .arg(&file)
+            .args(["--mode", "fast"])
+            .args(flags)
+            .output()
+            .unwrap();
+        let text = String::from_utf8([out.stdout, out.stderr].concat()).unwrap();
+        assert_eq!(out.status.code(), Some(expected), "{text}");
+        text
+    };
+    let mutant = "#[ensures(result==x)] fn edge(x:u8)->u8{if x==255 {0} else {x}}";
+    let normal = run(mutant, &[], 1);
+    for message in ["Replayed inputs · x = 255", "returned 0u8", "is 255u8 (Z3)"] {
+        assert!(normal.contains(message), "{normal}");
+    }
+    assert!(!normal.contains("Normalized obligations"));
+    let open = run(mutant, &["--verbose", "--no-replay"], 1);
+    for message in [
+        "Unconfirmed candidate · x = 255",
+        "open goal",
+        "v0 = x",
+        "given ",
+        "show  ",
+        "bb0 →",
+    ] {
+        assert!(open.contains(message), "{open}");
+    }
+    assert!(!open.contains("Compiled Rust returned"));
+    let proven = run(
+        "#[ensures(result==x)] fn edge(x:u8)->u8{x}",
+        &["--verbose"],
+        0,
+    );
+    assert!(proven.contains("Fast mode trusts Z3") && proven.contains("SolverVerified"));
+    assert!(!proven.contains("open goal"));
+    let unsupported = run("#[ensures(result==x)] fn identity(x:f32)->f32{x}", &[], 2);
+    assert!(
+        unsupported.contains("Floating-point rounding"),
+        "{unsupported}"
+    );
+    let empty = run(
+        "#[requires(x>3)] #[requires(x<=3)] #[ensures(result==x)] fn f(x:u8)->u8{x}",
+        &[],
+        2,
+    );
+    assert!(
+        empty.contains("PV0006") && empty.contains("No input satisfies"),
+        "{empty}"
+    );
+    let json = run(mutant, &["--verbose", "--format", "json"], 2);
+    assert!(json.contains("--trace --format json"), "{json}");
 }
 
 #[test]

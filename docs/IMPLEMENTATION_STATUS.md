@@ -28,7 +28,11 @@ kept the original link-count check intact across 550 repeated test runs.
 The [three modes](VERIFICATION_MODEL.md#modes-and-proof-provenance)
 now report explicit provenance. The mode tests exercised a rejected
 kernel, unknown screening, mixed batches and changed certificate bindings.
-Profiling, installation and applicability measurements, the complete
+Doctor now checks a valid proof and a deliberately failing boundary.
+The text report shows compiled outcomes and separates candidate inputs
+from confirmed witnesses. `--verbose` prints the normalized obligations.
+`--timings` adds operation counts and inclusive phase timings. The
+installation, applicability and performance studies, the complete
 frozen-control rerun and independent review are still in progress.
 No release recommendation has been made.
 

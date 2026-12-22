@@ -87,6 +87,9 @@ struct Args {
     /// Include captured MIR, return paths and verification conditions in JSON.
     #[arg(long)]
     trace: bool,
+    /// Print the mathematical obligations, path conditions and variable names.
+    #[arg(short, long)]
+    verbose: bool,
     /// Show selected and omitted compiler bodies for each Cargo target.
     #[arg(long)]
     coverage: bool,
@@ -237,7 +240,11 @@ fn doctor() -> Result<()> {
                     .as_ref()
                     .is_some_and(|w| w.value.as_deref() == Some("0u8")
                         && w.z3_unique_result.as_deref() == Some("255u8"))),
-        "proof or replay smoke test failed. Check the pinned tools and overrides: {rows:?}"
+        "proof or replay smoke test failed. Check the pinned tools and overrides. {}",
+        rows.iter()
+            .map(|r| format!("{} · {} · {}", r.function, r.code, r.message))
+            .collect::<Vec<_>>()
+            .join("\n")
     );
     println!("Compiler, feasibility check, AnTT and core recheck passed");
     println!("Z3 screening and compiled replay passed. The default mode is strict.");
@@ -271,6 +278,10 @@ fn check(args: &Args) -> Result<Run> {
     ensure!(
         !args.trace || matches!(args.format, Format::Json),
         "--trace requires --format json"
+    );
+    ensure!(
+        !args.verbose || matches!(args.format, Format::Human),
+        "--verbose requires human output. Use --trace --format json for machine-readable obligations"
     );
     let started = Instant::now();
     let runtime = timing::start("runtime_check");
@@ -349,7 +360,7 @@ fn check_verified(args: &Args, verified: &runtime::Verified, started: Instant) -
         None
     };
     let settings = check::Settings {
-        trace: args.trace,
+        trace: args.trace || args.verbose,
         mode: args.policy(),
         solver: smt::Solver {
             executable: &solver,

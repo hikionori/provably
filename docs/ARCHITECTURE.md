@@ -103,6 +103,21 @@ can grant a verification verdict.
 
 ### Inspect a translation
 
+Use `cargo provably check --verbose` for a human-readable derivation of the
+normalized obligations. Each goal lists its zero-based JSON index, location,
+MIR path, facts and conclusion. Variable numbers distinguish repeated names.
+The mathematical minus sign denotes integer subtraction. `nat_sub(a, b)`
+denotes max(a − b, 0), `quot` truncates toward zero and `rem` uses that
+quotient. Definedness checks appear as their own obligations. A goal without
+an “open” label has no individual failure recorded. Rely on the verdict for
+the whole function, especially after a timeout or a blocked entry check.
+
+The ordinary text report separates compiled failures, possible inputs,
+preconditions and trusted assumptions. When Z3 finds exactly one value
+allowed by the exit specification at a replayed input, the report shows
+that value alongside the observation. See [replay](REPLAY.md) for the
+additional solver queries and limitations.
+
 ```sh
 cargo provably check samples/valid.rs --format json --trace --no-cache > trace.json
 ```
