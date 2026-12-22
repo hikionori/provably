@@ -23,6 +23,7 @@ pub struct Settings<'a> {
     pub antt: &'a Path,
     pub max_steps: usize,
     pub source: Option<&'a str>,
+    pub replay: Option<replay::Subject<'a>>,
     pub cache: Option<Cache>,
     pub export: Option<&'a Path>,
     pub against: Option<&'a Path>,
@@ -162,7 +163,7 @@ impl Settings<'_> {
                     model.entry(key.clone()).or_insert(v);
                 }
                 r.span = goal.span.clone();
-                if let Some(src) = self.source
+                if let Some(src) = self.replay
                     && !goal.kind.starts_with("recursive measure")
                     && !goal.kind.starts_with("loop decreases")
                     && !goal.kind.starts_with("loop measure")

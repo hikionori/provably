@@ -28,8 +28,14 @@ fn literal(ty: &Ty, s: &str, width: u8) -> Result<(Expr, String)> {
     })
 }
 
+#[derive(Clone, Copy)]
+pub enum Subject<'a> {
+    Standalone(&'a str),
+    Cargo(&'a crate::project::Options),
+}
+
 pub fn run(
-    src: &str,
+    subject: Subject<'_>,
     c: &Crate,
     b: &Body,
     s: &Specification,
@@ -37,7 +43,7 @@ pub fn run(
     solver: &Solver<'_>,
 ) -> Result<Option<Replay>> {
     ensure!(
-        !b.name.contains("::") && b.name != "main" && matches!(b.locals[0], Ty::Bool | Ty::Int(_)),
+        matches!(b.locals[0], Ty::Bool | Ty::Int(_)),
         "replay requires a scalar free function"
     );
     let mut arguments = vec![];
@@ -57,6 +63,29 @@ pub fn run(
         values.insert(name.to_owned(), e);
     }
     let tmp = tempfile::tempdir()?;
+    let mut rustc = Command::new("rustup");
+    rustc.current_dir(tmp.path()).args([
+        "run",
+        driver::TOOLCHAIN,
+        "rustc",
+        "--edition=2024",
+        "-Coverflow-checks=yes",
+    ]);
+    let (src, callable) = match subject {
+        Subject::Standalone(src) => {
+            ensure!(
+                !b.name.contains("::") && b.name != "main",
+                "standalone replay requires a root free function"
+            );
+            // Rustc drops raw identifier prefixes from definition paths.
+            let name = b.name.strip_prefix("r#").unwrap_or(&b.name);
+            (src, format!("r#{name}"))
+        }
+        Subject::Cargo(options) => (
+            "",
+            crate::cargo_replay::link(options, c, b, &mut rustc, tmp.path(), solver.timeout_ms)?,
+        ),
+    };
     let main = format!(
         r#"
 fn main() {{
@@ -65,23 +94,11 @@ fn main() {{
         Err(_) => ::std::println!("panic"),
     }}
 }}"#,
-        b.name,
+        callable,
         arguments.join(", ")
     );
     fs::write(tmp.path().join("replay.rs"), format!("{src}\n{main}"))?;
-    let build = process::run(
-        Command::new("rustup").current_dir(tmp.path()).args([
-            "run",
-            driver::TOOLCHAIN,
-            "rustc",
-            "--edition=2024",
-            "-Coverflow-checks=yes",
-            "replay.rs",
-            "-o",
-            "replay",
-        ]),
-        solver.timeout_ms,
-    )?;
+    let build = process::run(rustc.args(["replay.rs", "-o", "replay"]), solver.timeout_ms)?;
     ensure!(
         build.status.success(),
         "Rust replay failed to compile: {}",

@@ -1,6 +1,7 @@
 mod antt;
 mod binding;
 mod cache;
+mod cargo_replay;
 mod check;
 mod diagnostics;
 mod driver;
@@ -62,6 +63,12 @@ struct Args {
     target: Option<String>,
     #[arg(long)]
     locked: bool,
+    /// Confirm a candidate by building and executing the selected Cargo library.
+    #[arg(long, conflicts_with = "no_replay")]
+    replay: bool,
+    /// Disable execution of standalone counterexamples.
+    #[arg(long)]
+    no_replay: bool,
     #[arg(long)]
     no_cache: bool,
     #[arg(long)]
@@ -235,6 +242,13 @@ fn check(args: &Args) -> Result<Run> {
         antt: &antt,
         max_steps: steps,
         source: source.as_deref(),
+        replay: if args.no_replay {
+            None
+        } else if let Some(src) = source.as_deref() {
+            Some(replay::Subject::Standalone(src))
+        } else {
+            args.replay.then_some(replay::Subject::Cargo(&opts))
+        },
         cache,
         export: args.export.as_deref(),
         against: args.against.as_deref(),
